@@ -57,7 +57,7 @@ struct CmsTextEntryBlockView: View {
         VStack(alignment: .leading, spacing: 6) {
             if !props.label.isEmpty {
                 Text(props.label)
-                    .font(.ripul(.footnote))
+                    .font(runtime.theme.words(.footnote))
                     .foregroundStyle(.ripul(.textSecondary))
                     .accessibilityHidden(true)
             }
@@ -68,7 +68,7 @@ struct CmsTextEntryBlockView: View {
                         .accessibilityHidden(true)
                 }
                 TextField(props.placeholder, text: $value)
-                    .font(.ripul(.body))
+                    .font(runtime.theme.words(.body))
                     .foregroundStyle(runtime.theme.textPrimary)
                     .focused($focused)
                     .submitLabel(props.isBound ? .done : .search)

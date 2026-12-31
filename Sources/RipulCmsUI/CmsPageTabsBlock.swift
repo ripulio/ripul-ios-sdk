@@ -124,7 +124,7 @@ struct CmsPageTabsBlockView: View {
             // Every tab's page is somebody else's: nothing to say to this visitor.
             if !CmsLevers.tabsShowPages(block) || runtime.isDesignMode {
                 Text("Add tabs, each naming the blocks or the page it shows.")
-                    .font(.system(size: 13))
+                    .font(runtime.theme.font(exactly: 13, weight: .regular))
                     .foregroundColor(runtime.theme.textSecondary)
             }
         } else {
@@ -140,7 +140,7 @@ struct CmsPageTabsBlockView: View {
     private func tabPage(_ slug: String) -> some View {
         if around.contains(slug) {
             Text("“\(runtime.pageTitles[slug] ?? slug)” is already open around this, so it isn’t shown again.")
-                .font(.system(size: 13))
+                .font(runtime.theme.font(exactly: 13, weight: .regular))
                 .foregroundColor(runtime.theme.textSecondary)
         } else if let blocks = runtime.pagesOnOffer[slug]?.blocks {
             CmsBlockContainerView(container: blocks)
@@ -163,7 +163,7 @@ struct CmsPageTabsBlockView: View {
                                 Text(label(tab))
                                     .font(runtime.theme.isHostTheme
                                         ? .ripul(.subheadline, weight: selected ? .semibold : .regular)
-                                        : .system(size: 15, weight: selected ? .semibold : .regular))
+                                        : runtime.theme.font(exactly: 15, weight: selected ? .semibold : .regular))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
                                     .background(

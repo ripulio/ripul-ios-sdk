@@ -349,6 +349,7 @@ public final class CmsArtefactStore: ObservableObject {
             let notifiedNote = decoded.notified == true ? " · agent notified" : ""
             notice = "\(parts.joined(separator: " · "))\(notifiedNote)."
             await loadAll()
+            Task { _ = await PendingQuestionStore.shared.refresh() }
             return true
         } catch {
             errorMessage = error.localizedDescription

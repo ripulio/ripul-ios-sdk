@@ -755,93 +755,104 @@ struct ChatTrainyardPanel: View {
             }
 
             let resolvedTarget = item.openTarget(fallbackMachineId: fallbackMachineId)
-            let hasActions = resolvedTarget != nil || item.canStop || item.canForce || item.canBuildAnyway || item.canRunNow || item.canRetryBatch || item.canCancelBatch
-            if hasActions {
-                NativeJobMetaFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
-                    if let target = resolvedTarget {
-                        Button {
-                            NotificationCenter.default.post(name: .ripulTrainRowOpened, object: nil, userInfo: target)
-                        } label: {
-                            Label("Details", systemImage: "doc.text.magnifyingglass")
-                                .font(.ripul(.caption2, weight: .semibold))
-                                .foregroundStyle(.ripul(.accent))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("ChatTrainyardPanel.details")
+            NativeJobMetaFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                if let target = resolvedTarget {
+                    Button {
+                        NotificationCenter.default.post(name: .ripulTrainRowOpened, object: nil, userInfo: target)
+                    } label: {
+                        Label("Details", systemImage: "doc.text.magnifyingglass")
+                            .font(.ripul(.caption2, weight: .semibold))
+                            .foregroundStyle(.ripul(.accent))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ChatTrainyardPanel.details")
+                }
 
-                    if item.canBuildAnyway {
-                        quickActionPill("Build anyway", tint: .ripul(.warning)) {
-                            confirmingAction = PendingAction(
-                                action: "force",
-                                title: "Build with uncommitted files?",
-                                confirmLabel: "Build anyway",
-                                message: "Builds the checkout as it is now, uncommitted files and all.",
-                                destructive: false,
-                                item: item
-                            )
-                        }
-                    } else if item.canForce {
-                        quickActionPill("Arrive now", tint: .ripul(.warning)) {
-                            confirmingAction = PendingAction(
-                                action: "force",
-                                title: "Run arrival step now?",
-                                confirmLabel: "Arrive now",
-                                message: "Runs the waiting arrival step immediately without waiting for other agents to finish.",
-                                destructive: true,
-                                item: item
-                            )
-                        }
+                Button {
+                    item.helpSection.open()
+                } label: {
+                    Label("Help", systemImage: "questionmark.circle")
+                        .font(.ripul(.caption2, weight: .semibold))
+                        .foregroundStyle(.ripul(.accent))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Help: \(item.helpSection.label)")
+                .accessibilityIdentifier("ChatTrainyardPanel.helpLink")
+
+                if item.canBuildAnyway {
+                    quickActionPill("Build anyway", tint: .ripul(.warning)) {
+                        confirmingAction = PendingAction(
+                            action: "force",
+                            title: "Build with uncommitted files?",
+                            confirmLabel: "Build anyway",
+                            message: "Builds the checkout as it is now, uncommitted files and all.",
+                            destructive: false,
+                            item: item
+                        )
                     }
-
-                    if item.canRunNow {
-                        quickActionPill("Run now", tint: .ripul(.warning)) {
-                            confirmingAction = PendingAction(
-                                action: "batchNow",
-                                title: "Run batch now?",
-                                confirmLabel: "Run now",
-                                message: "Runs this batch on Macs currently in use instead of waiting for spare capacity.",
-                                destructive: false,
-                                item: item
-                            )
-                        }
-                    }
-
-                    if item.canRetryBatch {
-                        quickActionPill("Retry failed", tint: .ripul(.accent)) {
-                            dispatchAction("batchRetry", item: item, chatId: chatId)
-                        }
-                    }
-
-                    if item.canStop {
-                        quickActionPill("Stop", tint: .ripul(.danger)) {
-                            confirmingAction = PendingAction(
-                                action: "stopJob",
-                                title: "Stop \(item.title)?",
-                                confirmLabel: "Stop job",
-                                message: "Stops this Trainyard job now. The chat will be notified that it was stopped.",
-                                destructive: true,
-                                item: item
-                            )
-                        }
-                    } else if item.canCancelBatch {
-                        quickActionPill("Cancel", tint: .ripul(.danger)) {
-                            confirmingAction = PendingAction(
-                                action: "batchCancel",
-                                title: "Cancel batch?",
-                                confirmLabel: "Cancel batch",
-                                message: "Stops running items and cancels queued items in this batch.",
-                                destructive: true,
-                                item: item
-                            )
-                        }
+                } else if item.canForce {
+                    quickActionPill("Arrive now", tint: .ripul(.warning)) {
+                        confirmingAction = PendingAction(
+                            action: "force",
+                            title: "Run arrival step now?",
+                            confirmLabel: "Arrive now",
+                            message: "Runs the waiting arrival step immediately without waiting for other agents to finish.",
+                            destructive: true,
+                            item: item
+                        )
                     }
                 }
-                .padding(.top, 2)
+
+                if item.canRunNow {
+                    quickActionPill("Run now", tint: .ripul(.warning)) {
+                        confirmingAction = PendingAction(
+                            action: "batchNow",
+                            title: "Run batch now?",
+                            confirmLabel: "Run now",
+                            message: "Runs this batch on Macs currently in use instead of waiting for spare capacity.",
+                            destructive: false,
+                            item: item
+                        )
+                    }
+                }
+
+                if item.canRetryBatch {
+                    quickActionPill("Retry failed", tint: .ripul(.accent)) {
+                        dispatchAction("batchRetry", item: item, chatId: chatId)
+                    }
+                }
+
+                if item.canStop {
+                    quickActionPill("Stop", tint: .ripul(.danger)) {
+                        confirmingAction = PendingAction(
+                            action: "stopJob",
+                            title: "Stop \(item.title)?",
+                            confirmLabel: "Stop job",
+                            message: "Stops this Trainyard job now. The chat will be notified that it was stopped.",
+                            destructive: true,
+                            item: item
+                        )
+                    }
+                } else if item.canCancelBatch {
+                    quickActionPill("Cancel", tint: .ripul(.danger)) {
+                        confirmingAction = PendingAction(
+                            action: "batchCancel",
+                            title: "Cancel batch?",
+                            confirmLabel: "Cancel batch",
+                            message: "Stops running items and cancels queued items in this batch.",
+                            destructive: true,
+                            item: item
+                        )
+                    }
+                }
             }
+            .padding(.top, 2)
         }
     }
 

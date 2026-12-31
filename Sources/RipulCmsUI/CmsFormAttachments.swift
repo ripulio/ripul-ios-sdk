@@ -209,9 +209,10 @@ struct CmsAttachmentField<Editor: View>: View {
                         if busy { ProgressView() }
                         else { Image(systemName: "paperclip").font(.title3).foregroundStyle(theme.accent) }
                     }
-                    .frame(width: 44, height: 46)
+                    .frame(width: 44, height: 44)
                     .background(theme.paper, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.divider))
+                    // Beside a box with no line at all.
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.divider.opacity(0.4)))
                 }
                 .disabled(busy)
                 .accessibilityLabel(spec.title ?? "Add attachment")

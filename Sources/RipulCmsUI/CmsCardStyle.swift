@@ -359,6 +359,9 @@ struct CmsResolvedCardStyle {
         theme.color(role: CmsCardStyles.get(json, path)?.stringValue.flatMap(CmsPaletteRole.init(rawValue:)) ?? .text)
     }
 
+    /// What a fill of the colour runs to, for one the site has so.
+    func run(_ path: String...) -> Color? { theme.run(CmsCardStyles.get(json, path)?.stringValue) }
+
     func rgba(_ path: String...) -> CmsRGBA {
         theme.rgba(role: CmsCardStyles.get(json, path)?.stringValue.flatMap(CmsPaletteRole.init(rawValue:)) ?? .text)
     }

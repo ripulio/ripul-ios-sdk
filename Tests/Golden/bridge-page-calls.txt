@@ -614,7 +614,7 @@ page saw: [["__ripulGetShowThinking",[]]]
 ## syncShowThinking / answered
 result: ()
 page saw: [["__ripulGetShowThinking",[]]]
-state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")))
+state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")), _showWorkingImagesMode: Published<String>(storage: .value("open")), _showStatusUpdatesMode: Published<String>(storage: .value("open")))
 
 ## syncShowThinking / throwing
 result: ()
@@ -643,7 +643,7 @@ page saw: [["__ripulSetShowThinking",["full"]]]
 ## setShowThinking / answered
 result: true
 page saw: [["__ripulSetShowThinking",["full"]]]
-state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")))
+state: navigationStore = NavigationStore(_navigatingToSessionId: Published<Optional<String>>(storage: .value(nil)), navigationCells: [], _showThinkingMode: Published<String>(storage: .value("full")), _showWorkingImagesMode: Published<String>(storage: .value("open")), _showStatusUpdatesMode: Published<String>(storage: .value("open")))
 
 ## setShowThinking / throwing
 result: false
@@ -2756,7 +2756,7 @@ page saw: [["__ripulListRemoteSessions",["mac-1","<undefined>"]]]
 nslog: [AgentBridge] listRemoteSessions: malformed payload for mac-1
 
 ## listRemoteSessionsAnswer / answered
-result: "(sessions: [RemoteSessionInfo(id: "s1", sourceChatId: "c1", displayName: "Remote", createdAt: date(1700000000.0), lastModified: date(1700000005.0), isRunning: true, projectName: "p", cwd: "/w", gitBranch: "main", messageCount: 3, provider: "claude-cli", providerLabel: "Claude", model: "m", hostChatId: "h1", machineId: "mac-1", teamVisibility: nil, creatorUserId: nil, startedBy: nil, customTitle: nil, customTitleRenamedAt: nil, aiTitle: nil)], answered: true)"
+result: "(sessions: [RemoteSessionInfo(id: "s1", sourceChatId: "c1", displayName: "Remote", createdAt: date(1700000000.0), lastModified: date(1700000005.0), isRunning: true, projectName: "p", cwd: "/w", gitBranch: "main", messageCount: 3, provider: "claude-cli", providerLabel: "Claude", model: "m", hostChatId: "h1", machineId: "mac-1", teamVisibility: nil, creatorUserId: nil, startedBy: nil, customTitle: nil, customTitleRenamedAt: nil, aiTitle: nil, activeSimulator: nil)], answered: true)"
 page saw: [["__ripulListRemoteSessions",["mac-1","<undefined>"]]]
 nslog: [AgentBridge] listRemoteSessions: 1 sessions on mac-1
 console: LOG [relay] debug_timeline listRemoteSessions(mac-1): a | b

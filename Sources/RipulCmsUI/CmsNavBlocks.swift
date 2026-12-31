@@ -161,7 +161,7 @@ struct CmsSidebarNavBlockView: View {
     /// A group heading: the small uppercase label over its group.
     private func headingRow(_ row: FlatRow) -> some View {
         Text(row.item.label.uppercased())
-            .font(.system(size: 11, weight: .bold))
+            .font(runtime.theme.font(exactly: 11, weight: .bold))
             .tracking(1.2)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -213,7 +213,7 @@ struct CmsSidebarNavBlockView: View {
                         .frame(width: 26)
                 }
                 Text(item.label)
-                    .font(.system(size: 16, weight: active ? .semibold : .medium))
+                    .font(runtime.theme.font(exactly: 16, weight: active ? .semibold : .medium))
                     .foregroundStyle(!enabled ? Color.secondary : active ? activeTint : Color.primary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -378,7 +378,7 @@ struct CmsTopNavBlockView: View {
                 if let tag = block.props.string("logoBadge")?.trimmingCharacters(in: .whitespaces), !tag.isEmpty {
                     // White with the brand colour: it reads on a brand-coloured bar.
                     Text(tag)
-                        .font(.system(size: 10.5, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 10.5, weight: .heavy))
                         .tracking(0.4)
                         .foregroundColor(runtime.theme.primary)
                         .padding(.horizontal, 8)
@@ -397,7 +397,7 @@ struct CmsTopNavBlockView: View {
     }
     private var labelFont: Font {
         let typo = block.props.object("labelTypography")
-        return .system(size: CmsTypography.size(typo) ?? 14,
+        return runtime.theme.font(exactly: CmsTypography.size(typo) ?? 14,
                        weight: CmsTypography.weight(typo) ?? .regular)
     }
     private var labelColor: Color {

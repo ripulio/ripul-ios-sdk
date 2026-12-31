@@ -126,6 +126,16 @@ final class NativeTrainyardJobNoticeTests: XCTestCase {
         ]))
         XCTAssertEqual(ready.badgeLabel, "Ready · holdout")
         XCTAssertFalse(ready.defaultLogExpanded)
+
+        XCTAssertEqual(failed.helpSection, .jobFailed)
+        XCTAssertEqual(stopped.helpSection, .jobStopped)
+        XCTAssertEqual(unknown.helpSection, .jobEnded)
+        XCTAssertEqual(heavy.helpSection, .jobHighLoad)
+        XCTAssertEqual(ready.helpSection, .jobArtifactReady)
+        XCTAssertEqual(NativeTrainyardJobNotice(jobId: "j1", label: "x", outcome: .succeeded).helpSection, .jobSucceeded)
+        XCTAssertEqual(NativeTrainyardJobNotice(jobId: "j2", label: "x", outcome: .waiting).helpSection, .jobWaiting)
+        XCTAssertEqual(NativeTrainyardJobNotice(jobId: "j3", label: "x", outcome: .overdue).helpSection, .jobOverdue)
+        XCTAssertEqual(NativeTrainyardJobNotice(jobId: "j4", label: "x", outcome: .silent).helpSection, .jobSilent)
     }
 
     #if os(macOS)

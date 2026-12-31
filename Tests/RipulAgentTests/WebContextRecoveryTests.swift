@@ -51,6 +51,53 @@ final class WebContextRecoveryTests: XCTestCase {
         XCTAssertEqual(climbing.remainingFloor(at: now + 5), 15, "Measured against the attempt just made")
     }
 
+    func testAMacDropsItsSavedFilesBeforeItPurges() {
+        var ladder = HealLadder(persistent: true)
+        XCTAssertEqual(ladder.next(at: start), .heal(attempt: 1, rung: .reload, floor: 10))
+        XCTAssertEqual(ladder.next(at: start + 10), .heal(attempt: 2, rung: .clearSavedFiles, floor: 10))
+        XCTAssertEqual(ladder.next(at: start + 20), .heal(attempt: 3, rung: .purge, floor: 10))
+    }
+
+    /// The Mac Studio, 30 December 2026: the page answered after every heal and
+    /// broke again a minute later, 75 times, and every heal was a plain reload.
+    func testAMacWhosePageAnswersAndBreaksAgainEachMinuteStillClimbs() {
+        var ladder = HealLadder(persistent: true)
+        var rungs: [HealLadder.Rung] = []
+        for minute in 0..<4 {
+            if case .heal(_, let rung, _) = ladder.next(at: start + Double(minute) * 60) { rungs.append(rung) }
+            ladder.pageAnswered()
+        }
+        XCTAssertEqual(rungs, [.reload, .clearSavedFiles, .purge, .persistentPurge])
+    }
+
+    func testAPhoneWhosePageAnswersStartsTheNextIncidentAtTheFirstRung() {
+        var ladder = HealLadder(persistent: false)
+        _ = ladder.next(at: start)
+        ladder.pageAnswered()
+        XCTAssertEqual(ladder.next(at: start + 60), .heal(attempt: 1, rung: .reload, floor: 10))
+    }
+
+    func testAMacStartsAgainAtTheFirstRungAfterFiveQuietMinutes() {
+        var ladder = HealLadder(persistent: true)
+        _ = ladder.next(at: start)
+        ladder.pageAnswered()
+        XCTAssertEqual(ladder.next(at: start + 310), .heal(attempt: 2, rung: .clearSavedFiles, floor: 10),
+                       "Five minutes, from when the next heal was allowed, is still the same incident")
+        ladder.pageAnswered()
+        XCTAssertEqual(ladder.next(at: start + 621), .heal(attempt: 1, rung: .reload, floor: 10))
+    }
+
+    /// With a 90 s window the ladder began again as soon as its own wait passed 90 s.
+    func testAMacsLongestWaitIsStillTheSameIncident() {
+        var ladder = HealLadder(persistent: true)
+        var now = start
+        for _ in 0..<12 {
+            now += ladder.floor(for: ladder.attempts + 1)
+            guard case .heal = ladder.next(at: now) else { return XCTFail("Too soon at its own floor") }
+        }
+        XCTAssertEqual(ladder.attempts, 12)
+    }
+
     func testAHealLongAfterTheLastStartsAgainAtTheFirstRung() {
         var ladder = HealLadder(persistent: false)
         _ = ladder.next(at: start)

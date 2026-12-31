@@ -1251,6 +1251,280 @@ final class SitesUITests: XCTestCase {
         shot("outline-5-picked")
     }
 
+    /// A page of cards: each has a line under its block's, by which it is picked, and moved from its menu or under a finger.
+    /// Peter, 30 December 2026, of such a page, whose outline had a line for the block and none for the cards: "this seems wrong".
+    func testTheOutlineHasTheCardsOfABlock() {
+        app.launchArguments += ["--hub"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Outline"].firstMatch.tap()
+        let list = element("Sites.outline")
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        func line(_ name: String) -> XCUIElement { list.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch }
+        let hub = line("Hub"), jobs = line("Jobs"), settings = line("Settings"), papers = line("Papers")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(line("Page header").exists && hub.exists && jobs.exists && papers.exists, "whatever a tap on the page picks")
+        XCTAssertTrue(line("Winter").exists, "and one that isn't on it today")
+        XCTAssertGreaterThan(jobs.frame.minX, hub.frame.minX, "in their block")
+        shot("hub-1-outline")
+        app.buttons["Fold Hub"].firstMatch.tap()
+        XCTAssertTrue(jobs.waitForNonExistence(timeout: 5))
+        app.buttons["Open Hub"].firstMatch.tap()
+        XCTAssertTrue(jobs.waitForExistence(timeout: 5))
+
+        hold(jobs)
+        shot("hub-2-menu")
+        choose(app.buttons["Move Down"].firstMatch)
+        XCTAssertTrue(wait { jobs.frame.minY > settings.frame.minY }, "it is under the next")
+        letItRest()
+        carry(papers, to: settings, 0.15)
+        XCTAssertTrue(wait { papers.frame.minY < settings.frame.minY }, "it is over the one it was let go of over")
+        shot("hub-3-moved")
+
+        settings.tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 10), "a tap picks it, and the outline is put away")
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'Sites.holder' AND label == 'Hub'")).firstMatch.waitForExistence(timeout: 5), "the card's settings, with its block over them")
+        func words(_ said: String) -> CGFloat { app.staticTexts.matching(NSPredicate(format: "label == %@", said)).firstMatch.frame.minY }
+        XCTAssertLessThan(words("Keep them in one place"), words("Manage your account"), "and so they are on the page")
+        shot("hub-4-picked")
+    }
+
+    /// With room for the settings beside the page, as on an open Duo, the outline is their panel's other side: there while nothing is
+    /// picked, a button away once something is, and turned back by picking a line. Peter, 30 December 2026: "I would like the outline
+    /// to appear where the property inspector is now … plucking an item from the tree selects it and toggle back".
+    func testTheOutlineIsTheOtherSideOfTheSettings() throws {
+        app.launchArguments += ["--hub"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let list = element("Sites.outline"), settings = element("Sites.inspector"), turn = element("Sites.turn")
+        guard list.waitForExistence(timeout: 10) else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+        // By what they are: the page has an empty element by the list's name beside it, which `list` may be.
+        func line(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.outline.' AND label == %@", name)).firstMatch }
+        func isIn(_ block: String) -> Bool { app.buttons.matching(NSPredicate(format: "identifier == 'Sites.holder' AND label == %@", block)).firstMatch.waitForExistence(timeout: 5) }
+        XCTAssertFalse(turn.exists, "with nothing picked there are no settings to go back to")
+        XCTAssertFalse(app.navigationBars["On This Page"].exists, "it is in no sheet")
+        XCTAssertTrue(line("Settings").waitForExistence(timeout: 10))
+        shot("turn-1-nothing")
+
+        line("Settings").tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "picked, its settings are there")
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5), "in the outline's place")
+        XCTAssertTrue(isIn("Hub"))
+        shot("turn-2-settings")
+        let stood = turn.frame
+        turn.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(turn.frame.midX, stood.midX, accuracy: 1, "the way back is where the way there was")
+        shot("turn-3-outline")
+
+        // Another line, of something there is nothing to be done with: the button is where it was.
+        line("Page header").tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("Sites.actions").exists)
+        XCTAssertEqual(turn.frame.midX, stood.midX, accuracy: 1)
+        turn.tap()
+
+        // Back without picking anything, and the outline is as it was left. The bar's own button does the same.
+        XCTAssertTrue(app.buttons["Fold Hub"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Fold Hub"].firstMatch.tap()
+        XCTAssertTrue(line("Jobs").waitForNonExistence(timeout: 5))
+        turn.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let bars = app.buttons.matching(NSPredicate(format: "label == 'Outline' AND identifier != 'Sites.turn'")).firstMatch
+        bars.tap()
+        XCTAssertTrue(app.buttons["Open Hub"].firstMatch.waitForExistence(timeout: 5), "still folded")
+        bars.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        bars.tap()
+        XCTAssertTrue(app.buttons["Open Hub"].firstMatch.waitForExistence(timeout: 5))
+
+        // A tap on the page turns it back too, and then the outline is opened out to show what that picked. Its line, picked
+        // already, turns it back as any other does.
+        app.staticTexts.matching(NSPredicate(format: "label == 'Manage your jobs'")).firstMatch.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(isIn("Hub"))
+        turn.tap()
+        XCTAssertTrue(line("Jobs").waitForExistence(timeout: 5))
+        line("Jobs").tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5))
+        shot("turn-4-page")
+    }
+
+    /// With Theme in hand the site's fonts and colours are that panel's other side, in the same way, between the same heading and foot.
+    /// Peter, 30 December 2026: "I think the outline for the theme should work the same way".
+    func testTheThemesListIsTheOtherSideOfItsPanel() throws {
+        app.launchArguments += ["--hub", "--themed"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        guard element("Sites.outline").waitForExistence(timeout: 10) else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+        app.buttons["Theme"].firstMatch.tap()
+        func row(_ name: String) -> XCUIElement { app.buttons.matching(identifier: "Sites.theme.row.\(name)").firstMatch }
+        func names(_ title: String) -> Bool { app.staticTexts[title].firstMatch.waitForExistence(timeout: 5) }
+        let find = app.textFields["Cms.filterBar.site_theme_find"].firstMatch, turn = element("Sites.turn"), tags = element("Sites.theme.names")
+        // What a change to it would reach: the first thing under the name of what is picked.
+        let settings = element("Sites.theme.only")
+        XCTAssertTrue(row("font.brand").waitForExistence(timeout: 10), "with nothing picked, all there is to pick")
+        XCTAssertFalse(turn.exists, "and nothing to go back to")
+        XCTAssertFalse(app.navigationBars["Fonts and Colours"].exists, "it is in no sheet")
+        XCTAssertTrue(tags.exists)
+        shot("theme-turn-1-nothing")
+
+        // What is typed to find one leaves the first found in sight over the keyboard, also on a phone on its side.
+        find.tap()
+        find.typeText("accent")
+        XCTAssertTrue(row("font.brand").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row("colour.leaf").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("theme-turn-2-found")
+        XCTAssertLessThanOrEqual(row("colour.leaf").frame.maxY, app.keyboards.firstMatch.frame.minY, "found, and in sight")
+        find.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        row("item.accent").tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), "picked, what can be done with it is there")
+        XCTAssertTrue(find.waitForNonExistence(timeout: 5), "in the list's place")
+        XCTAssertTrue(names("Accent"))
+        shot("theme-turn-3-settings")
+        let stood = turn.frame, tagsStood = tags.frame
+        turn.tap()
+        let next = row("item.inviteTitle")
+        XCTAssertTrue(next.waitForExistence(timeout: 5), "all of them again, with what is picked in sight")
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(turn.frame.midX, stood.midX, accuracy: 1, "the way back is where the way there was")
+        XCTAssertEqual(turn.frame.midY, stood.midY, accuracy: 1)
+        XCTAssertEqual(tags.frame.midX, tagsStood.midX, accuracy: 1)
+        shot("theme-turn-4-list")
+
+        // Back without picking anything, and by the bar's own button there and back.
+        turn.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(names("Accent"))
+        let bars = app.buttons.matching(NSPredicate(format: "label == 'Outline'")).firstMatch
+        bars.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        bars.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+
+        // Something changed, the foot is there on both sides, and what is picked is in sight over it.
+        let plum = app.buttons.matching(NSPredicate(format: "identifier == 'Sites.theme.palette' AND label == 'plum'")).firstMatch
+        for _ in 0..<4 where !plum.isHittable { element("Sites.theme.panel").swipeUp(velocity: .slow) }
+        plum.tap()
+        let changes = element("Sites.theme.changes")
+        XCTAssertTrue(changes.waitForExistence(timeout: 10))
+        turn.tap()
+        XCTAssertTrue(row("item.accent").waitForExistence(timeout: 5))
+        XCTAssertTrue(changes.exists && element("Sites.theme.hold").exists)
+        XCTAssertLessThanOrEqual(row("item.accent").frame.maxY, changes.frame.minY)
+        shot("theme-turn-5-changed")
+
+        // A tap on the page turns it back too.
+        app.staticTexts.matching(NSPredicate(format: "label == 'Manage your jobs'")).firstMatch.tap()
+        XCTAssertTrue(row("item.accent").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        shot("theme-turn-6-page")
+    }
+
+    /// On an upright iPhone it is a sheet, put away for the panel at the foot of the screen once something in it is picked.
+    func testTheThemesListIsASheetOnAnUprightPhone() throws {
+        app.launchArguments += ["--hub", "--themed"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Theme"].firstMatch.tap()
+        app.buttons["Outline"].firstMatch.tap()
+        let sheet = app.navigationBars["Fonts and Colours"].firstMatch, text = app.buttons.matching(identifier: "Sites.theme.row.item.text").firstMatch
+        guard sheet.waitForExistence(timeout: 5) else { throw XCTSkip("wide enough to have it beside the page") }
+        shot("theme-sheet-1")
+        for _ in 0..<4 where !text.isHittable { element("Sites.theme.list").swipeUp(velocity: .slow) }
+        text.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element("Sites.theme.only").waitForExistence(timeout: 10), "picked, what can be done with it is there")
+        XCTAssertFalse(element("Sites.turn").exists, "a panel that goes away has no other side")
+        XCTAssertTrue(element("Sites.theme.names").exists)
+        shot("theme-sheet-2")
+    }
+
+    /// A phone turned on its side with something picked, as a Duo that is opened: what was at the foot of the screen stands beside the
+    /// page, and has its other side. Upright again it is at the foot, and has none.
+    func testThePanelGoesBesideThePageAndBack() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("iOS 26 ends the app when it is turned with a panel up: obs_myaqy4hb_4cef16eb") }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launchArguments += ["--hub", "--themed"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        guard !element("Sites.outline").waitForExistence(timeout: 3) else { throw XCTSkip("wide enough however it is held") }
+        let turn = element("Sites.turn"), words = app.staticTexts.matching(NSPredicate(format: "label == 'Manage your jobs'")).firstMatch
+        func hold(_ way: UIDeviceOrientation) { XCUIDevice.shared.orientation = way; sleep(2) }
+        for (tool, panel, list) in [("Theme", "Sites.theme.only", "Sites.theme.list"), ("Blocks", "Sites.inspector", "Sites.outline")] {
+            app.buttons[tool].firstMatch.tap()
+            sleep(1)  // the theme's looks at the page first
+            words.tap()
+            XCTAssertTrue(element(panel).waitForExistence(timeout: 10), tool)
+            XCTAssertFalse(turn.exists, "\(tool), at the foot")
+            hold(.landscapeLeft)
+            guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("too narrow for the settings to stand beside the page") }
+            XCTAssertTrue(turn.waitForExistence(timeout: 5), "\(tool), beside the page")
+            XCTAssertTrue(element(panel).exists)
+            turn.tap()
+            XCTAssertTrue(element(list).waitForExistence(timeout: 5))
+            hold(.portrait)
+            XCTAssertTrue(element(panel).waitForExistence(timeout: 5), "\(tool), at the foot again, with what is picked")
+            XCTAssertFalse(turn.exists)
+            shot("foot-\(tool)")
+            hold(.landscapeLeft)
+            XCTAssertTrue(element(list).waitForExistence(timeout: 5), "\(tool), as it was left")
+            shot("beside-\(tool)")
+            turn.tap()
+            XCTAssertTrue(element(panel).waitForExistence(timeout: 5))
+            hold(.portrait)
+            // At the foot it lies over the strip, and the other tool.
+            element("SiteAppBar.closeSettings").tap()
+            XCTAssertTrue(element(panel).waitForNonExistence(timeout: 5))
+        }
+    }
+
+    /// A form that is one of the page's blocks has its boxes under it there, and one is picked by its line as by a tap on it.
+    func testTheOutlineHasAFormThatIsOnThePage() {
+        app.launchArguments += ["--ask"]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        app.buttons["Outline"].firstMatch.tap()
+        let list = element("Sites.outline")
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["On This Page"].firstMatch.exists, "it is the page's, and not the form's alone")
+        func line(_ name: String) -> XCUIElement { list.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch }
+        let question = line("Question"), reply = line("Reply to")
+        for one in ["Page header", "Ask", "Ask us", "Anything at all", "Question", "Reply to", "Mine"] { XCTAssertTrue(line(one).waitForExistence(timeout: 5), one) }
+        XCTAssertGreaterThan(question.frame.minX, line("Ask").frame.minX)
+        hold(question)
+        choose(app.buttons["Move Down"].firstMatch)
+        XCTAssertTrue(wait { question.frame.minY > reply.frame.minY }, "it is under the other")
+        shot("ask-1-outline")
+        question.tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 10))
+        let name = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'Sites.phrase.Name' AND elementType IN %@", [XCUIElement.ElementType.textView, .textField].map(\.rawValue))).firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "the settings of the box")
+        XCTAssertEqual(name.value as? String, "Question")
+        shot("ask-2-picked")
+    }
+
     private func carry(_ one: XCUIElement, to place: XCUIElement, _ height: Double) {
         one.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.6, thenDragTo: place.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: height)), withVelocity: 400, thenHoldForDuration: 0.4)
         sleep(1)
@@ -1543,7 +1817,8 @@ final class SitesUITests: XCTestCase {
     }
 
     private func shot(_ name: String) {
-        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // Of the app, and not the device's first screen: on an open Duo that is the one that is off.
+        let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)

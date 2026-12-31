@@ -184,7 +184,7 @@ private struct CmsRangeClock: View {
             }
             .foregroundStyle(value == nil ? Color.secondary : tint)
             .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 42)
-            .contentShape(Capsule()).modifier(CmsGlassCapsule())
+            .contentShape(Capsule()).cmsCapsule(theme)
         }
         .accessibilityLabel(title).accessibilityValue(value ?? "")
         .cmsInspectorID("Cms.timeRanges." + title.lowercased())

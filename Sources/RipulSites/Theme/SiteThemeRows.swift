@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import RipulCmsCore
 import RipulCmsUI
 
 /// What Ripul's pages of the theme are given to draw.
@@ -31,13 +32,18 @@ struct SiteThemeRows {
         switch pick {
         case .item(let id): return "item." + id
         case .colour(let id): return "colour." + id
+        case .font(let name): return "font." + name
         }
     }
 
     static func pick(_ id: String) -> SiteThemeStudio.Pick? {
         if id.hasPrefix("item.") { return .item(String(id.dropFirst("item.".count))) }
+        if id.hasPrefix("font.") { return .font(String(id.dropFirst("font.".count).prefix { $0 != "@" })) }
         return id.hasPrefix("colour.") ? .colour(String(id.dropFirst("colour.".count))) : nil
     }
+
+    /// Whose version of a font a row is of: `font.brand@android`.
+    static func platform(_ id: String) -> CmsThemePlatform? { id.split(separator: "@").dropFirst().last.flatMap { CmsThemePlatform(rawValue: String($0)) } }
 
     private static func yes(_ isSo: Bool) -> CmsJSON { SiteSettingsRows.yes(isSo) }
     /// As the page writes a colour. Nothing for a link that leads nowhere: the site's own names mean nothing on Ripul's page.
@@ -47,6 +53,7 @@ struct SiteThemeRows {
         switch pick {
         case .item(let id): return map.item(id)?.title ?? id
         case .colour(let id): return map.colour(id)?.title ?? id
+        case .font(let name): return SiteThemeFonts.title(name)
         }
     }
 
@@ -54,6 +61,7 @@ struct SiteThemeRows {
         switch pick {
         case .item(let id): return map.css(of: id)
         case .colour(let id): return map.colour(id)?.css
+        case .font: return nil
         }
     }
 
@@ -64,7 +72,28 @@ struct SiteThemeRows {
     // MARK: - The list
 
     func list(finding words: String) -> [Row] {
-        SiteThemeShelf.shelves(of: map, finding: words).flatMap { shelf in shelf.rows.map { line($0, in: shelf) } }
+        fonts(finding: words) + SiteThemeShelf.shelves(of: map, finding: words).flatMap { shelf in shelf.rows.map { line($0, in: shelf) } }
+    }
+
+    /// The theme's fonts by name, and under each what is said of it for another platform, and what follows it. What we chose isn't
+    /// among them: nobody said it.
+    private func fonts(finding words: String) -> [Row] {
+        let fonts = studio.fonts, asked = words.lowercased().split(separator: " ")
+        @MainActor func row(_ key: String, _ depth: Int, _ kind: String, _ title: String, _ more: Row) -> Row {
+            ["key": .string(key), "section": "Fonts".cell, "kind": .string(kind), "depth": .number(Double(depth)), "title": .string(title), "css": "".cell, "height": .number(Self.listHeight),
+             "lit": .string(pick.map(Self.id) == key ? "accent" : ""), "value": "".cell, "count": "".cell, "ink": "text".cell, "uses": "".cell, "isChanged": Self.yes(studio.changed.contains(key))].merging(more) { $1 }
+        }
+        @MainActor func rows(_ font: SiteThemeFonts.Font, _ depth: Int) -> [Row] {
+            let title = SiteThemeFonts.title(font.name), usual = font.usual ?? "Each device’s own"
+            let said = fonts.exceptions(font.name).map { platform -> Row in
+                let found = fonts.read.found(font.name, on: platform), symbol = SiteThemeFonts.symbol(platform), size = found.size == 1 ? "" : ", \(SiteThemeFonts.size(found.size))"
+                return row("font.\(font.name)@\(platform.rawValue)", depth + 1, "fontOn", "\(SiteThemeFonts.title(platform)): \(SiteThemeFonts.family(found, on: platform))\(size)", ["sf": .string(symbol.sf), "material": .string(symbol.material)])
+            }
+            let followers = fonts.all.filter { $0.follows == font.name }.flatMap { rows($0, depth + 1) }
+            let text = (["font", title, usual, fonts.uses(font)] + said.compactMap { $0.string("title") }).joined(separator: " ").lowercased(), isAsked = asked.allSatisfy { text.contains($0) }
+            return isAsked || !followers.isEmpty ? [row("font." + font.name, depth, "font", title, ["font": .string(font.usual ?? ""), "uses": .string(font.follows == nil ? usual : ""), "ink": .string(font.uses.isEmpty ? "mutedText" : "text")])] + said + followers : []
+        }
+        return fonts.all.filter { $0.follows == nil || fonts.font($0.follows!) == nil }.flatMap { rows($0, 0) }
     }
 
     private func line(_ row: SiteThemeShelf.Row, in shelf: SiteThemeShelf) -> Row {
@@ -81,13 +110,14 @@ struct SiteThemeRows {
     }
 
     func listState(finding words: String) -> Row {
-        ["isMac": Self.yes(Self.isMac), "isEmpty": Self.yes(SiteThemeShelf.shelves(of: map, finding: words).isEmpty),
-         "none": .string(words.isEmpty ? "This site has no colours of its own yet." : "No colour or thing by that name.")]
+        ["isMac": Self.yes(Self.isMac), "isEmpty": Self.yes(SiteThemeShelf.shelves(of: map, finding: words).isEmpty && fonts(finding: words).isEmpty),
+         "none": .string(words.isEmpty ? "This site has no colours of its own yet." : "No font, colour or thing by that name.")]
     }
 
     /// The row of what is picked, and the family it is in: a colour let go of in another family has moved.
     func shown(finding words: String) -> (row: String, turn: String)? {
         guard words.isEmpty, let id = pick.map(Self.id) else { return nil }
+        if case .font = pick { return (id, "Fonts") }
         return (id, SiteThemeShelf.shelves(of: map).first { $0.rows.contains { $0.id == id } }?.title ?? "")
     }
 
@@ -99,9 +129,23 @@ struct SiteThemeRows {
         switch pick {
         case .item(let id): if let item = map.item(id) { (title, about) = (item.title, item.about ?? "") }
         case .colour(let id): if let colour = map.colour(id) { (title, about) = (colour.title, colour.everything.isEmpty ? "Nothing uses it." : "Used by \(reach(of: colour.id)).") }
+        case .font: if let font = studio.font { (title, about) = (SiteThemeFonts.title(font.name), studio.fonts.uses(font)) }
         case nil: if studio.missed != nil { (title, about, symbol) = ("The theme doesn’t colour that", "It may be a picture, iOS’s own, or a colour set on the block itself.", ("questionmark", "question_mark")) }
         }
         return ["title": .string(title), "about": .string(about), "hasColour": Self.yes(pick != nil), "sf": .string(symbol.0), "material": .string(symbol.1)].merging(Self.names(studio)) { $1 }
+    }
+
+    /// The same over a panel with two sides (`siteTurnsOver`): what is picked, or the list of all there is. What turns it over, and
+    /// the button for the names, are where the outline's button and the … are over a block's settings.
+    func head(isList: Bool) -> Row {
+        var head = head
+        if isList {
+            head.merge(["title": "Fonts and Colours".cell, "about": "Pick one, or tap anything on the page.".cell, "hasColour": Self.yes(false), "sf": "paintpalette".cell, "material": "palette".cell]) { $1 }
+        } else if pick == nil {
+            // There is less room for it here.
+            head.merge(["title": "Not the theme’s".cell, "about": "A picture, iOS’s own, or set on the block.".cell]) { $1 }
+        }
+        return head.merging(["turn": .string(!isList ? "off" : studio.hasPicked ? "on" : ""), "hasNames": "beside".cell]) { $1 }
     }
 
     /// The button for the names on the page, wherever one stands.
@@ -120,7 +164,7 @@ struct SiteThemeRows {
     /// Everything on the panel, and which of its cards there are.
     func panel(showsWhere: Bool, showsWires: Bool, isRefused: Bool) -> Row {
         var row: Row = ["why": .string(""), "mixTitle": .string("Mix it"), "mixWhy": .string(""), "back": .string("")]
-        for card in ["hasDrift", "canSplit", "hasMixTitle", "hasWires", "showsWires", "hasBack", "hasWhy", "hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused", "hasLettering", "canLetter"] { row[card] = Self.yes(false) }
+        for card in ["hasDrift", "canSplit", "hasMixTitle", "hasWires", "showsWires", "hasBack", "hasWhy", "hasLinks", "isColour", "isItem", "hasPalette", "hasMix", "hasFollows", "hasPlaces", "canUsual", "hasMissed", "isStart", "isDark", "isTitled", "compares", "isRefused", "hasLettering", "canLetter", "hasFonts"] { row[card] = Self.yes(false) }
         switch pick {
         case .item(let id): if let item = map.item(id) { add(item, showsWires, to: &row) }
         case .colour(let id):
@@ -128,9 +172,11 @@ struct SiteThemeRows {
                 row.merge(["isColour": Self.yes(true), "isRefused": Self.yes(isRefused), "name": .string(colour.name ?? ""), "nameHint": .string(colour.name == nil ? "Give it one: plum" : ""), "compares": Self.yes(!colour.everything.isEmpty)]) { $1 }
                 addFollows(colour.everything, title: "What follows it", to: &row)
             }
+        case .font: return row
         case nil:
             let missed = studio.missed?.block.map { studio.title(of: $0) } ?? ""
-            row.merge(["isStart": Self.yes(true), "most": .array(most.map { chip(.item($0.id)) }), "hasMissed": Self.yes(studio.missed?.block != nil), "missed": .string(missed)]) { $1 }
+            row.merge(["isStart": Self.yes(true), "most": .array(most.map { chip(.item($0.id)) }), "hasMissed": Self.yes(studio.missed?.block != nil), "missed": .string(missed),
+                       "hasFonts": Self.yes(studio.missed == nil), "fonts": .array(studio.fonts.all.map { .object(["id": .string("font." + $0.name), "font": .string($0.usual ?? ""), "title": .string(SiteThemeFonts.title($0.name)), "family": .string($0.follows.map { "As \(SiteThemeFonts.title($0))" } ?? $0.usual ?? "Each device’s own")]) })]) { $1 }
         }
         if let drifted = studio.drifted {
             let known = studio.scope?.known(drifted.css)
@@ -141,7 +187,7 @@ struct SiteThemeRows {
         row["hasMixTitle"] = Self.yes(true)
         if let pick {
             row["hasMix"] = Self.yes(css(of: pick) != nil)
-            let id: String = switch pick { case .item(let id), .colour(let id): id }
+            let id: String = switch pick { case .item(let id), .colour(let id), .font(let id): id }
             addPlaces(of: map.changes(with: id).map(\.id), isOpen: showsWhere, to: &row)
         }
         return row
@@ -182,7 +228,7 @@ struct SiteThemeRows {
     }
 
     /// The parts of a form that are words.
-    private static let words = Set([CmsThemePart.formHeading, .formLabel, .formChoice, .formValue, .formAction, .formHint, .formSmallPrint, .formError].map(SiteThemeMap.id(of:)))
+    private static let words = Set([CmsThemePart.formHeading, .formSection, .formLabel, .formChoice, .formValue, .formSum, .formAction, .formHint, .formSmallPrint, .formError].map(SiteThemeMap.id(of:)))
     static let weights = [("regular", "Regular"), ("medium", "Medium"), ("semibold", "Semibold"), ("bold", "Bold")]
 
     /// How large and how heavy its words are, for something that has any, and where it has that from.
@@ -199,7 +245,10 @@ struct SiteThemeRows {
         // Where there is little room, only what can't be seen beside it.
         let note = target == nil || has == nil ? why : shown.lettering == nil ? "From “\(has.flatMap { map.item($0.size?.from ?? $0.weight?.from ?? "") }?.title ?? "")”" : ""
         let again = shown.lettering == nil || target == nil ? nil : above.flatMap { map.lettering(of: $0.id) == nil ? nil : "Follow “\($0.title)” Again" }
+        // The theme's font its words are in, by its name: that is changed for all that is in it, and not here for this one.
+        let font = has?.font?.value ?? CmsThemeFonts.brand
         row.merge([
+            "font": .string(font), "fontTitle": .string(SiteThemeFonts.title(font)), "fontFamily": .string(studio.fonts.usual(font) ?? "Each device’s own"),
             "hasLettering": Self.yes(true), "canLetter": Self.yes(target != nil), "letterWhy": .string(why), "letterNote": .string(note), "again": .string(again ?? ""), "unletter": .string(again ?? (shown.lettering == nil || target == nil ? "" : "Leave It to Each Text")),
             "size": .string(has?.size.map { SiteThemeWords.lettering(CmsLettering(size: $0.value)) } ?? "Varies"), "sizeNow": .number(has?.size?.value ?? 17), "sizeInk": .string(shown.lettering?.size == nil ? "mutedText" : "text"),
             "weight": .string(Self.weights.first { $0.0 == has?.weight?.value }?.1 ?? "Varies"), "weightInk": .string(shown.lettering?.weight == nil ? "mutedText" : "text"),
@@ -227,7 +276,7 @@ struct SiteThemeRows {
     /// Where the site names what is picked, the most first: those on the panel, by their number there.
     func place(_ index: String) -> SiteThemeUses.Place? {
         guard let pick, let index = Int(index) else { return nil }
-        let id: String = switch pick { case .item(let id), .colour(let id): id }
+        let id: String = switch pick { case .item(let id), .colour(let id), .font(let id): id }
         let all = studio.uses?.places(of: map.changes(with: id).map(\.id)) ?? []
         return all.indices.contains(index) ? all[index].place : nil
     }
@@ -237,6 +286,43 @@ struct SiteThemeRows {
         let items = map.allItems.filter { $0.kind == .everySite || $0.kind == .own }
         let count = Dictionary(uniqueKeysWithValues: items.map { ($0.id, studio.uses?.count([$0.id]) ?? 0) })
         return Array(items.sorted { (count[$1.id] ?? 0, $0.id) < (count[$0.id] ?? 0, $1.id) }.prefix(5))
+    }
+
+    // MARK: - A font
+
+    /// What one of the theme's fonts is on each device, the one it is designed on first, with what can be done about the one shown.
+    var font: Row {
+        let fonts = studio.fonts, home = fonts.read.home
+        let designed: Row = ["home": .string(SiteThemeFonts.title(home)), "designed": .array(CmsThemePlatform.allCases.map { .object(["id": .string($0.rawValue), "label": .string(SiteThemeFonts.title($0)), "isChosen": Self.yes($0 == home)]) })]
+        guard let font = studio.font else { return designed.merging(["devices": .array([]), "isFollower": Self.yes(false)]) { $1 } }
+        let name = font.name, usual = font.usual, follows = font.follows
+        let devices = ([home] + CmsThemePlatform.allCases.filter { $0 != home }).map { platform -> CmsJSON in
+            let found = fonts.read.found(name, on: platform), isSeen = studio.platform == platform, isHome = platform == home, symbol = SiteThemeFonts.symbol(platform), family = SiteThemeFonts.family(found, on: platform)
+            // One that follows another is changed there, and so is one that names no font where the site is designed.
+            let isOwn = isSeen && follows == nil && (isHome || usual != nil), stands = !isHome && [.us, .author, .list].contains(found.by)
+            let ours = usual.flatMap { fonts.read.canHave($0, on: platform) && fonts.read.written(name, on: platform)?.names.last.map { CmsThemeFonts.same($0, usual ?? "") } != true ? $0 : CmsThemeFonts.standIn(for: $0)?.family }
+            let again = isHome ? (name == CmsThemeFonts.brand ? "" : "Follow \(SiteThemeFonts.title(CmsThemeFonts.brand))") : fonts.read.written(name, on: platform) == nil ? "" : ours.map { "Go Back to \($0)" } ?? "Leave It Out"
+            let madeFor = studio.madeFor(name, on: platform)
+            return .object([
+                "id": .string(platform.rawValue), "title": .string(platform == .ios ? "iPhone, iPad and Mac" : SiteThemeFonts.title(platform)), "sf": .string(symbol.sf), "material": .string(symbol.material),
+                "font": .string(found.family ?? ""), "family": .string(family), "why": .string(fonts.why(name, on: platform, madeFor: madeFor)), "whyInk": .string(found.by == .nobody || madeFor != nil ? "warning" : "mutedText"),
+                "isSeen": Self.yes(isSeen), "isNotSeen": Self.yes(!isSeen), "ink": .string(isSeen ? "primary" : "mutedText"), "says": .string(isSeen ? "On the phone now" : ""),
+                "canChange": Self.yes(isOwn), "change": .string(usual == nil ? "Choose a Font" : "Use Another Font"),
+                "canSize": Self.yes(isOwn && stands), "sizeNow": .number((found.size * 100).rounded()), "size": .string(SiteThemeFonts.size(found.size)), "sizeInk": .string(found.size == 1 ? "mutedText" : "text"),
+                "canAll": Self.yes(isOwn && stands && fonts.isOnSome(name, on: platform)), "isAll": Self.yes(!found.isForOthers), "all": .string("\(family) for everybody"), "allWhy": .string("Also where a device has \(usual ?? ""), so the site looks the same on all of them."),
+                "again": .string(isOwn ? again : ""),
+            ])
+        }
+        return designed.merging(["devices": .array(devices), "isFollower": Self.yes(follows != nil), "follows": .string(follows.map(SiteThemeFonts.title) ?? ""), "followsId": .string(follows.map { "font." + $0 } ?? ""), "homeId": .string(home.rawValue)]) { $1 }
+    }
+
+    /// The fonts to choose from, by where they are from.
+    func choices(finding words: String) -> [Row] {
+        guard let (name, platform) = studio.choosing else { return [] }
+        return studio.fonts.shelves(for: name, on: platform, own: studio.ownFonts, finding: words).flatMap { shelf in
+            shelf.choices.map { ["key": .string(($0.isName ? "name." : "font.") + $0.id), "section": .string(shelf.title), "font": .string($0.isName ? studio.fonts.usual($0.id) ?? "" : $0.id), "title": .string($0.title),
+                                 "note": .string($0.note), "isChosen": Self.yes($0.isChosen), "says": .string($0.isChosen ? "Chosen" : "")] }
+        }
     }
 
     // MARK: - Its changes

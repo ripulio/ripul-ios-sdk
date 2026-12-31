@@ -95,17 +95,19 @@ struct CmsAgGridBlockView: View {
     private var browsePresentation: String {
         authoredPresentation == "grid" ? "list" : authoredPresentation
     }
-    private var viewToggleEnabled: Bool { props.bool("nativeViewToggle") ?? false }
-    private var presentation: String {
-        guard viewToggleEnabled, let userViewIntent else { return authoredPresentation }
+    private func viewToggleEnabled(visibleColumnCount: Int) -> Bool {
+        CmsAgGridLayout.showsViewToggle(props: props, visibleColumnCount: visibleColumnCount)
+    }
+    private func activePresentation(visibleColumnCount: Int) -> String {
+        guard viewToggleEnabled(visibleColumnCount: visibleColumnCount), let userViewIntent else { return authoredPresentation }
         return userViewIntent == "grid" ? "grid" : browsePresentation
     }
     private var viewIntentPersistenceKey: String {
         "io.ripul.cms.gridPresentation.\(runtime.cmsId).\(outputSlug)"
     }
-    private var viewIntentBinding: Binding<String> {
+    private func viewIntentBinding(visibleColumnCount: Int) -> Binding<String> {
         Binding(
-            get: { presentation == "grid" ? "grid" : "browse" },
+            get: { activePresentation(visibleColumnCount: visibleColumnCount) == "grid" ? "grid" : "browse" },
             set: { intent in
                 userViewIntent = intent
                 UserDefaults.standard.set(intent, forKey: viewIntentPersistenceKey)
@@ -115,7 +117,54 @@ struct CmsAgGridBlockView: View {
     /// `contained` (default) scrolls records inside the block's height —
     /// parity with the web grid; `page` flows rows with the page scroll.
     private var scrollContained: Bool { (props.string("nativeScroll") ?? "contained") != "page" }
-    private var blockHeight: CGFloat { CmsCss.points(props.string("height")) ?? 400 }
+    /// True when the outer block frame pins an explicit vertical height
+    /// (`frame.size == "fixed"`). In that case the inner scroll container flexes
+    /// to fit the remaining height inside the frame instead of forcing a 400pt
+    /// height that overflows above/below the block.
+    private var hasFixedFrameHeight: Bool { CmsAgGridLayout.fixedFrameHeight(of: block.presentationFrame) != nil }
+    private var effectiveScrollHeight: CGFloat? {
+        CmsAgGridLayout.effectiveScrollHeight(frame: block.presentationFrame, props: props)
+    }
+    private var gridTitle: String? {
+        let t = props.string("title")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return t.isEmpty ? nil : t
+    }
+    private var tableDef: CmsTableDef? {
+        guard let slug = props.string("tableSlug"), !slug.isEmpty else { return nil }
+        return runtime.tableDefs[slug]
+    }
+    private var isSiteScoped: Bool { runtime.client.siteKeyId != nil }
+    private var editMutation: CmsMutationDef? {
+        guard props.bool("enableCellEditing") == true,
+              let slug = props.string("editMutationSlug"), !slug.isEmpty,
+              let def = runtime.mutationDefs[slug],
+              CmsAgGridEditing.canEdit(table: tableDef, mutation: def, membership: runtime.membership,
+                                       isSiteScoped: isSiteScoped, readOnlyReason: runtime.client.readOnlyReason) else {
+            return nil
+        }
+        return def
+    }
+    private var insertMutation: CmsMutationDef? {
+        guard let slug = props.string("insertMutationSlug"), !slug.isEmpty,
+              let def = runtime.mutationDefs[slug],
+              CmsAgGridEditing.canEdit(table: tableDef, mutation: def, membership: runtime.membership,
+                                       isSiteScoped: isSiteScoped, readOnlyReason: runtime.client.readOnlyReason) else {
+            return nil
+        }
+        return def
+    }
+    private var deleteMutation: CmsMutationDef? {
+        guard let slug = CmsAgGridEditing.resolveDeleteMutationSlug(props: props, mutations: runtime.mutationDefs),
+              let def = runtime.mutationDefs[slug],
+              CmsAgGridEditing.canEdit(table: tableDef, mutation: def, membership: runtime.membership,
+                                       isSiteScoped: isSiteScoped, readOnlyReason: runtime.client.readOnlyReason) else {
+            return nil
+        }
+        return def
+    }
+    private var canTapToEdit: Bool { editMutation != nil }
+    private var hasWatchingModal: Bool { runtime.isSelectionQueryWatched(querySlug) }
+    private var showsRowDisclosure: Bool { hasDrillLink || canTapToEdit || hasWatchingModal || block.props["openRowForm"] != nil }
     private var searchEnabled: Bool { props.bool("enableFiltering") ?? true }
     private var sortEnabled: Bool { props.bool("enableSorting") ?? true }
     private var showGrandTotal: Bool { (props.string("grandTotalRow") ?? "none") != "none" }
@@ -299,9 +348,16 @@ struct CmsAgGridBlockView: View {
             // as the viewer leaves them until the rows reload.
             let groupCol = cols.first { $0.rowGroup }
             let seedKey = groupCol.map { col in "\(result.rows.count)|" + groupedKeys(result.rows, by: col).joined(separator: "\u{1}") }
+            let currentPresentation = activePresentation(visibleColumnCount: visibleCols.count)
             VStack(alignment: .leading, spacing: 8) {
-                toolbar(columns: visibleCols)
-                switch presentation {
+                if let gridTitle {
+                    Text(gridTitle)
+                        .font(runtime.theme.font(.headline, weight: .semibold))
+                        .foregroundColor(runtime.theme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                toolbar(columns: visibleCols, allColumns: cols)
+                switch currentPresentation {
                 case "cards":
                     contained { cardsProjection(columns: visibleCols) }
                 case "grid":
@@ -310,10 +366,12 @@ struct CmsAgGridBlockView: View {
                     contained { listProjection(rows: rows, columns: cols) }
                 }
                 // Grid renders its own column-aligned pinned total row.
-                if showGrandTotal && presentation != "grid" {
+                if showGrandTotal && currentPresentation != "grid" {
                     grandTotalRow(columns: visibleCols)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: hasFixedFrameHeight ? .infinity : nil, alignment: .topLeading)
+            .clipped()
             .task(id: seedKey) {
                 // Unset keeps today's behaviour exactly (closed, kept across reloads).
                 guard let groupCol, props.double("groupDefaultExpanded") != nil else { return }
@@ -324,24 +382,35 @@ struct CmsAgGridBlockView: View {
     }
 
     /// Contained mode: records scroll inside the block's authored height
-    /// instead of flowing with the page.
+    /// instead of flowing with the page. When bounded by an explicit fixed
+    /// outer frame (`hasFixedFrameHeight`), fills the remaining vertical space
+    /// so the block never overflows its frame.
     @ViewBuilder
     private func contained<V: View>(@ViewBuilder _ inner: () -> V) -> some View {
         if scrollContained {
-            ScrollView(.vertical, showsIndicators: true) {
-                inner()
+            if let height = effectiveScrollHeight {
+                ScrollView(.vertical, showsIndicators: true) {
+                    inner()
+                }
+                .frame(height: height)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    inner()
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            .frame(height: blockHeight)
         } else {
             inner()
         }
     }
 
-    // MARK: - Shared toolbar (search + sort)
+    // MARK: - Shared toolbar (search + sort + add + view toggle)
 
     @ViewBuilder
-    private func toolbar(columns: [Column]) -> some View {
-        if searchEnabled || sortEnabled || viewToggleEnabled {
+    private func toolbar(columns: [Column], allColumns: [Column]) -> some View {
+        let toggleShown = viewToggleEnabled(visibleColumnCount: columns.count)
+        let addMutation = insertMutation
+        if searchEnabled || sortEnabled || toggleShown || addMutation != nil {
             HStack(spacing: 10) {
                 if searchEnabled {
                     HStack(spacing: 6) {
@@ -385,11 +454,26 @@ struct CmsAgGridBlockView: View {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.subheadline)
                             .foregroundColor(sortKey == nil ? runtime.theme.textSecondary : runtime.theme.primary)
+                            .padding(.vertical, 4)
                     }
                 }
-                if viewToggleEnabled {
-                    if !searchEnabled { Spacer(minLength: 0) }
-                    Picker("View", selection: viewIntentBinding) {
+                if !searchEnabled { Spacer(minLength: 0) }
+                if let addMutation {
+                    Button {
+                        openRowEditor(row: [:], columns: allColumns, isInsert: true, mutation: addMutation)
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                            .font(runtime.theme.font(.footnote, weight: .semibold))
+                            .foregroundColor(runtime.theme.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(runtime.theme.primary.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cms.agGrid.add")
+                }
+                if toggleShown {
+                    Picker("View", selection: viewIntentBinding(visibleColumnCount: columns.count)) {
                         Image(systemName: browsePresentation == "cards" ? "square.grid.2x2" : "list.bullet")
                             .tag("browse")
                         Image(systemName: "tablecells")
@@ -397,6 +481,7 @@ struct CmsAgGridBlockView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 96)
+                    .accessibilityIdentifier("cms.agGrid.viewToggle")
                 }
             }
         }
@@ -492,11 +577,11 @@ struct CmsAgGridBlockView: View {
                     let expanded = expandedGroups.contains(groupValue)
                     groupHeader(groupValue, rows: groupRows, columns: columns, expanded: expanded)
                     if expanded {
-                        rowList(groupRows, title: titleCol, trailing: trailingCol, subtitle: Array(subtitleCols))
+                        rowList(groupRows, columns: columns, title: titleCol, trailing: trailingCol, subtitle: Array(subtitleCols))
                     }
                 }
             } else {
-                rowList(rows, title: titleCol, trailing: trailingCol, subtitle: Array(subtitleCols))
+                rowList(rows, columns: columns, title: titleCol, trailing: trailingCol, subtitle: Array(subtitleCols))
             }
         }
         .background(
@@ -560,17 +645,17 @@ struct CmsAgGridBlockView: View {
         return CmsStyledRows(style: style, items: rows, separatorInset: separatorLeading, swipe: swipeSet) { row in
             let selected = isSelected(row)
             Button {
-                rowTapped(row)
+                rowTapped(row, columns: columns)
             } label: {
                 if let layout {
                     CmsLayoutRowContent(
                         style: style, layout: layout, row: row,
                         column: { presentation($0, in: all) },
-                        // The row's tap drills; its title keeps the style's colour.
-                        navigates: hasDrillLink,
+                        // The row's tap drills or edits; its title keeps the style's colour.
+                        navigates: showsRowDisclosure,
                         rowStyle: CmsColumnPresentation.rowStyle(row: row, columns: presentations)
                     ) {
-                        if !hasDrillLink && selectionMode != "none" {
+                        if !showsRowDisclosure && selectionMode != "none" {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                 .font(.subheadline)
                                 .foregroundColor(selected ? runtime.theme.primary : runtime.theme.textSecondary.opacity(0.4))
@@ -584,9 +669,9 @@ struct CmsAgGridBlockView: View {
                     subtitle: subtitle.isEmpty ? nil
                         : subtitle.map { "\($0.label): \(cellText(row, $0))" }.joined(separator: " · "),
                     trailing: trailing.map { cellText(row, $0) },
-                    navigates: hasDrillLink
+                    navigates: showsRowDisclosure
                 ) {
-                    if !hasDrillLink && selectionMode != "none" {
+                    if !showsRowDisclosure && selectionMode != "none" {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .font(.subheadline)
                             .foregroundColor(selected ? runtime.theme.primary : runtime.theme.textSecondary.opacity(0.4))
@@ -743,24 +828,19 @@ struct CmsAgGridBlockView: View {
         return t
     }
 
-    private func rowList(_ rows: [[String: CmsJSON]], title: Column?, trailing: Column?, subtitle: [Column]) -> some View {
+    private func rowList(_ rows: [[String: CmsJSON]], columns: [Column], title: Column?, trailing: Column?, subtitle: [Column]) -> some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-            listRow(row, title: title, trailing: trailing, subtitle: subtitle)
+            listRow(row, columns: columns, title: title, trailing: trailing, subtitle: subtitle)
             if index < rows.count - 1 {
                 Divider().padding(.leading, 12)
             }
         }
     }
 
-    private func listRow(_ row: [String: CmsJSON], title: Column?, trailing: Column?, subtitle: [Column]) -> some View {
+    private func listRow(_ row: [String: CmsJSON], columns: [Column], title: Column?, trailing: Column?, subtitle: [Column]) -> some View {
         let selected = isSelected(row)
         return Button {
-            // A drill column makes the row a link to the detail — publish the
-            // selection unconditionally so a watching modal/drawer opens. With
-            // no drill column, the tap publishes selection (single/multi) and a
-            // no-selection grid is inert — the web reading, where detail is
-            // driven by an authored modal/drawer watching this query.
-            rowTapped(row)
+            rowTapped(row, columns: columns)
         } label: {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -782,9 +862,7 @@ struct CmsAgGridBlockView: View {
                         .font(runtime.theme.font(.subheadline, weight: .semibold))
                         .foregroundColor(runtime.theme.textPrimary)
                 }
-                // Drill takes the row's tap target — show a disclosure chevron.
-                // Otherwise a selectable grid shows its checkmark.
-                if hasDrillLink {
+                if showsRowDisclosure {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(runtime.theme.textSecondary.opacity(0.5))
@@ -861,7 +939,6 @@ struct CmsAgGridBlockView: View {
     private static let autoGroupColumnWidth: CGFloat = 180
 
     private func gridProjection(rows: [[String: CmsJSON]], columns: [Column]) -> some View {
-        let height = CmsCss.points(props.string("height")) ?? 400
         let stripes = props.bool("enableRowStripes") ?? true
         let groupCol = columns.first { $0.rowGroup }
         let bodyColumns = (groupCol == nil ? columns : columns.filter { !$0.rowGroup }).filter { $0.visible }
@@ -881,7 +958,7 @@ struct CmsAgGridBlockView: View {
                             case .group(_, let value, let groupRows, let expanded):
                                 gridGroupRow(value, rows: groupRows, bodyColumns: bodyColumns, expanded: expanded)
                             case .leaf(_, let row, let stripe, let grouped):
-                                gridLeafRow(row, bodyColumns: bodyColumns, grouped: grouped, stripe: stripe)
+                                gridLeafRow(row, bodyColumns: bodyColumns, allColumns: columns, grouped: grouped, stripe: stripe)
                             }
                             Divider()
                         }
@@ -905,7 +982,8 @@ struct CmsAgGridBlockView: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(height: height)
+        .frame(height: effectiveScrollHeight)
+        .frame(maxHeight: effectiveScrollHeight == nil ? .infinity : nil, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(runtime.theme.divider)
@@ -915,7 +993,7 @@ struct CmsAgGridBlockView: View {
     // Authored header styling — twin of the web's `header` inspector group
     // (headerBgColor / headerTextColor / headerFontSize / headerFontWeight).
     private var headerFont: Font {
-        .system(size: props.double("headerFontSize").map { CGFloat($0) } ?? 12,
+        runtime.theme.font(exactly: props.double("headerFontSize").map { CGFloat($0) } ?? 12,
                 weight: rowWeight(props.string("headerFontWeight")) ?? .semibold)
     }
     private var headerTextColor: Color {
@@ -930,7 +1008,7 @@ struct CmsAgGridBlockView: View {
     // alternateRowColor). Unset props keep the renderer defaults, same as
     // the web falling back to the AG Grid theme.
     private var bodyFont: Font {
-        .system(size: props.double("fontSize").map { CGFloat($0) } ?? 12,
+        runtime.theme.font(exactly: props.double("fontSize").map { CGFloat($0) } ?? 12,
                 weight: rowWeight(props.string("fontWeight")) ?? .regular)
     }
     private var bodyTextColor: Color {
@@ -1020,7 +1098,7 @@ struct CmsAgGridBlockView: View {
         return items
     }
 
-    private func gridLeafRow(_ row: [String: CmsJSON], bodyColumns: [Column], grouped: Bool, stripe: Bool) -> some View {
+    private func gridLeafRow(_ row: [String: CmsJSON], bodyColumns: [Column], allColumns: [Column], grouped: Bool, stripe: Bool) -> some View {
         let selected = isSelected(row)
         return HStack(spacing: 0) {
             if grouped {
@@ -1064,7 +1142,13 @@ struct CmsAgGridBlockView: View {
                 : (rowBackground ?? Color.clear)
         )
         .contentShape(Rectangle())
-        .onTapGesture { toggle(row) }
+        .onTapGesture {
+            if hasDrillLink {
+                toggle(row)
+            } else {
+                rowTapped(row, columns: allColumns)
+            }
+        }
     }
 
     // MARK: - Group/total row styling (authored — twin of the web's
@@ -1084,7 +1168,7 @@ struct CmsAgGridBlockView: View {
     private var groupRowFont: Font {
         let size = props.double("groupRowFontSize").map { CGFloat($0) } ?? 12
         let weight = rowWeight(props.string("groupRowFontWeight")) ?? .bold
-        return .system(size: size, weight: weight)
+        return runtime.theme.font(exactly: size, weight: weight)
     }
     private var groupRowTextColor: Color {
         runtime.theme.resolve(props.string("groupRowTextColor")) ?? runtime.theme.textPrimary
@@ -1098,7 +1182,7 @@ struct CmsAgGridBlockView: View {
             ?? props.double("groupRowFontSize").map { CGFloat($0) } ?? 12
         let weight = rowWeight(props.string("grandTotalFontWeight"))
             ?? rowWeight(props.string("groupRowFontWeight")) ?? .bold
-        return .system(size: size, weight: weight)
+        return runtime.theme.font(exactly: size, weight: weight)
     }
     private var grandTotalTextColor: Color {
         runtime.theme.resolve(props.string("grandTotalTextColor"))
@@ -1296,8 +1380,10 @@ struct CmsAgGridBlockView: View {
     /// Drill: publish this row as the query's selection — regardless of
     /// `rowSelectionMode` — so an authored modal/drawer watching `querySlug`
     /// opens. Twin of the web drillLink handler (setSelectedRows(querySlug,[row])).
-    /// A row's tap: its record form (`openRowForm`), else a drill, else selection.
-    private func rowTapped(_ row: [String: CmsJSON]) {
+    /// A row's tap: its record form (`openRowForm`), else a drill, else native
+    /// inline editing (`enableCellEditing` + `editMutationSlug`), else a watching
+    /// drawer/modal selection, else ordinary row selection.
+    private func rowTapped(_ row: [String: CmsJSON], columns: [Column]) {
         if let spec = CmsRowFormSpec(block.props["openRowForm"]) {
             if let offline = CmsRecordFormRequest.offlineQueuedItem(from: row, runtime: runtime) {
                 rowForm = offline
@@ -1308,7 +1394,78 @@ struct CmsAgGridBlockView: View {
                 return
             }
             rowForm = .opening(spec, row: row, runtime: runtime)
-        } else if hasDrillLink { drill(row) } else { toggle(row) }
+        } else if hasDrillLink {
+            drill(row)
+        } else if let editMutation {
+            openRowEditor(row: row, columns: columns, isInsert: false, mutation: editMutation)
+        } else if hasWatchingModal {
+            runtime.setSelectedRows(querySlug, rows: [row])
+        } else {
+            toggle(row)
+        }
+    }
+
+    private func openRowEditor(row: [String: CmsJSON], columns: [Column], isInsert: Bool, mutation: CmsMutationDef) {
+        let specs = columns.map {
+            CmsAgGridEditing.ColumnSpec(key: $0.key, valueFrom: $0.valueFrom, label: $0.label,
+                                        visible: $0.visible, format: $0.format)
+        }
+        let table = tableDef
+        let insertDefaults = props["insertDefaults"]
+        let inputs = CmsAgGridEditing.formInputs(
+            mutation: mutation, table: table, columns: specs, row: row,
+            isInsert: isInsert, insertDefaults: insertDefaults
+        )
+        guard !inputs.isEmpty else { return }
+        let initial = CmsAgGridEditing.initialValues(
+            for: inputs, row: row, table: table, isInsert: isInsert, insertDefaults: insertDefaults
+        )
+        let title = CmsAgGridEditing.sheetTitle(
+            mutation: mutation, table: table, columns: specs, row: row, isInsert: isInsert
+        )
+        let boundQuery = querySlug
+        let deleteMut = isInsert ? nil : deleteMutation
+        let rt = runtime
+        rowForm = CmsRecordFormRequest(
+            mutationSlug: mutation.slug,
+            title: title,
+            inputs: inputs,
+            values: initial,
+            deleteMutation: deleteMut,
+            deleteLabel: deleteMut == nil ? nil : "Delete",
+            editableValues: true,
+            onSave: { submitted in
+                let payload = CmsAgGridEditing.buildSaveParams(
+                    mutation: mutation, inputs: inputs, submitted: submitted,
+                    row: row, isInsert: isInsert, insertDefaults: insertDefaults
+                )
+                switch await rt.runMutation(mutation.slug, params: payload) {
+                case .done(_, let message):
+                    if !(mutation.invalidateQueries ?? []).contains(boundQuery) {
+                        rt.invalidate(boundQuery)
+                    }
+                    if !message.isEmpty { rt.showNotice(message) }
+                    return nil
+                case .failed(let reason):
+                    return reason
+                }
+            },
+            onDelete: deleteMut.map { del in
+                { _ in
+                    let payload = CmsAgGridEditing.buildDeleteParams(mutation: del, row: row)
+                    switch await rt.runMutation(del.slug, params: payload) {
+                    case .done(_, let message):
+                        if !(del.invalidateQueries ?? []).contains(boundQuery) {
+                            rt.invalidate(boundQuery)
+                        }
+                        if !message.isEmpty { rt.showNotice(message) }
+                        return nil
+                    case .failed(let reason):
+                        return reason
+                    }
+                }
+            }
+        )
     }
 
     private func drill(_ row: [String: CmsJSON]) {

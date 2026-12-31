@@ -30,17 +30,17 @@ package struct CmsStandaloneKpiView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12, alignment: .leading)], alignment: .leading, spacing: 6) {
             if let title, !title.isEmpty {
                 Text(title.uppercased())
-                    .font(.system(size: 11, weight: .bold))
+                    .font(theme.font(exactly: 11, weight: .bold))
                     .foregroundStyle(theme.textSecondary)
             }
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 let shown = item.formattedValue
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(shown)
-                        .font(.system(size: 15, weight: .heavy))
+                        .font(theme.font(exactly: 15, weight: .heavy))
                         .foregroundStyle(theme.primary)
                     Text([item.label, item.subtitle].compactMap { $0 }.joined(separator: " "))
-                        .font(.system(size: 12.5))
+                        .font(theme.font(exactly: 12.5, weight: .regular))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                     if let change = item.changeShown { CmsKpiChangePill(change: change, theme: theme, onFill: true) }
@@ -60,7 +60,7 @@ package struct CmsStandaloneKpiView: View {
         return VStack(spacing: compact ? 6 : 10) {
             if let title, !title.isEmpty {
                 Text(title)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(theme.font(exactly: 11, weight: .bold))
                     .foregroundStyle(theme.primary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 2)
@@ -134,27 +134,27 @@ package struct CmsStandaloneKpiView: View {
     private func tileCell(_ item: CmsChatKpiItem, fg: Color, muted: Color, align: HorizontalAlignment, heavy: Bool) -> some View {
         VStack(alignment: align, spacing: 3) {
             Text(item.label.uppercased())
-                .font(.system(size: heavy ? 9.5 : 10.5, weight: heavy ? .bold : .semibold))
+                .font(theme.font(exactly: heavy ? 9.5 : 10.5, weight: heavy ? .bold : .semibold))
                 .kerning(0.6)
                 .foregroundStyle(muted)
                 .multilineTextAlignment(align == .center ? .center : .leading)
                 .lineLimit(2)
             CmsKpiFigure(change: item.changeShown, theme: theme, alignment: align, onFill: heavy) {
                 Text(item.formattedValue)
-                    .font(.system(size: heavy ? (compact ? 20 : 24) : 22, weight: heavy ? .heavy : .bold))
+                    .font(theme.font(exactly: heavy ? (compact ? 20 : 24) : 22, weight: heavy ? .heavy : .bold))
                     .foregroundStyle(fg)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
             if let sub = item.subtitle, !sub.isEmpty {
                 Text(sub)
-                    .font(.system(size: 11))
+                    .font(theme.font(exactly: 11, weight: .regular))
                     .foregroundStyle(muted)
                     .lineLimit(2)
             }
             if let goal = item.goalShown {
                 CmsKpiGoalBar(goal: goal.share, name: item.label, label: goal.label, bar: heavy ? fg : theme.primary,
-                              track: (heavy ? fg : theme.textPrimary).opacity(heavy ? 0.28 : 0.1), words: muted)
+                              track: (heavy ? fg : theme.textPrimary).opacity(heavy ? 0.28 : 0.1), words: muted, font: theme.font(exactly: 11, weight: .regular))
             }
         }
         .frame(maxWidth: .infinity, alignment: align == .center ? .center : .leading)

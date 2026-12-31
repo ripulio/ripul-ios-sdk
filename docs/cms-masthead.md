@@ -40,6 +40,12 @@ An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on
 
 To let people choose, put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
 
+**Where the app's own arrow stands.** With the title beside it, the system's bar is hidden and the row is the site's: the style's `padding` under the status bar, a row of 44, the `padding` again, then the cut-in. So on an iPhone 16 the title is at 100 points and the band ends at 170, as in WAC's own app. An iPhone Duo held open keeps a strip of 82 points clear for the camera and the clock in its corner, and iOS puts its own bar in that strip, beside them. So does this row, from SDK 0.10.28 (`CmsMastheadBand.ownRow`, `cmsTopChrome`): the header is 118 points there and was 199. `CmsAppView` reads the corner once for all its pages (`WindowTopChrome`, in `RipulUI`), and a long title stops short of the clock.
+
+The arrow's picture starts at the style's `padding`, with 14 points of its button before it, and the title 42 points on. A centred band with `contentTop` has its title there, counted from the top of the screen, and its subtitle straight under it: WAC's big-number headers (Holiday, Event) are 226 points tall on every phone.
+
+A title with a line under it has the room a title by itself has. What the two need over a row of 44 is lent by the padding under them, down to 10 points (`CmsLendingRow`), so every page's header is as tall as the next, as WAC's are.
+
 Each site stores its choice on this device separately from the form presentation preference. The choice applies to pushed pages, forms and nested choices. It leaves sheet dismissal and the confirmation for unsaved changes in place. Keep the visible arrow inside a 44-point touch target and centre the leading title and optional subtitle together against that row.
 
 ### A light status bar and Back, before iOS 27

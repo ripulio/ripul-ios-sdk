@@ -253,6 +253,14 @@ extension SiteWorkspace {
         return item.phrases.first { $0.text == words }.flatMap { reads($0, in: ref) } ?? SiteTemplate(words).plain { SiteValue.label($0, among: []) }
     }
 
+    /// What one of a block's things goes by in a list of them. One that is drawn for each row of a query goes by those cards, as they
+    /// are called on the phone, and by the query's name while there are none.
+    func name(of item: SiteItem, in ref: SiteBlockRef, _ onPage: SiteOnPage) -> String {
+        guard let query = item.query else { return title(of: item, in: ref) }
+        let name = title(ofQuery: query)
+        return onPage.names(of: item) ?? name.prefix(1).uppercased() + name.dropFirst()
+    }
+
     /// A query or a view, by the name the site gives it.
     func title(ofQuery slug: String) -> String {
         let all = ["queries", "views"].flatMap { editor.document.json[$0]?.arrayValue ?? [] }.compactMap(\.objectValue)

@@ -177,9 +177,9 @@ struct CmsActivityThreadsBlockView: View {
 
         VStack(alignment: .leading, spacing: 10) {
             let heading = props.string("heading") ?? "Activity"
-            if !heading.isEmpty { Text(heading).font(.system(size: 18, weight: .bold)) }
+            if !heading.isEmpty { Text(heading).font(runtime.theme.font(exactly: 18, weight: .bold)) }
             if let intro = props.string("intro"), !intro.isEmpty {
-                Text(intro).font(.system(size: 13.5)).foregroundColor(runtime.theme.textSecondary)
+                Text(intro).font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
@@ -192,7 +192,7 @@ struct CmsActivityThreadsBlockView: View {
                 if loading && people.isEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(24)
                 } else if people.isEmpty {
-                    Text("No one on the team yet.").font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary).padding(16)
+                    Text("No one on the team yet.").font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary).padding(16)
                 } else {
                     section("Active", active.count)
                     ForEach(active) { personRow($0) }
@@ -221,7 +221,7 @@ struct CmsActivityThreadsBlockView: View {
 
     private func section(_ label: String, _ n: Int) -> some View {
         Text("\(label.uppercased()) · \(n)")
-            .font(.system(size: 11.5, weight: .bold)).tracking(0.8)
+            .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(0.8)
             .foregroundColor(runtime.theme.textSecondary)
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
     }
@@ -232,18 +232,18 @@ struct CmsActivityThreadsBlockView: View {
                 CmsInitialsAvatar(name: p.name, headshot: p.headshot)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(p.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        Text(p.name).font(runtime.theme.font(exactly: 15, weight: .semibold)).lineLimit(1)
                         Spacer()
                         if let last = p.last {
-                            Text(Self.shortWhen(last.at)).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                            Text(Self.shortWhen(last.at)).font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                         }
                     }
                     HStack {
                         Text(p.last?.text ?? (p.active ? "Nothing logged yet" : "Not active"))
-                            .font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary).lineLimit(1)
+                            .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary).lineLimit(1)
                         Spacer()
                         if !p.entries.isEmpty {
-                            Text("\(p.entries.count)").font(.system(size: 11, weight: .bold))
+                            Text("\(p.entries.count)").font(runtime.theme.font(exactly: 11, weight: .bold))
                                 .foregroundColor(runtime.theme.primary)
                                 .padding(.horizontal, 7).padding(.vertical, 1)
                                 .background(Capsule().fill(runtime.theme.tint))
@@ -271,7 +271,7 @@ struct CmsInitialsAvatar: View {
 
     var body: some View {
         let initials = name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
-        let fallback = Text(initials).font(.system(size: size * 0.36, weight: .bold)).foregroundColor(runtime.theme.primary)
+        let fallback = Text(initials).font(runtime.theme.font(exactly: size * 0.36, weight: .bold)).foregroundColor(runtime.theme.primary)
             .frame(width: size, height: size).background(Circle().fill(runtime.theme.tint))
         if let url = URL(string: headshot), headshot.hasPrefix("http") {
             AsyncImage(url: url) { phase in
@@ -312,10 +312,10 @@ private struct CmsActivityConversation: View {
                 LazyVStack(spacing: 10) {
                     if person.entries.isEmpty {
                         Text(person.active ? "Nothing logged about \(person.firstName) yet." : "Not active.")
-                            .font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary).padding(.top, 40)
+                            .font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary).padding(.top, 40)
                     }
                     ForEach(groups, id: \.key) { group in
-                        Text(group.label).font(.system(size: 12, weight: .semibold)).foregroundColor(runtime.theme.textSecondary)
+                        Text(group.label).font(runtime.theme.font(exactly: 12, weight: .semibold)).foregroundColor(runtime.theme.textSecondary)
                             .padding(.horizontal, 10).padding(.vertical, 3)
                             .background(Capsule().fill(runtime.theme.surfaceMuted))
                             .padding(.top, 6)
@@ -328,10 +328,10 @@ private struct CmsActivityConversation: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text(person.name).font(.system(size: 16, weight: .semibold))
+                        Text(person.name).font(runtime.theme.font(exactly: 16, weight: .semibold))
                         Text([person.active ? "Active" : "Not active", person.job,
                               "\(person.entries.count) \(person.entries.count == 1 ? "entry" : "entries")"].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+                            .font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -361,22 +361,22 @@ private struct CmsActivityConversation: View {
         let shift = CmsActivityThreadsBlockView.shiftLabel(e.shiftDate)
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
             Text("\(CmsActivityThreadsBlockView.senderName(e.by, viewer: viewer, words: runtime.words)) · \(e.at.formatted(CmsCalendar.style.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))))")
-                .font(.system(size: 11)).foregroundColor(runtime.theme.textSecondary)
+                .font(runtime.theme.font(exactly: 11, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(e.kindLabel).font(.system(size: 10.5, weight: .bold)).foregroundColor(color)
+                    Text(e.kindLabel).font(runtime.theme.font(exactly: 10.5, weight: .bold)).foregroundColor(color)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Capsule().fill(color.opacity(0.12)))
-                    if !shift.isEmpty { Text(shift).font(.system(size: 11)).foregroundColor(runtime.theme.textSecondary) }
+                    if !shift.isEmpty { Text(shift).font(runtime.theme.font(exactly: 11, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
                 }
-                Text(e.text).font(.system(size: 14))
+                Text(e.text).font(runtime.theme.font(exactly: 14, weight: .regular))
                 if !e.detail.isEmpty {
                     if e.kind == "message" {
-                        Text(e.detail).font(.system(size: 13)).italic().foregroundColor(runtime.theme.textSecondary)
+                        Text(e.detail).font(runtime.theme.font(exactly: 13, weight: .regular)).italic().foregroundColor(runtime.theme.textSecondary)
                             .padding(.leading, 8)
                             .overlay(alignment: .leading) { Rectangle().fill(color.opacity(0.45)).frame(width: 3) }
                     } else {
-                        Text(e.detail).font(.system(size: 12.5)).foregroundColor(runtime.theme.textSecondary)
+                        Text(e.detail).font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                     }
                 }
             }

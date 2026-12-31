@@ -175,8 +175,8 @@ final class SiteDesignTests: XCTestCase {
         XCTAssertEqual(settings.flatMap(\.settings).first { $0.path.last == "tone" }?.field.label, "Colour style")
         XCTAssertFalse(settings.flatMap(\.settings).contains { $0.path == ["props", "items", 1, "rows", "query"] }, "the list is every design's, and not this one's")
         let list = active.listSettings(in: type)
-        XCTAssertEqual(list.map(\.path).filter { $0.count == 5 }.map { $0[4] }.sorted { "\($0)" < "\($1)" }, ["columns", "group", "key", "max", "query"])
-        XCTAssertEqual(Set(list.filter(\.field.asking.isAdvanced).map { $0.path[4] }), ["key", "columns"])
+        XCTAssertEqual(list.map(\.path).filter { $0.count == 5 }.map { $0[4] }.sorted { "\($0)" < "\($1)" }, ["columns", "fromColumn", "group", "key", "max", "query"])
+        XCTAssertEqual(Set(list.filter(\.field.asking.isAdvanced).map { $0.path[4] }), ["key", "columns", "fromColumn"])
     }
 
     func testABlockListsWhatItUsesAndOffersTheRest() async {

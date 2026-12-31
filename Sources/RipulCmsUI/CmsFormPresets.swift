@@ -157,7 +157,7 @@ struct CmsPresetPicker: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
             .contentShape(Capsule())
-            .modifier(CmsGlassCapsule())
+            .cmsCapsule(theme)
         }
         .buttonStyle(.plain)
         .cmsInspectorID("Cms.presets.open")

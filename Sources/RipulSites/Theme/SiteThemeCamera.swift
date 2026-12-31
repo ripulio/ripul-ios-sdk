@@ -7,8 +7,10 @@ import RipulCmsUI
 enum SiteThemeCamera {
     /// One picture for each theme (nil for the phone's own), all of the same moment: the same page, scrolled
     /// to the same place, with the same rows. Empty when the phone isn't on screen.
-    static func pictures(of phone: SitePhone, wearing themes: [CmsPortalThemeConfig?], scale: CGFloat = 2) -> [UIImage] {
-        wear(themes, on: phone) { glass, left in
+    ///
+    /// - Parameter platform: whose version of each, where that isn't the one the phone shows.
+    static func pictures(of phone: SitePhone, wearing themes: [CmsPortalThemeConfig?], as platform: CmsThemePlatform? = nil, scale: CGFloat = 2) -> [UIImage] {
+        wear(themes, as: platform, on: phone) { glass, left in
             let format = UIGraphicsImageRendererFormat()
             format.scale = scale
             return UIGraphicsImageRenderer(bounds: glass.bounds, format: format).image { _ in draw(glass, without: left) }
@@ -85,26 +87,26 @@ enum SiteThemeCamera {
 
     /// Put each theme on the phone in turn and take something of it. A still of the phone lies over it while
     /// its colours change, and is taken away once it has its own again.
-    private static func wear<T>(_ themes: [CmsPortalThemeConfig?], on phone: SitePhone, _ take: (UIView, [UIView?]) -> T) -> [T] {
+    private static func wear<T>(_ themes: [CmsPortalThemeConfig?], as platform: CmsThemePlatform? = nil, on phone: SitePhone, _ take: (UIView, [UIView?]) -> T) -> [T] {
         guard let glass = phone.glass, let runtime = phone.places.runtime, isOnScreen(glass) else { return [] }
-        let own = runtime.themeConfig
-        let cover = themes.contains { $0 != nil && $0 != own } ? glass.snapshotView(afterScreenUpdates: false) : nil
+        let own = runtime.siteTheme, ownPlatform = runtime.platform, platform = platform ?? ownPlatform
+        let cover = platform != ownPlatform || themes.contains { $0 != nil && $0 != own } ? glass.snapshotView(afterScreenUpdates: false) : nil
         if let cover {
             cover.isUserInteractionEnabled = false
             cover.layer.zPosition = 90_000  // over what a tool drew, under the phone's cutout
             glass.addSubview(cover)
         }
-        func put(_ theme: CmsPortalThemeConfig?) {
-            guard runtime.themeConfig != theme else { return }
-            runtime.themeConfig = theme
-            runtime.rebuildTheme()
+        func put(_ theme: CmsPortalThemeConfig?, _ platform: CmsThemePlatform) {
+            guard runtime.siteTheme != theme || runtime.platform != platform else { return }
+            runtime.show(as: platform)
+            if runtime.siteTheme != theme { runtime.useTheme(theme) }
             glass.layoutIfNeeded()
         }
         let out = themes.map { theme in
-            put(theme ?? own)
+            put(theme ?? own, platform)
             return take(glass, [cover, phone.overlay])
         }
-        put(own)
+        put(own, ownPlatform)
         // Parts that follow a theme a moment late are still catching up with their own.
         if let cover { DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { cover.removeFromSuperview() } }
         return out

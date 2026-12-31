@@ -38,29 +38,23 @@ public enum PhotoAttachmentHelper {
     /// JPEG compression quality (0.0–1.0), as the camera already used.
     public static var compressionQuality: CGFloat = 0.7
 
-    static func makeAttachment(from data: Data) -> NativeImageAttachment? {
+    static func makeAttachment(from data: Data, name: String? = nil) -> NativeImageAttachment? {
         #if os(iOS)
         guard let uiImage = UIImage(data: data) else { return nil }
-        return makeAttachment(from: uiImage)
+        return makeAttachment(from: uiImage, name: name)
         #elseif os(macOS)
-        let id = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 0..<100000))"
         guard let nsImage = NSImage(data: data) else { return nil }
-        let resized = downsampleMac(nsImage, maxDimension: maxDimension)
-        let tiffData = resized.tiffRepresentation
-        let bitmap = tiffData.flatMap { NSBitmapImageRep(data: $0) }
-        let jpeg = bitmap?.representation(using: .jpeg, properties: [.compressionFactor: compressionQuality]) ?? data
-        let base64 = jpeg.base64EncodedString()
-        return NativeImageAttachment(id: id, mediaType: "image/jpeg", data: base64, thumbnail: resized)
+        return makeAttachment(from: nsImage, name: name, fallbackData: data)
         #endif
     }
 
     #if os(iOS)
     /// Clipboard images use exactly the same normalization as Photos selections.
-    static func makeAttachment(from image: UIImage) -> NativeImageAttachment? {
+    static func makeAttachment(from image: UIImage, name: String? = nil) -> NativeImageAttachment? {
         let resized = downsample(image, maxDimension: maxDimension)
         guard let jpeg = resized.jpegData(compressionQuality: compressionQuality) else { return nil }
         return NativeImageAttachment(id: "img_\(UUID().uuidString)", mediaType: "image/jpeg",
-                                     data: jpeg.base64EncodedString(), thumbnail: resized)
+                                     data: jpeg.base64EncodedString(), thumbnail: resized, name: name)
     }
 
     /// Items dropped on the composer (Finder files, Photos, a browser's
@@ -123,6 +117,18 @@ public enum PhotoAttachmentHelper {
         }
     }
     #elseif os(macOS)
+    static func makeAttachment(from image: NSImage, name: String? = nil, fallbackData: Data? = nil) -> NativeImageAttachment? {
+        let id = "img_\(UUID().uuidString)"
+        let resized = downsampleMac(image, maxDimension: maxDimension)
+        let tiffData = resized.tiffRepresentation
+        let bitmap = tiffData.flatMap { NSBitmapImageRep(data: $0) }
+        guard let jpeg = bitmap?.representation(using: .jpeg, properties: [.compressionFactor: compressionQuality]) ?? fallbackData else {
+            return nil
+        }
+        return NativeImageAttachment(id: id, mediaType: "image/jpeg",
+                                     data: jpeg.base64EncodedString(), thumbnail: resized, name: name)
+    }
+
     private static func downsampleMac(_ image: NSImage, maxDimension: CGFloat) -> NSImage {
         let size = image.size
         let scale = min(maxDimension / max(size.width, size.height), 1.0)

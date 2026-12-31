@@ -33,6 +33,16 @@ public enum SiteBlockLooks {
     public static func shelf(_ type: String) -> SiteBlockShelf { looks[type]?.shelf ?? .other }
     static var types: [String] { Array(looks.keys) }
 
+    /// One of the things a block of this type is made of: a card, unless there is more to say.
+    static func symbol(ofItemIn type: String, isForEachRow: Bool = false) -> String {
+        switch type {
+        case "gallery": "photo"
+        case "kpiStrip": "number"
+        case "linkList", "menuGrid", "navContribution", "sidebarNav", "tabBar", "topNav": "link"
+        default: isForEachRow ? "rectangle.stack" : "rectangle"
+        }
+    }
+
     /// A group of settings, by the first of these words its name has in it.
     static func symbol(ofGroup name: String) -> String {
         let name = name.lowercased()

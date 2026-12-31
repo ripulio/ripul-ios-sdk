@@ -39,6 +39,8 @@ public struct NativeTrainyardNotice: Equatable {
         case storage
         case process
         case watchdog
+        case archive
+        case branch
     }
 
     public enum ChipIcon: String, Equatable {
@@ -50,6 +52,8 @@ public struct NativeTrainyardNotice: Equatable {
         case disk
         case queue
         case tag
+        case folder
+        case archive
 
         public var sfSymbol: String {
             switch self {
@@ -61,6 +65,8 @@ public struct NativeTrainyardNotice: Equatable {
             case .disk: return "internaldrive"
             case .queue: return "list.bullet"
             case .tag: return "tag"
+            case .folder: return "folder"
+            case .archive: return "archivebox"
             }
         }
     }
@@ -349,6 +355,8 @@ public struct NativeTrainyardNotice: Equatable {
         case .storage: return "internaldrive.fill"
         case .process: return "exclamationmark.triangle.fill"
         case .watchdog: return "shield.checkered"
+        case .archive: return "archivebox.fill"
+        case .branch: return "arrow.triangle.branch"
         }
     }
 
@@ -363,7 +371,7 @@ public struct NativeTrainyardNotice: Equatable {
     }
 
     public var hasDetails: Bool { !details.isEmpty }
-    public var hasFooter: Bool { hasDetails || openTarget != nil }
+    public var hasFooter: Bool { true }
 }
 
 /// Structured native SwiftUI card for all non-job Trainyard notices.
@@ -646,6 +654,23 @@ struct NativeTrainyardNoticeCard: View {
             }
 
             Spacer(minLength: 0)
+
+            Button {
+                notice.helpSection.open()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "questionmark.circle")
+                        .font(.ripulIcon(size: 11, weight: .medium))
+                    Text("Help")
+                }
+                .font(.ripul(.caption, weight: .medium))
+                .foregroundStyle(.ripul(.accent))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Help: \(notice.helpSection.label)")
+            .accessibilityIdentifier("NativeTrainyardNotice.helpLink")
 
             if let target = notice.openTarget {
                 Button {

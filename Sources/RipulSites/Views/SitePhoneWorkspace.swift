@@ -22,7 +22,12 @@ struct SitePhoneWorkspace: View {
 
     var body: some View {
         SitesPage(slug: "site_open", rows: [SiteOpenRows.strip: [SiteOpenRows.strip(of: workspace)]],
-                  slots: ["sites.phones": { [workspace] part in AnyView(SitePhoneDesk(workspace: workspace, part: part)) }]) { SiteOpenRows.act($0, $1, on: workspace) }
+                  slots: ["sites.phones": { [workspace] part in AnyView(SitePhoneDesk(workspace: workspace, part: part)) }]) { name, said in
+            // Beside the page a tool's list is its panel's other side, and is there already while nothing is picked.
+            if name == "open.list", hasSidePanel, let tool = workspace.tool {
+                if tool.hasPicked(workspace) { withAnimation(.snappy) { workspace.showsOutline.toggle() } }
+            } else { SiteOpenRows.act(name, said, on: workspace) }
+        }
             .environment(\.siteScreenEdges, edges)
             // Under the buttons over a phone, which stay there to be pressed. They lie over its page, which would take
             // their taps from them.
@@ -84,7 +89,7 @@ struct SitePhoneDesk: View {
             desk.overlay { if isFilled { SiteShrinker(room: room) { withAnimation(.snappy) { workspace.isFilled = false } }.transition(.opacity) } }
             if hasSidePanel, let tool = workspace.tool {
                 Divider()
-                tool.panel(workspace).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
+                tool.panel(workspace).environment(\.siteTurnsOver, true).modifier(SiteOverKeyboard(workspace: workspace)).padding(.top, 10)
                     // Up against the inset of a screen on its side, its lines would run on under it.
                     .padding(.trailing, 1 + (isFilled ? edges.trailing : 0))
                     .padding(.top, isFilled ? edges.top : 0)

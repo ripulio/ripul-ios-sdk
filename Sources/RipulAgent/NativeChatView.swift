@@ -272,6 +272,12 @@ public struct NativeChatView: View {
                     NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
                     return .handled
                 }
+                #if os(iOS)
+                if let artefactLink = RipulArtefactLink.parse(url) {
+                    NotificationCenter.default.post(name: .ripulOpenAppURL, object: artefactLink.openArtefactURL)
+                    return .handled
+                }
+                #endif
                 if bridge != nil, let references = NativeChatFileReferences.references(in: url) {
                     let chatId = store.currentChatId ?? ""
                     if references.count == 1 { openHostFile(references[0].href, chatId: chatId) }

@@ -419,7 +419,7 @@ final class SiteThemeTests: XCTestCase {
         draft.set(["theme", "components", "form.save"], to: nil)
         draft.set(["theme", "primitives", "new"], to: .string("#010203"))
         let changes = SiteThemeChange.between(site.themeJSON, draft.themeJSON)
-        XCTAssertEqual(changes.map(\.sentence), ["new is new", "Save button uses the usual colour instead of Main", "Extra is new", "The theme's typography changed"])
+        XCTAssertEqual(changes.map(\.sentence), ["new is new", "Save button uses the usual colour instead of Main", "Extra is new", "Brand font is Inter instead of Avenir Next"])
         XCTAssertEqual(changes.reduce(draft.themeJSON) { $1.undone(live: site.themeJSON, draft: $0) }, site.themeJSON)
     }
 
@@ -482,7 +482,7 @@ final class SiteThemeTests: XCTestCase {
         }
         XCTAssertEqual(key.theme.objectValue?["typography"], site.themeJSON?.objectValue?["typography"], "only colours change")
         let many = SiteColourKey(theme: json("{\"semantic\":{" + (0..<300).map { "\"m\($0)\":\"primary\"" }.joined(separator: ",") + "}}"))
-        XCTAssertEqual(many.ids.count, 328, "more than there are colours for")
+        XCTAssertEqual(many.ids.count, 330, "more than there are colours for")
     }
 
     /// WAC Next's headers: a title and a see-through line under it, on a fade that is another colour every pixel or two.
@@ -720,6 +720,20 @@ final class SiteThemeTests: XCTestCase {
         XCTAssertEqual(picture.pieces(of: ["mutedText"]).count, 5)
         XCTAssertEqual(Set(picture.outlines(of: ["mutedText"]).map(\.frame)), [CGRect(x: 10, y: 10, width: 90, height: 39), CGRect(x: 120, y: 25, width: 40, height: 9), CGRect(x: 10, y: 70, width: 30, height: 9)])
         XCTAssertEqual(picture.outlines(of: ["mutedText", "text"]).count, 4, "another colour's words are another piece")
+    }
+
+    /// The larger words are, the further apart they stand: "My documents" at 24 points was two outlines.
+    func testLargeWordsOnALineHaveOneOutline() throws {
+        let key = SiteColourKey(theme: site.themeJSON)
+        func word(_ item: String, _ x: Int, _ width: Int, _ height: Int, y: Int = 10) -> (item: String, frame: CGRect, part: Double) { (item, CGRect(x: x, y: y, width: width, height: height), 1) }
+        let picture = try picture(CGSize(width: 260, height: 90), key: key, [
+            ("paper", CGRect(x: 0, y: 0, width: 260, height: 90), 1),
+            word("text", 10, 30, 20), word("text", 49, 80, 18), word("text", 160, 40, 18), word("mutedText", 210, 30, 18),
+            word("text", 10, 30, 9, y: 60), word("text", 49, 30, 9, y: 60),
+        ])
+        XCTAssertEqual(picture.pieces(of: ["text"]).count, 5)
+        XCTAssertEqual(Set(picture.outlines(of: ["text"]).map(\.frame)), [CGRect(x: 10, y: 10, width: 119, height: 20), CGRect(x: 160, y: 10, width: 40, height: 18), CGRect(x: 10, y: 60, width: 30, height: 9), CGRect(x: 49, y: 60, width: 30, height: 9)],
+                       "one line, and not what stands further off, nor small things beside each other")
     }
 
     func testWordsOnWhatTheThemeDoesntColour() throws {

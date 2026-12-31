@@ -14,6 +14,51 @@ import SwiftUI
 /// clamp(10, 8 + 1.2%w, 12) — px ≡ pt), authored TypographyValue
 /// size/weight overrides them, and sizes are FIXED (authored content does
 /// not track Dynamic Type). Row + wrap uses an adaptive grid.
+/// Pure template-resolution helpers for KPI strips: detect unresolved
+/// `@slug.column` or `{column}` placeholders so tiles show a clean skeleton
+/// while data loads instead of flashing raw formula strings.
+enum CmsKpiTemplate {
+    /// True when `text` still contains an unresolved `@slug.column` token
+    /// (ignoring email addresses like `user@example.com` where `@` follows an
+    /// identifier character).
+    static func hasUnresolvedAtToken(_ text: String) -> Bool {
+        guard text.contains("@") else { return false }
+        guard let regex = try? NSRegularExpression(
+            pattern: #"(?:^|[^a-zA-Z0-9_\\])@[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*"#
+        ) else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    /// True when the raw KPI expression references a dynamic token (`@slug.col`
+    /// or `{col}` with a `querySlug`).
+    static func isDynamic(raw: String, source: String?) -> Bool {
+        if hasUnresolvedAtToken(raw) { return true }
+        if source != nil, !CmsListRowLayout.slots(raw).isEmpty { return true }
+        return false
+    }
+
+    /// True when the KPI value is still waiting for its backing query or
+    /// aggregate source to load and should render a skeleton placeholder.
+    static func isWaiting(raw: String, resolved: String, source: String?, queryLoading: Bool) -> Bool {
+        if hasUnresolvedAtToken(resolved) { return true }
+        if source != nil, !CmsListRowLayout.slots(raw).isEmpty, queryLoading { return true }
+        return false
+    }
+
+    /// Representative placeholder text matching the tile's format so the
+    /// `.redacted(reason: .placeholder)` skeleton holds a steady width & height.
+    static func skeletonSample(format: String?) -> String {
+        guard let format, !format.isEmpty else { return "120" }
+        if format.contains("£") { return "£1,200" }
+        if format.contains("$") { return "$1,200" }
+        if format.contains("€") { return "€1,200" }
+        if format.contains("%") { return "45%" }
+        if format.contains(",") { return "1,200" }
+        return "120"
+    }
+}
+
 struct CmsKpiStripBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
@@ -25,6 +70,8 @@ struct CmsKpiStripBlockView: View {
         var change: CmsKpiFigures.Change?
         var goal: CmsKpiFigures.Goal?
         var goalLabel = ""
+        var valueLoading = false
+        var subtitleLoading = false
     }
 
     private var isRow: Bool { (block.props.string("direction") ?? "row") == "row" }
@@ -51,26 +98,73 @@ struct CmsKpiStripBlockView: View {
         guard case .array(let raw) = props["items"] ?? .null else { return [] }
         let source = self.source
         let row = source.flatMap { runtime.recordRow(for: $0) }
+        let queryLoading: Bool = {
+            guard let source else { return false }
+            switch runtime.state(for: source) {
+            case .idle, .loading: return true
+            case .ok, .error, .waiting: return false
+            }
+        }()
         return raw.compactMap { entry in
             guard let obj = entry.objectValue else { return nil }
+            let rawText: (String) -> String = { key in
+                guard let v = obj[key], v != .null else { return "" }
+                return v.displayString
+            }
             // A dot-path binding replaces the whole prop value — often with a
             // NUMBER (grid aggregate), so read via displayString, never the
             // string-only accessor. (Closure, not a nested func — a func
             // would drop the enclosing MainActor isolation.)
-            let text: (String) -> String = { key in
-                guard let v = obj[key], v != .null else { return "" }
-                let written = v.displayString
+            let resolve: (String) -> String = { written in
+                guard !written.isEmpty else { return "" }
                 return source != nil && written.contains("{") ? Self.fillWords(written, row: row) : runtime.resolveTemplate(written)
             }
             let format = obj.string("format").flatMap { $0.isEmpty ? nil : $0 }
-            let shown: (String) -> String = { raw in format.map { CmsFormatValue.apply(raw, pattern: $0) } ?? raw }
-            let value = text("value"), goal = text("goal"), goalLabel = text("goalLabel")
+            let shown: (String) -> String = { val in format.map { CmsFormatValue.apply(val, pattern: $0) } ?? val }
+
+            let rawLabel = rawText("label"), resolvedLabel = resolve(rawLabel)
+            let rawValue = rawText("value"), resolvedValue = resolve(rawValue)
+            let rawSubtitle = rawText("subtitle"), resolvedSubtitle = resolve(rawSubtitle)
+            let rawChange = rawText("change"), resolvedChange = resolve(rawChange)
+            let rawPrevious = rawText("previous"), resolvedPrevious = resolve(rawPrevious)
+            let rawGoal = rawText("goal"), resolvedGoal = resolve(rawGoal)
+            let rawGoalLabel = rawText("goalLabel"), resolvedGoalLabel = resolve(rawGoalLabel)
+
+            let valueWaiting = CmsKpiTemplate.isWaiting(
+                raw: rawValue, resolved: resolvedValue, source: source, queryLoading: queryLoading
+            )
+            let subtitleWaiting = CmsKpiTemplate.isWaiting(
+                raw: rawSubtitle, resolved: resolvedSubtitle, source: source, queryLoading: queryLoading
+            )
+            let valueIsDynamic = CmsKpiTemplate.isDynamic(raw: rawValue, source: source)
+            let displayValue: String
+            if valueWaiting {
+                displayValue = CmsKpiTemplate.skeletonSample(format: format)
+            } else if valueIsDynamic && resolvedValue.isEmpty {
+                // Resolved to null/empty (e.g. 0-row table aggregate or missing field).
+                displayValue = "—"
+            } else {
+                displayValue = shown(resolvedValue)
+            }
+            let displaySubtitle = subtitleWaiting ? "Loading" : resolvedSubtitle
+            let safeChange = (valueWaiting || CmsKpiTemplate.hasUnresolvedAtToken(resolvedChange) || CmsKpiTemplate.hasUnresolvedAtToken(resolvedPrevious))
+                ? nil
+                : CmsKpiFigures.change(value: resolvedValue, written: resolvedChange, previous: resolvedPrevious, rising: obj.string("rising"))
+            let safeGoal = (valueWaiting || CmsKpiTemplate.hasUnresolvedAtToken(resolvedGoal))
+                ? nil
+                : CmsKpiFigures.goal(value: resolvedValue, goal: resolvedGoal)
+            let safeLabel = CmsKpiTemplate.hasUnresolvedAtToken(resolvedLabel) ? "" : resolvedLabel
+
             return KpiItem(
-                // A dash until there is a row to read it from.
-                label: text("label"), value: source != nil && value.isEmpty ? "—" : shown(value), subtitle: text("subtitle"),
-                change: CmsKpiFigures.change(value: value, written: text("change"), previous: text("previous"), rising: obj.string("rising")),
-                goal: CmsKpiFigures.goal(value: value, goal: goal),
-                goalLabel: goalLabel.isEmpty ? "Goal \(shown(goal))" : goalLabel)
+                label: safeLabel,
+                value: displayValue,
+                subtitle: displaySubtitle,
+                change: safeChange,
+                goal: safeGoal,
+                goalLabel: resolvedGoalLabel.isEmpty ? "Goal \(shown(resolvedGoal))" : resolvedGoalLabel,
+                valueLoading: valueWaiting,
+                subtitleLoading: subtitleWaiting
+            )
         }
     }
 
@@ -264,16 +358,16 @@ private struct KpiTileView: View {
     // Authored size wins; else the fluid clamp; responsiveText off = the
     // web's static defaults (label 11, value h4 = 34, subtitle 12).
     private var labelFont: Font {
-        .system(size: CmsTypography.size(labelTypography) ?? (heavy ? 9.5 : (responsive ? fluid(9, 8, 0.01, 11) : 11)),
+        theme.font(exactly: CmsTypography.size(labelTypography) ?? (heavy ? 9.5 : (responsive ? fluid(9, 8, 0.01, 11) : 11)),
                 weight: CmsTypography.weight(labelTypography) ?? (heavy ? .bold : .semibold))
     }
     private var valueFont: Font {
-        .system(size: CmsTypography.size(valueTypography)
+        theme.font(exactly: CmsTypography.size(valueTypography)
                     ?? (heavy ? (responsive ? fluid(18, 4, 0.17, 26) : 22) : (responsive ? fluid(16, 8.8, 0.05, 32) : 34)),
                 weight: CmsTypography.weight(valueTypography) ?? (heavy ? .heavy : .bold))
     }
     private var subtitleFont: Font {
-        .system(size: CmsTypography.size(subtitleTypography) ?? (responsive ? fluid(10, 8, 0.012, 12) : 12),
+        theme.font(exactly: CmsTypography.size(subtitleTypography) ?? (responsive ? fluid(10, 8, 0.012, 12) : 12),
                 weight: CmsTypography.weight(subtitleTypography) ?? .regular)
     }
 
@@ -292,17 +386,19 @@ private struct KpiTileView: View {
                     .lineLimit(responsive ? 1 : nil)
                     .minimumScaleFactor(responsive ? 0.5 : 1)
                     .foregroundColor(valueColor ?? .primary)
+                    .redacted(reason: item.valueLoading ? .placeholder : [])
             }
             if !item.subtitle.isEmpty {
                 Text(item.subtitle)
                     .font(subtitleFont)
                     .foregroundColor(subtitleColor ?? .secondary)
+                    .redacted(reason: item.subtitleLoading ? .placeholder : [])
             }
             if let goal = item.goal {
                 CmsKpiGoalBar(goal: goal, name: item.label, label: item.goalLabel,
                               bar: onFill ? valueColor ?? .white : theme.primary,
                               track: onFill ? (valueColor ?? .white).opacity(0.28) : theme.textPrimary.opacity(0.1),
-                              words: subtitleColor ?? theme.textSecondary)
+                              words: subtitleColor ?? theme.textSecondary, font: theme.font(exactly: 11, weight: .regular))
             }
         }
         // Its own height, whatever it is offered: a stack shares out a height by the line, and the number, the one that can

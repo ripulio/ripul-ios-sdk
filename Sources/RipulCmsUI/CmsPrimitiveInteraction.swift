@@ -308,7 +308,7 @@ struct CmsHoldControl<Content: View>: View {
             }
             .overlay(alignment: .top) {
                 if hint != nil, hold.hintEdge == nil {
-                    Text(hold.hint).font(.caption).padding(6)
+                    Text(hold.hint).font(theme.font(.caption)).padding(6)
                         .background(.regularMaterial, in: Capsule())
                         .fixedSize().offset(y: -34).allowsHitTesting(false)
                 }

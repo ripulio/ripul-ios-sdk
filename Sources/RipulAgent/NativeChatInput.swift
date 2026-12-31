@@ -316,6 +316,7 @@ public struct NativeChatInput: View {
     @State private var composerFocused = false
     private var chromeInteraction: Bool {
         composerFocused || isDictating || showPhotoPicker || showCamera || showHistorySheet
+            || editingImageAttachment != nil
             || showAtSuggestions || showSlashMenu
     }
     @Binding var text: String
@@ -459,6 +460,7 @@ public struct NativeChatInput: View {
     /// Classes hidden via the toggle chips (persisted in UserDefaults).
     @State private var hiddenClasses: Set<String> = Set(AtClassToggleSpec.all.filter { AtClassToggles.isHidden($0.key) }.map(\.key))
     @State private var showHistorySheet = false
+    @State private var editingImageAttachment: NativeImageAttachment?
     @State private var historyDraftAttachments: [NativeImageAttachment] = []
     @State private var showSlashMenu = false
     @State private var slashFilter = ""
@@ -889,6 +891,7 @@ public struct NativeChatInput: View {
         }
         .onDisappear { composerChrome?.setInteraction("input", active: false) }
         .onChange(of: contextSessionID) { _ in
+            editingImageAttachment = nil
             usedRecentAtMentions = []
             dismissAtOverlay()
         }
@@ -934,6 +937,22 @@ public struct NativeChatInput: View {
                 }
             }
             .ignoresSafeArea()
+        }
+        .ripulSheet(item: $editingImageAttachment) { target in
+            NativeComposerImageMarkupSheet(
+                attachment: target,
+                onSave: { updated in
+                    imageAttachments = NativeComposerImageMarkup.replacing(
+                        id: target.id,
+                        in: imageAttachments,
+                        with: updated
+                    )
+                    editingImageAttachment = nil
+                },
+                onCancel: {
+                    editingImageAttachment = nil
+                }
+            )
         }
     }
 
@@ -2739,20 +2758,43 @@ public struct NativeChatInput: View {
     private var imageThumbsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(imageAttachments) { attachment in
+                ForEach(Array(imageAttachments.enumerated()), id: \.element.id) { index, attachment in
                     ZStack(alignment: .topTrailing) {
                         if attachment.isImage {
-                            Image(uiImage: attachment.thumbnail)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 56, height: 56)
-                                // scroll-ok: single 56pt attachment thumbnail
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            Button {
+                                dismissKeyboard()
+                                editingImageAttachment = attachment
+                            } label: {
+                                ZStack(alignment: .bottomTrailing) {
+                                    Image(uiImage: attachment.thumbnail)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 56, height: 56)
+                                        // scroll-ok: single 56pt attachment thumbnail
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                    Image(systemName: "pencil.tip")
+                                        .font(.ripulIcon(size: 10, weight: .semibold))
+                                        .foregroundStyle(.ripul(system: .white))
+                                        .frame(width: 18, height: 18)
+                                        .background(
+                                            Circle().fill(Color.ripul(system: .black).opacity(0.62))
+                                        )
+                                        .padding(3)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Mark up \(attachment.name ?? "attached image")")
+                            .accessibilityIdentifier("NativeChatInput.attachment.markup.\(index)")
                         } else {
                             fileChip(attachment)
                         }
 
                         Button {
+                            if editingImageAttachment?.id == attachment.id {
+                                editingImageAttachment = nil
+                            }
                             imageAttachments.removeAll { $0.id == attachment.id }
                             selectedPhotos = []
                         } label: {
@@ -2761,6 +2803,8 @@ public struct NativeChatInput: View {
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.ripul(system: .white), .ripul(.neutral))
                         }
+                        .accessibilityLabel("Remove \(attachment.name ?? (attachment.isImage ? "attached image" : "attached file"))")
+                        .accessibilityIdentifier("NativeChatInput.attachment.remove.\(index)")
                         .offset(x: 6, y: -6)
                     }
                 }
@@ -2887,6 +2931,7 @@ public struct NativeChatInput: View {
     /// The character index where the `@` trigger was typed
     @State private var atTriggerIndex: String.Index?
     @State private var showHistorySheet = false
+    @State private var editingImageAttachment: NativeImageAttachment?
     @State private var historyDraftAttachments: [NativeImageAttachment] = []
     @State private var showAtSuggestions = false
     @State private var allElementSuggestions: [ElementSuggestion] = []
@@ -3753,6 +3798,7 @@ public struct NativeChatInput: View {
         .animation(.easeInOut(duration: 0.2), value: imageAttachments.count)
         .animation(.easeInOut(duration: 0.2), value: isAgentRunning)
         .onChange(of: contextSessionID) { _ in
+            editingImageAttachment = nil
             usedRecentAtMentions = []
             dismissAtOverlay()
         }
@@ -3771,6 +3817,22 @@ public struct NativeChatInput: View {
         .animation(.easeInOut(duration: 0.2), value: showAtSuggestions)
         .modifier(SpeechInputWarningModifier(message: $microphoneWarning))
         .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotos, maxSelectionCount: 4, matching: .images)
+        .ripulSheet(item: $editingImageAttachment) { target in
+            NativeComposerImageMarkupSheet(
+                attachment: target,
+                onSave: { updated in
+                    imageAttachments = NativeComposerImageMarkup.replacing(
+                        id: target.id,
+                        in: imageAttachments,
+                        with: updated
+                    )
+                    editingImageAttachment = nil
+                },
+                onCancel: {
+                    editingImageAttachment = nil
+                }
+            )
+        }
         .onAppear {
             isFocused = true
         }
@@ -4551,16 +4613,48 @@ public struct NativeChatInput: View {
     private var imageThumbsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(imageAttachments) { attachment in
+                ForEach(Array(imageAttachments.enumerated()), id: \.element.id) { index, attachment in
                     ZStack(alignment: .topTrailing) {
-                        Image(nsImage: attachment.thumbnail)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 56, height: 56)
-                            // scroll-ok: single 56pt attachment thumbnail
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        if attachment.isImage {
+                            Button {
+                                editingImageAttachment = attachment
+                            } label: {
+                                ZStack(alignment: .bottomTrailing) {
+                                    Image(nsImage: attachment.thumbnail)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 56, height: 56)
+                                        // scroll-ok: single 56pt attachment thumbnail
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                                    Image(systemName: "pencil.tip")
+                                        .font(.ripulIcon(size: 10, weight: .semibold))
+                                        .foregroundStyle(.ripul(system: .white))
+                                        .frame(width: 18, height: 18)
+                                        .background(
+                                            Circle().fill(Color.ripul(system: .black).opacity(0.62))
+                                        )
+                                        .padding(3)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("Mark up image")
+                            .accessibilityLabel("Mark up \(attachment.name ?? "attached image")")
+                            .accessibilityIdentifier("NativeChatInput.attachment.markup.\(index)")
+                        } else {
+                            Image(nsImage: attachment.thumbnail)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 56, height: 56)
+                                // scroll-ok: single 56pt attachment thumbnail
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
 
                         Button {
+                            if editingImageAttachment?.id == attachment.id {
+                                editingImageAttachment = nil
+                            }
                             imageAttachments.removeAll { $0.id == attachment.id }
                             selectedPhotos = []
                         } label: {
@@ -4570,6 +4664,8 @@ public struct NativeChatInput: View {
                                 .foregroundStyle(.ripul(system: .white), .ripul(.neutral))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(attachment.name ?? (attachment.isImage ? "attached image" : "attached file"))")
+                        .accessibilityIdentifier("NativeChatInput.attachment.remove.\(index)")
                         .offset(x: 6, y: -6)
                     }
                 }

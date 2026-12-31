@@ -33,7 +33,7 @@ struct CmsWebsiteBookingsBlockView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.ripul(.textSecondary))
-                TextField("Search by guest, email, reference, cottage, channel or month", text: $search)
+                TextField("Search by guest, email, reference, unit, channel or month", text: $search)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityLabel("Search the bookings")
@@ -41,7 +41,7 @@ struct CmsWebsiteBookingsBlockView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: runtime.theme.cardCorner(10), style: .continuous).fill(Color.ripul(.surface)))
             Toggle("Show cancelled and past website bookings", isOn: Binding(get: { endedShown }, set: { showEnded = $0 }))
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
                 .tint(runtime.theme.primary)
 
             if let error { CmsBookingNotice(kind: .error, title: error) { self.error = nil } }
@@ -54,7 +54,7 @@ struct CmsWebsiteBookingsBlockView: View {
                 let rows = CmsStaffBookingRow.shown(bookings, search: search, showEnded: endedShown, today: CmsBookingWording.today())
                 if rows.isEmpty {
                     Text(bookings.website.isEmpty && bookings.lodgify.isEmpty ? "No bookings yet." : "No booking matches that search.")
-                        .font(.ripul(.subheadline))
+                        .font(runtime.theme.words(.subheadline))
                         .foregroundStyle(.ripul(.textSecondary))
                         .padding(.vertical, 8)
                 }
@@ -102,11 +102,11 @@ struct CmsWebsiteBookingsBlockView: View {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(o.guest.name) · \(o.stays.map(\.label).joined(separator: " and "))")
-                            .font(.ripul(.headline))
+                            .font(runtime.theme.words(.headline))
                         let due = o.balanceMinor > 0
                             ? " · \(money(o.balanceMinor)) due\(o.balanceDueOn.map { " \(CmsBookingWording.weekdayDay($0))" } ?? "")" : ""
                         Text("\(CmsBookingWording.weekdayDay(o.arrival)) – \(CmsBookingWording.weekdayDay(o.departure)) · \(o.reference) · paid \(money(o.paidMinor))\(due)")
-                            .font(.ripul(.subheadline))
+                            .font(runtime.theme.words(.subheadline))
                             .foregroundStyle(.ripul(.textSecondary))
                     }
                     Spacer(minLength: 4)
@@ -134,9 +134,9 @@ struct CmsWebsiteBookingsBlockView: View {
             CmsBookingNotice(kind: o.status == "needs_review" ? .warning : .info,
                              title: problem + (o.status == "needs_review" ? " Cancel it here to refund the guest by your terms, or put it back in Lodgify and press Keep." : ""))
         }
-        Text("\(o.guest.email) · \(o.guest.phone)\(o.guest.notes.map { " · “\($0)”" } ?? "")").font(.ripul(.subheadline))
+        Text("\(o.guest.email) · \(o.guest.phone)\(o.guest.notes.map { " · “\($0)”" } ?? "")").font(runtime.theme.words(.subheadline))
         Text("\(CmsBookingWording.day(o.arrival)) to \(CmsBookingWording.day(o.departure)) · booked \(CmsBookingWording.weekdayDay(String(o.createdAt.prefix(10))))")
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
         VStack(alignment: .leading, spacing: 2) {
             ForEach(o.stays, id: \.label) { s in
                 Text("• \(s.label): \(CmsBookingWording.staffParty(adults: s.adults, children: s.children)), \(money(s.totalMinor))\(s.bookingId.map { " (Lodgify \($0))" } ?? "")")
@@ -148,11 +148,11 @@ struct CmsWebsiteBookingsBlockView: View {
                 Text("• \(x.quantity > 1 ? "\(x.quantity) × " : "")\(x.name): \(money(x.unitMinor * x.quantity)) paid\(x.answer.map { " (\($0))" } ?? "")")
             }
         }
-        .font(.ripul(.subheadline))
+        .font(runtime.theme.words(.subheadline))
         let balance = o.balanceMinor > 0 ? " · balance \(money(o.balanceMinor))\(o.balanceDueOn.map { ", taken \(CmsBookingWording.day($0))" } ?? "")" : ""
         let refunded = o.refundedMinor != nil && o.status == "cancelled" ? " · refunded \(money(o.refundedMinor ?? 0))" : ""
         Text("Total \(money(o.totalMinor)) · paid \(money(o.paidMinor))\(balance)\(refunded)")
-            .font(.ripul(.subheadline, weight: .semibold))
+            .font(runtime.theme.words(.subheadline, weight: .semibold))
         if o.cancel != nil {
             HStack(spacing: 8) {
                 Button(busy == o.id ? "Working…" : "Cancel booking", role: .destructive) { cancelling = o }
@@ -182,9 +182,9 @@ struct CmsWebsiteBookingsBlockView: View {
             } label: {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(b.guest.name) · \(b.unit)").font(.ripul(.headline))
+                        Text("\(b.guest.name) · \(b.unit)").font(runtime.theme.words(.headline))
                         Text("\(CmsBookingWording.weekdayDay(b.arrival)) – \(CmsBookingWording.weekdayDay(b.departure)) · B\(b.bookingId) · \(money(b.totalMinor))\(b.extraNightFor.map { " · extra night for B\($0)" } ?? "")")
-                            .font(.ripul(.subheadline))
+                            .font(runtime.theme.words(.subheadline))
                             .foregroundStyle(.ripul(.textSecondary))
                     }
                     Spacer(minLength: 4)
@@ -208,25 +208,25 @@ struct CmsWebsiteBookingsBlockView: View {
         let money = { CmsBookingWording.money($0, b.currency) }
         let contact = [b.guest.email, b.guest.phone].filter { !$0.isEmpty }.joined(separator: " · ")
         Text("\(contact.isEmpty ? "No contact details in Lodgify" : contact)\(b.people > 0 ? " · \(b.people) guest\(b.people == 1 ? "" : "s")" : "")")
-            .font(.ripul(.subheadline))
-        Text("\(CmsBookingWording.day(b.arrival)) to \(CmsBookingWording.day(b.departure))").font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
+        Text("\(CmsBookingWording.day(b.arrival)) to \(CmsBookingWording.day(b.departure))").font(runtime.theme.words(.subheadline))
         ForEach(Array(b.extraNights.enumerated()), id: \.offset) { _, n in
             Text("Extra night\(n.nights.count == 1 ? "" : "s") \(n.nights.map(CmsBookingWording.weekdayDay).joined(separator: ", ")): \(money(n.paidMinor)) paid on the website\(n.linked.isEmpty ? "" : " (booked as \(n.linked.map { "B\($0)" }.joined(separator: ", ")))")")
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
         }
         if b.extraNightFor == nil, b.action.isChannel == false {
             Text("Total \(money(b.totalMinor)) · paid to Lodgify \(money(b.paidMinor)) · due \(money(b.dueMinor))")
-                .font(.ripul(.subheadline, weight: .semibold))
+                .font(runtime.theme.words(.subheadline, weight: .semibold))
         }
         switch b.action {
         case .channel(let channel):
             HStack(spacing: 4) {
                 Text("Booked on \(channel), which holds the booking and the guest’s payment: cancel or change it there.")
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .foregroundStyle(.ripul(.textSecondary))
             }
             if let link = Self.channelLinks[channel], let url = URL(string: link) {
-                Link("Open \(channel)", destination: url).font(.ripul(.subheadline))
+                Link("Open \(channel)", destination: url).font(runtime.theme.words(.subheadline))
             }
         case .lodgify(let paid, let nights):
             CmsBookingNotice(kind: .info,

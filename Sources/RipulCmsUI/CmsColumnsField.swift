@@ -107,7 +107,7 @@ struct CmsColumnsField: View {
                 Label(querySlug.isEmpty ? "Pick a query above to configure columns."
                                         : "Run the query once to load the column schema.",
                       systemImage: "info.circle")
-                    .font(.footnote)
+                    .font(runtime.theme.font(.footnote))
                     .foregroundColor(.secondary)
             } else {
                 searchBar
@@ -146,10 +146,10 @@ struct CmsColumnsField: View {
     @ViewBuilder private var header: some View {
         HStack {
             Text("Columns")
-                .font(.subheadline.weight(.semibold))
+                .font(runtime.theme.font(.subheadline, weight: .semibold))
             Spacer()
             Text("\(resolvedColumns.count)")
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
         }
     }
@@ -160,7 +160,7 @@ struct CmsColumnsField: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             TextField("Filter columns…", text: $searchText)
-                .font(.subheadline)
+                .font(runtime.theme.font(.subheadline))
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -209,14 +209,14 @@ struct CmsColumnsField: View {
     @ViewBuilder private var footer: some View {
         HStack {
             Text(searchText.isEmpty ? "Drag to reorder. Tap a column for options." : "Clear search to reorder.")
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
             Spacer()
             Button {
                 onChange(resetToSchemaOrder(configured: configuredColumns, schemaNames: schema.map(\.name)))
             } label: {
                 Label("Reset to schema order", systemImage: "arrow.counterclockwise")
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
             }
             .disabled(!canReset)
             .buttonStyle(.borderless)

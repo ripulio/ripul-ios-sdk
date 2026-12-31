@@ -373,12 +373,10 @@ struct NativeTrainyardJobNoticeCard: View {
                 logSection(logTail)
             }
 
-            if job.hasDetails || job.machineId != nil {
-                divider
-                footerBar
-                if detailsExpanded && job.hasDetails {
-                    detailsSection
-                }
+            divider
+            footerBar
+            if detailsExpanded && job.hasDetails {
+                detailsSection
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -582,6 +580,23 @@ struct NativeTrainyardJobNoticeCard: View {
             }
 
             Spacer(minLength: 0)
+
+            Button {
+                job.helpSection.open()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "questionmark.circle")
+                        .font(.ripulIcon(size: 11, weight: .medium))
+                    Text("Help")
+                }
+                .font(.ripul(.caption, weight: .medium))
+                .foregroundStyle(.ripul(.accent))
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Help: \(job.helpSection.label)")
+            .accessibilityIdentifier("NativeTrainyardJob.helpLink")
 
             if let machineId = job.machineId {
                 Button {

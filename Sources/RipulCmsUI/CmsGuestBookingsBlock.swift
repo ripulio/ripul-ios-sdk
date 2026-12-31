@@ -116,7 +116,7 @@ struct CmsGuestBookingsBlockView: View {
                 CmsGuestBookingsContent(block: block, signIn: signIn)
             } else {
                 Text("Guests sign in here on the site’s own address, with a code sent to their email, to see their bookings.")
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .foregroundStyle(.ripul(.textSecondary))
             }
         }
@@ -152,7 +152,7 @@ private struct CmsGuestBookingsContent: View {
     private func signedIn(_ email: String) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             HStack {
-                Text("Signed in as \(email)").font(.ripul(.subheadline))
+                Text("Signed in as \(email)").font(runtime.theme.words(.subheadline))
                 Spacer()
                 Button("Sign out") {
                     bookings = nil
@@ -160,7 +160,7 @@ private struct CmsGuestBookingsContent: View {
                     Task { await signIn.signOut() }
                 }
                 .buttonStyle(.borderless)
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
                 .accessibilityIdentifier("Cms.guestBookings.signOut")
             }
             if let points, points.enabled { CmsGuestPointsCard(points: points) }
@@ -171,7 +171,7 @@ private struct CmsGuestBookingsContent: View {
             if let bookings {
                 if bookings.isEmpty {
                     VStack(spacing: 12) {
-                        Text("There are no bookings for \(email) yet.").font(.ripul(.subheadline))
+                        Text("There are no bookings for \(email) yet.").font(runtime.theme.words(.subheadline))
                         if let bookPage {
                             Button("Book a stay") { runtime.navigate(toPage: bookPage) }
                                 .buttonStyle(.borderedProminent)
@@ -201,7 +201,7 @@ private struct CmsGuestBookingsContent: View {
     private func section(_ title: String, _ list: [CmsGuestBooking]) -> some View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.ripul(.headline))
+                Text(title).font(runtime.theme.words(.headline))
                 ForEach(list) { CmsGuestBookingCard(booking: $0, onReload: { Task { await load() } }) }
             }
         }
@@ -228,57 +228,96 @@ private struct CmsGuestBookingCard: View {
     let booking: CmsGuestBooking
     var onReload: () -> Void = {}
     @State private var adding = false
+    @State private var hubOpen = false
     @EnvironmentObject private var runtime: CmsRuntime
 
     var body: some View {
         let status = CmsBookingWording.guestStatus(booking.status)
         let money = { CmsBookingWording.money($0, booking.currency) }
+        let isGuest = booking.isInvitedGuest
+        let showGroup = booking.showGroupTotals ?? true
         CmsBookingCard {
             HStack(alignment: .firstTextBaseline) {
-                Text(booking.stays.map(\.label).joined(separator: ", ")).font(.ripul(.headline))
+                Text(booking.stays.map(\.label).joined(separator: ", ")).font(runtime.theme.words(.headline))
                 Spacer()
                 CmsBookingTag(label: status.label, tone: status.tone, outlined: booking.isCancelled)
             }
+            if isGuest {
+                CmsBookingTag(
+                    label: booking.leadName.map { "Invited by \($0)" } ?? "Invited guest",
+                    tone: .info,
+                    outlined: true
+                )
+            }
             Text("\(CmsBookingWording.day(booking.arrival)) to \(CmsBookingWording.day(booking.departure)) · \(booking.nights) \(booking.nights == 1 ? "night" : "nights")")
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
             if !booking.stays.isEmpty {
                 Text(booking.stays.map { "\($0.label): \(CmsBookingWording.guestParty(adults: $0.adults, children: $0.children))" }.joined(separator: " · "))
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .foregroundStyle(.ripul(.textSecondary))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("Total \(money(booking.totalMinor))")
-                if booking.isCancelled {
-                    Text(booking.refundedMinor.map { $0 > 0 ? "Refunded \(money($0))" : "No refund" } ?? "No refund")
-                } else {
-                    Text("Paid \(money(booking.paidMinor))")
-                    if booking.balanceMinor > 0, let due = booking.balanceDueOn {
-                        Text("Balance \(money(booking.balanceMinor)), taken on \(CmsBookingWording.day(due))")
+                if isGuest && !showGroup {
+                    if let share = booking.myShareMinor, share > 0 {
+                        Text("Your share \(money(share))")
+                        Text("Paid \(money(booking.myPaidMinor ?? 0))")
+                        if let rem = booking.myRemainingMinor, rem > 0 {
+                            Text("Remaining \(money(rem))\(booking.balanceDueOn.map { ", due before \(CmsBookingWording.day($0))" } ?? "")")
+                        } else {
+                            Text("Your share is paid")
+                        }
                     } else {
-                        Text("Paid in full")
+                        Text("No bill split share assigned to you")
+                            .foregroundStyle(.ripul(.textSecondary))
+                    }
+                } else {
+                    Text("Total \(money(booking.totalMinor))")
+                    if booking.isCancelled {
+                        Text(booking.refundedMinor.map { $0 > 0 ? "Refunded \(money($0))" : "No refund" } ?? "No refund")
+                    } else {
+                        Text("Paid \(money(booking.paidMinor))")
+                        if booking.balanceMinor > 0, let due = booking.balanceDueOn {
+                            Text("Balance \(money(booking.balanceMinor)), taken on \(CmsBookingWording.day(due))")
+                        } else {
+                            Text("Paid in full")
+                        }
                     }
                 }
             }
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             if !booking.addOns.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Added to your stay").font(.ripul(.subheadline, weight: .semibold))
+                    Text("Added to your stay").font(runtime.theme.words(.subheadline, weight: .semibold))
                     ForEach(Array(booking.addOns.enumerated()), id: \.offset) { _, line in
-                        Text("\(line.quantity) × \(line.name), \(money(line.unitMinor * line.quantity))\(line.answer.map { " (\($0))" } ?? "")")
-                            .font(.ripul(.subheadline))
+                        let byNote = line.addedBy.map { " · added by \($0)" } ?? ""
+                        Text("\(line.quantity) × \(line.name), \(money(line.unitMinor * line.quantity))\(line.answer.map { " (\($0))" } ?? "")\(byNote)")
+                            .font(runtime.theme.words(.subheadline))
                     }
                 }
             }
             Text("Booking reference \(booking.reference)")
-                .font(.ripul(.caption))
+                .font(runtime.theme.words(.caption))
                 .foregroundStyle(.ripul(.textSecondary))
-            if booking.addOnsOpen {
-                if adding {
-                    CmsGuestAddOnsList(booking: booking, onComplete: {
-                        adding = false
-                        onReload()
-                    })
-                } else {
+            HStack(spacing: 8) {
+                if booking.hubEnabled == true {
+                    let hubLabel: String = {
+                        if hubOpen { return "Hide Booking Hub" }
+                        if isGuest, let rem = booking.myRemainingMinor, rem > 0 {
+                            return "Booking Hub · Pay \(money(rem))"
+                        }
+                        let count = booking.memberCount ?? 1
+                        return count > 1 ? "Booking Hub (\(count))" : "Booking Hub · Split bill"
+                    }()
+                    Button(hubLabel) {
+                        withAnimation(.snappy) { hubOpen.toggle() }
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(runtime.theme.buttonShape)
+                    .controlSize(.small)
+                    .tint(runtime.theme.primary)
+                    .accessibilityIdentifier("Cms.guestBookings.openHub")
+                }
+                if booking.addOnsOpen && !adding {
                     // A stay begun or over can still order what is posted.
                     Button(booking.arrival > CmsBookingWording.today() ? "Add to your stay" : "Order something to be posted to you") {
                         adding = true
@@ -287,6 +326,15 @@ private struct CmsGuestBookingCard: View {
                     .buttonBorderShape(runtime.theme.buttonShape)
                     .controlSize(.small)
                 }
+            }
+            if booking.hubEnabled == true && hubOpen {
+                CmsBookingHubPanel(orderId: booking.id, onChanged: onReload)
+            }
+            if booking.addOnsOpen && adding {
+                CmsGuestAddOnsList(booking: booking, onComplete: {
+                    adding = false
+                    onReload()
+                })
             }
         }
     }
@@ -314,14 +362,14 @@ private struct CmsGuestAddOnsList: View {
             } else if let addOns {
                 if addOns.isEmpty {
                     Text("There is nothing to add to this stay just now.")
-                        .font(.ripul(.subheadline))
+                        .font(runtime.theme.words(.subheadline))
                         .foregroundStyle(.ripul(.textSecondary))
                 } else {
                     let basket = CmsAddOnBasket(addOns: addOns, quantities: quantities, answers: answers)
                     ForEach(addOns) { row($0) }
                     if basket.posting {
                         Text("\(basket.postageMinor > 0 ? "Postage \(CmsBookingWording.money(basket.postageMinor, booking.currency)), once for the order. " : "")Stripe asks for the address to post to.")
-                            .font(.ripul(.subheadline))
+                            .font(runtime.theme.words(.subheadline))
                             .foregroundStyle(.ripul(.textSecondary))
                     }
                     if let payError {
@@ -409,12 +457,12 @@ private struct CmsGuestAddOnsList: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(addOn.name).font(.ripul(.subheadline, weight: .semibold))
+                        Text(addOn.name).font(runtime.theme.words(.subheadline, weight: .semibold))
                         Spacer()
-                        Text(CmsBookingWording.money(addOn.priceMinor, booking.currency)).font(.ripul(.subheadline))
+                        Text(CmsBookingWording.money(addOn.priceMinor, booking.currency)).font(runtime.theme.words(.subheadline))
                     }
                     if let description = addOn.description, !description.isEmpty {
-                        Text(description).font(.ripul(.subheadline)).foregroundStyle(.ripul(.textSecondary))
+                        Text(description).font(runtime.theme.words(.subheadline)).foregroundStyle(.ripul(.textSecondary))
                     }
                     HStack(alignment: .center, spacing: 8) {
                         let when = addOn.posted
@@ -422,7 +470,7 @@ private struct CmsGuestAddOnsList: View {
                             : addOn.orderBy.map { "Order by \(CmsBookingWording.orderBy($0))" } ?? ""
                         let left = addOn.left.map { $0 <= 5 ? " · Only \($0) left" : "" } ?? ""
                         if !(when + left).isEmpty {
-                            Text(when + left).font(.ripul(.caption)).foregroundStyle(.ripul(.textSecondary))
+                            Text(when + left).font(runtime.theme.words(.caption)).foregroundStyle(.ripul(.textSecondary))
                         }
                         Spacer(minLength: 0)
                         HStack(spacing: 6) {
@@ -436,7 +484,7 @@ private struct CmsGuestAddOnsList: View {
                             .accessibilityLabel("One fewer \(addOn.name)")
 
                             Text("\(quantity)")
-                                .font(.ripul(.subheadline))
+                                .font(runtime.theme.words(.subheadline))
                                 .monospacedDigit()
                                 .frame(minWidth: 22)
 
@@ -469,41 +517,63 @@ private struct CmsGuestAddOnsList: View {
 private struct CmsGuestPointsCard: View {
     let points: CmsGuestPoints
     @State private var open = false
+    @EnvironmentObject private var runtime: CmsRuntime
 
     var body: some View {
         let count = points.points ?? 0
-        let gbp = { CmsBookingWording.money($0, "gbp") }
+        let formatMoney = { CmsBookingWording.money($0, points.currency ?? "gbp") }
+        let theme = runtime.theme
         CmsBookingCard {
-            Text("YOUR POINTS").font(.ripul(.caption, weight: .semibold)).foregroundStyle(.ripul(.textSecondary))
-            Text(CmsBookingWording.count(count)).font(.ripul(.largeTitle, weight: .bold))
+            Text("YOUR REWARDS POINTS")
+                .font(theme.words(.caption, weight: .semibold))
+                .foregroundStyle(theme.textSecondary)
+                .tracking(0.6)
+            Text(CmsBookingWording.count(count))
+                .font(theme.words(.largeTitle, weight: .bold))
+                .foregroundStyle(theme.textPrimary)
+                .monospacedDigit()
+                .accessibilityIdentifier("Cms.guestPoints.balance")
             if count > 0 {
                 let worth = points.worthMinor ?? 0
                 let best = points.bestWorthMinor ?? 0
-                let band = points.bestBand.flatMap { best > worth ? ", or \(gbp(best)) in \($0.lowercased())" : nil } ?? ""
-                Text("Worth \(gbp(worth)) off a stay in a normal week\(band). \(points.canSpend == true ? "Use them when you book a stay on this website." : "Soon you will be able to use them when you book on this website.")")
-                    .font(.ripul(.subheadline))
+                let band = points.bestBand.flatMap { best > worth ? ", or \(formatMoney(best)) in \($0.lowercased())" : nil } ?? ""
+                Text("Worth \(formatMoney(worth)) off a stay in a normal week\(band). \(points.canSpend == true ? "Use them when you book direct." : "Soon you will be able to use them when you book direct.")")
+                    .font(theme.words(.subheadline))
+                    .foregroundStyle(theme.textPrimary)
             } else {
-                Text("You earn points for every stay you book on this website, once you have stayed.").font(.ripul(.subheadline))
+                Text("You earn points for every stay you book direct, once you have stayed.")
+                    .font(theme.words(.subheadline))
+                    .foregroundStyle(theme.textPrimary)
             }
             if let expires = points.expiresOn {
                 Text("They expire on \(CmsBookingWording.dayMonthYear(expires)) if you have no stay before then.")
-                    .font(.ripul(.caption))
-                    .foregroundStyle(.ripul(.textSecondary))
+                    .font(theme.words(.caption))
+                    .foregroundStyle(theme.textSecondary)
             }
             if let entries = points.entries, !entries.isEmpty {
                 DisclosureGroup(open ? "Hide how you earned them" : "How you earned them", isExpanded: $open) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                            Text("\(CmsBookingWording.pointsEntry(entry)): \(entry.points > 0 ? "+" : "")\(CmsBookingWording.count(entry.points))")
-                                .font(.ripul(.subheadline))
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(CmsBookingWording.pointsEntry(entry))
+                                    .font(theme.words(.subheadline))
+                                    .foregroundStyle(theme.textPrimary)
+                                Spacer(minLength: 8)
+                                Text("\(entry.points > 0 ? "+" : "")\(CmsBookingWording.count(entry.points))")
+                                    .font(theme.words(.subheadline, weight: .semibold))
+                                    .foregroundStyle(entry.points >= 0 ? theme.primary : theme.textSecondary)
+                                    .monospacedDigit()
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
                 }
-                .font(.ripul(.subheadline))
+                .font(theme.words(.subheadline, weight: .medium))
+                .tint(theme.primary)
             }
         }
+        .accessibilityIdentifier("Cms.guestPoints.card")
     }
 }
 #endif

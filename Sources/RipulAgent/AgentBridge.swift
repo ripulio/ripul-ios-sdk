@@ -2523,6 +2523,8 @@ public final class AgentBridge: NSObject {
                 applySessionPhase(phase, chatId: chatId, sequence: nil, timestamp: dict["timestamp"], reason: patch["reason"] as? String)
             }
             NotificationCenter.default.post(name: Self.remoteSessionsChangedNotification, object: self, userInfo: dict)
+        case "sessions:remoteSimulatorsChanged":
+            NotificationCenter.default.post(name: Self.remoteSimulatorsChangedNotification, object: self, userInfo: dict)
         case "session:archived":
             // A host archived a chat (another device, the Mac itself, or an
             // agent). The session list drops the row and closes this device's
@@ -2586,14 +2588,22 @@ public final class AgentBridge: NSObject {
                     NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
                 } else if url.scheme == "ripul", url.host == "claude-account" {
                     NotificationCenter.default.post(name: .ripulOpenAppURL, object: url)
-                } else if let linkOpenDelegate {
-                    linkOpenDelegate.agentBridge(self, didRequestOpenLink: url)
-                } else if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
+                } else {
                     #if os(iOS)
-                    UIApplication.shared.open(url)
-                    #elseif os(macOS)
-                    NSWorkspace.shared.open(url)
+                    if let artefactLink = RipulArtefactLink.parse(url) {
+                        NotificationCenter.default.post(name: .ripulOpenAppURL, object: artefactLink.openArtefactURL)
+                        return
+                    }
                     #endif
+                    if let linkOpenDelegate {
+                        linkOpenDelegate.agentBridge(self, didRequestOpenLink: url)
+                    } else if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
+                        #if os(iOS)
+                        UIApplication.shared.open(url)
+                        #elseif os(macOS)
+                        NSWorkspace.shared.open(url)
+                        #endif
+                    }
                 }
             }
         case "nativeEmbed:update", "nativeEmbed:anchor", "nativeEmbed:clear":

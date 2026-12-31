@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import RipulCmsCore
 import RipulCmsUI
 
 /// What is picked: what colours it, how far a change would reach, and the change itself. Ripul's `site_theme` page
@@ -9,60 +10,62 @@ import RipulCmsUI
 /// A colour nobody named goes by its value, so what is picked has another name at each step of a slider. The page starts
 /// at its top for each new `turn` of the studio's, and never for that: sliders made again under a finger are never let go
 /// of, and the colour on the phones would not reach the draft.
+///
+/// Where it stands beside the page and never goes, all the fonts and colours are on its other side, between the same heading and
+/// the same foot. Peter, 30 December 2026, once the outline was there for a block: "the outline for the theme should work the same way".
 struct SiteThemePanel: View {
     @Bindable var studio: SiteThemeStudio
+    /// Told which side is wanted, and not watched: it changes far more often than this does. Whoever shows this watches it.
+    let workspace: SiteWorkspace
+    let showsList: Bool
     @StoredDefault("ripul.sites.theme.showsWhere") private var showsWhere = true
     /// The last name typed is one a colour can't have.
     @State private var isRefused = false
     @Environment(\.siteHomeBar) private var homeBar
     @Environment(\.siteIsTyping) private var isTyping
+    @Environment(\.siteTurnsOver) private var turnsOver
+    @Environment(\.verticalSizeClass) private var height
 
     #if targetEnvironment(macCatalyst)
     private static let page = "site_theme_mac"
+    /// A font: what it is on each device.
+    private static let font = "site_theme_font_mac"
     #else
     private static let page = "site_theme"
+    private static let font = "site_theme_font"
     #endif
     /// The same, larger: each thing on it says what it does, and what to change is chosen by a picture of the page.
     private static let whole = "site_theme_open"
+    private var slug: String {
+        if case .font = studio.pickedRow { return Self.font }
+        return studio.isOpen ? Self.whole : Self.page
+    }
     private static let top = "Sites.theme.top"
     @State private var showsWires = false
 
     var body: some View {
-        let rows = SiteThemeRows(studio)
+        let rows = SiteThemeRows(studio), isList = turnsOver && (showsList || !studio.hasPicked)
+        // On a phone on its side a keyboard leaves room for little more than what is typed. The heading makes way for what is found.
+        let makesWay = isList && isTyping && height == .compact
         VStack(spacing: 0) {
             // Its name stays while the rest scrolls, as a block's does over its settings.
-            SitesPage(slug: "site_theme_head", rows: ["host:site_theme_head": [rows.head]], slots: ["theme.now": { [studio] _ in AnyView(SiteThemeOpener(studio: studio)) }],
-                      within: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12 + SitePanelRoom.close), act: act)
-            ScrollViewReader { reader in
-                ScrollView {
-                    // In a stack said to be one: side by side in the scroller itself, the mark for its top stood half way down.
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: 0).id(Self.top)
-                        SitesPage(slug: studio.isOpen ? Self.whole : Self.page, rows: ["host:site_theme": [rows.panel(showsWhere: showsWhere, showsWires: showsWires, isRefused: isRefused)]],
-                                  slots: ["theme.side": { [studio] said in AnyView(SiteThemeSide(studio: studio, reach: .init(id: said.string("id") ?? ""))) },
-                                          "theme.mix": { [studio] _ in AnyView(SiteThemeMixing(studio: studio)) }, "theme.reads": { [studio] _ in AnyView(SiteThemeReads(studio: studio)) }],
-                                  within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 24 + homeBar, trailing: SitePanelRoom.side), act: act)
-                    }
-                }
-                // A page view reads its page once, and the other size of it begins at its own top.
-                .id(studio.isOpen)
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: studio.turn) {
-                    isRefused = false
-                    reader.scrollTo(Self.top, anchor: .top)
-                }
-                // It goes under the name, and not up against it.
-                .overlay(alignment: .top) {
-                    LinearGradient(colors: [SiteShade.ground, SiteShade.ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 10).allowsHitTesting(false)
-                }
+            SitesPage(slug: "site_theme_head", rows: ["host:site_theme_head": [turnsOver ? rows.head(isList: isList) : rows.head]], slots: ["theme.now": { [studio] _ in AnyView(SiteThemeOpener(studio: studio)) }],
+                      within: SiteSettings.headRoom(turnsOver: turnsOver), act: act)
+                .frame(height: makesWay ? 0 : nil, alignment: .top).clipShape(Rectangle().inset(by: makesWay ? 0 : -50)).accessibilityHidden(makesWay)
+            ZStack {
+                // A page draws on past what holds it, for a bar to be over: here that was the foot, and the strip under the desk.
+                if isList { SiteThemeList(studio: studio, workspace: workspace).goesUnderItsName().clipped().transition(.opacity) } else { settings(rows).transition(.opacity) }
             }
+            .animation(.snappy, value: isList)
+            .animation(.snappy, value: makesWay)
             // While something is typed, its box has the room. While the live theme is looked at it stays: it is what puts the draft back.
             if !isTyping && !studio.changes.isEmpty || studio.showsLive { foot(rows) }
         }
-        .ripulSheet(item: $studio.sheet, size: studio.sheet == .changes ? .page : .fitted) { sheet in
+        .ripulSheet(item: $studio.sheet, size: studio.sheet == .versions ? .fitted : .page) { sheet in
             switch sheet {
             case .versions: SiteThemeVersionsView(studio: studio)
             case .changes: SiteThemeChangesView(studio: studio)
+            case .fonts: SiteThemeFontsView(studio: studio)
             }
         }
         // What is in it keeps names of its own.
@@ -77,6 +80,31 @@ struct SiteThemePanel: View {
                 await studio.lookAtEach()
                 if studio.seen != nil { return }
             }
+        }
+    }
+
+    /// What is picked, and all that can be done with it.
+    private func settings(_ rows: SiteThemeRows) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                // In a stack said to be one: side by side in the scroller itself, the mark for its top stood half way down.
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id(Self.top)
+                    SitesPage(slug: slug, rows: slug == Self.font ? ["host:site_theme_font": [rows.font]] : ["host:site_theme": [rows.panel(showsWhere: showsWhere, showsWires: showsWires, isRefused: isRefused)]],
+                              slots: ["theme.side": { [studio] said in AnyView(SiteThemeSide(studio: studio, reach: .init(id: said.string("id") ?? ""))) },
+                                      "theme.family": { [studio] said in AnyView(SiteFontFamily(studio: studio, name: said.string("font") ?? "", words: said.string("words"))) },
+                                      "theme.mix": { [studio] _ in AnyView(SiteThemeMixing(studio: studio)) }, "theme.reads": { [studio] _ in AnyView(SiteThemeReads(studio: studio)) }],
+                              within: EdgeInsets(top: 10, leading: SitePanelRoom.side, bottom: 24 + homeBar, trailing: SitePanelRoom.side), act: act)
+                }
+            }
+            // A page view reads its page once, and another begins at its own top.
+            .id(slug)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: studio.turn) {
+                isRefused = false
+                reader.scrollTo(Self.top, anchor: .top)
+            }
+            .goesUnderItsName()
         }
     }
 
@@ -106,9 +134,17 @@ struct SiteThemePanel: View {
         case "theme.usual": studio.leaveToCMS()
         case "theme.edit": if let block = studio.missed?.block { studio.edit(block) }
         case "theme.names": studio.showsNames.toggle()
+        case "theme.turn": workspace.showsOutline = !showsList
         case "theme.size": if let size = Double(said.string("to") ?? ""), CmsLettering.sizes.contains(size) { studio.letter(size: size) }
         case "theme.weight": if let weight = said.string("id"), CmsLettering.weights.contains(weight) { studio.letter(weight: weight) }
         case "theme.unletter": studio.unletter()
+        case "theme.font": studio.take(.font(id))
+        case "theme.see": if let platform = CmsThemePlatform(rawValue: id) { studio.see(platform) }
+        case "theme.choose": if let font = studio.font, let platform = CmsThemePlatform(rawValue: id) { studio.choose(for: font.name, on: platform) }
+        case "theme.fontSize": if let platform = CmsThemePlatform(rawValue: id), let size = Double(said.string("to") ?? "") { studio.size(size / 100, on: platform) }
+        case "theme.forAll": if let platform = CmsThemePlatform(rawValue: id) { studio.forAll(said.string("to") == "true", on: platform) }
+        case "theme.forget": if let platform = CmsThemePlatform(rawValue: id) { platform == studio.fonts.read.home ? studio.follow(font: CmsThemeFonts.brand) : studio.forget(on: platform) }
+        case "theme.designed": if let platform = CmsThemePlatform(rawValue: id) { studio.design(on: platform) }
         case "theme.compare": studio.sheet = .versions
         case "theme.changes": studio.sheet = .changes
         default: break
@@ -134,6 +170,10 @@ private struct SiteThemeOpener: View {
     let studio: SiteThemeStudio
 
     var body: some View {
+        if case .font(let name) = studio.pick { SiteFontTile(studio: studio, font: studio.fonts.usual(name) ?? "", size: 40) } else { opener }
+    }
+
+    private var opener: some View {
         Button { withAnimation(.snappy) { studio.isOpen.toggle() } } label: {
             SiteThemeNow(studio: studio)
                 .overlay(alignment: .bottomTrailing) {

@@ -51,6 +51,7 @@ public struct CmsPageView: View {
     @Environment(\.cmsIsRaised) private var isRaised
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.cmsPhoneColorMode) private var phoneColorMode
+    @Environment(\.cmsThemePlatform) private var themePlatform
     @StoredDefault private var storedColorMode: String
     private var chosenColorMode: CmsColorMode? { phoneColorMode.map(\.chosen) ?? CmsColorMode(rawValue: storedColorMode) }
     private var navigationPath: Binding<NavigationPath>?
@@ -235,6 +236,7 @@ public struct CmsPageView: View {
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
             loader.runtime.updateRaised(isRaised)
             loader.runtime.updateColorMode(chosenColorMode)
+            loader.runtime.show(as: themePlatform)
             loader.runtime.seedInitialSelections(initialSelections)
             if authReady {
                 loader.load(pageSlug: pageSlug)
@@ -292,6 +294,7 @@ public struct CmsPageView: View {
         }
         .onChange(of: isRaised) { _, isRaised in loader.runtime.updateRaised(isRaised) }
         .onChange(of: chosenColorMode) { _, chosen in loader.runtime.updateColorMode(chosen) }
+        .onChange(of: themePlatform) { _, platform in loader.runtime.show(as: platform) }
         .onChange(of: RipulTheme.version) { _, _ in
             if themeSource == .host {
                 loader.runtime.rebuildTheme()
@@ -885,6 +888,7 @@ struct CmsPageBody: View {
                 if let fixed {
                     CmsBlockContainerView(container: blocks)
                         .padding(margin)
+                        .modifier(CmsPinnedLift())
                         .environment(\.cmsPinnedFlowId, fixed.id)
                 } else if let pinned {
                     let resize = CmsPinnedResize(block: pinned)
@@ -920,7 +924,7 @@ struct CmsPageBody: View {
                 }
             } else {
                 Text("Page '\(page.slug)' has no blocks body")
-                    .font(.footnote)
+                    .font(runtime.theme.font(.footnote))
                     .foregroundColor(.secondary)
                     .padding()
             }
@@ -1155,7 +1159,9 @@ private struct CmsFixedPageBand: ViewModifier {
                             .fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
                                 bandHeight = measured
-                                place.value = max(0, measured - top - margin - overlap - gap)
+                                // Less than nothing where the header ends in the room kept clear at the top, as beside the clock on
+                                // an iPhone Duo held open: what follows starts that much higher.
+                                place.value = measured - top - margin - overlap - gap
                             }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1366,6 +1372,7 @@ struct CmsVisitorConfig: Codable {
         var columnViews: [CmsColumnView]?
         var cardViews: [CmsCardView]?
         var mutations: [CmsMutationDef]?
+        var tables: [CmsTableDef]?
         var functions: [CmsFunctionDef]?
         var widgets: [CmsJSON]?
         var apiOperations: [CmsJSON]?
@@ -1476,8 +1483,7 @@ final class CmsPageLoader: ObservableObject {
     var triedTheme: CmsPortalThemeConfig? {
         didSet {
             guard triedTheme != oldValue else { return }
-            runtime.themeConfig = triedTheme ?? siteTheme
-            runtime.rebuildTheme()
+            runtime.useTheme(triedTheme ?? siteTheme)
         }
     }
     /// True while showing a synchronously hydrated disk/bundled snapshot awaiting
@@ -1601,7 +1607,8 @@ final class CmsPageLoader: ObservableObject {
         self.overlay = overlay
         // One already on screen, from a copy kept on the phone.
         underOverlay = underOverlay ?? snapshotStore.cachedMemorySnapshot(cmsId: cmsId, visitorSiteKey: visitorSiteKey)
-        overlayChanges = [overlay.changed.sink { [weak self] in self?.drawAgain() }, overlay.$theme.dropFirst().sink { [weak self] in self?.triedTheme = $0 }]
+        overlayChanges = [overlay.changed.sink { [weak self] in self?.drawAgain() }, overlay.$theme.dropFirst().sink { [weak self] in self?.triedTheme = $0 },
+                          overlay.$platform.sink { [weak self] in self?.runtime.show(as: $0) }]
         drawAgain()
     }
 
@@ -1640,7 +1647,8 @@ final class CmsPageLoader: ObservableObject {
     private func take(_ cms: CmsVisitorConfig.Cms, portal: CmsPortalConfig?) throws {
         applyMetadata(theme: cms.theme, portal: portal, queries: cms.queries ?? [], views: cms.views ?? [],
                       columnViews: cms.columnViews ?? [], cardViews: cms.cardViews ?? [],
-                      mutations: cms.mutations ?? [], functions: cms.functions ?? [], widgets: cms.widgets ?? [])
+                      mutations: cms.mutations ?? [], tables: cms.tables ?? [],
+                      functions: cms.functions ?? [], widgets: cms.widgets ?? [])
         try runtime.bindOperations(cms.apiOperations, sessions: cms.recordEditSessions, functions: cms.functions)
     }
 
@@ -1660,6 +1668,7 @@ final class CmsPageLoader: ObservableObject {
             columnViews: snapshot.columnViews,
             cardViews: snapshot.cardViews,
             mutations: snapshot.mutations,
+            tables: snapshot.tables,
             functions: snapshot.functions,
             widgets: snapshot.widgets
         )
@@ -1820,6 +1829,7 @@ final class CmsPageLoader: ObservableObject {
             columnViews: snapshot.columnViews,
             cardViews: snapshot.cardViews,
             mutations: snapshot.mutations,
+            tables: snapshot.tables,
             functions: snapshot.functions,
             widgets: snapshot.widgets
         )
@@ -1872,12 +1882,12 @@ final class CmsPageLoader: ObservableObject {
         columnViews: [CmsColumnView],
         cardViews: [CmsCardView],
         mutations: [CmsMutationDef],
+        tables: [CmsTableDef] = [],
         functions: [CmsFunctionDef],
         widgets: [CmsJSON]
     ) {
         siteTheme = theme
-        runtime.themeConfig = triedTheme ?? theme
-        runtime.rebuildTheme()
+        runtime.useTheme(triedTheme ?? theme)
         let words = portal?.words ?? CmsSiteWords()
         if runtime.words != words { runtime.words = words }
         let app = CmsSiteApp.running(portal?.apps)
@@ -1901,6 +1911,7 @@ final class CmsPageLoader: ObservableObject {
         runtime.columnViews = Dictionary(columnViews.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.cardViews = Dictionary(cardViews.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.mutationDefs = Dictionary(mutations.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
+        runtime.tableDefs = Dictionary(tables.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.functionDefs = Dictionary(functions.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
         runtime.setWidgets(widgets)
         let autoRuns = portal?.autoRuns ?? .null
@@ -1995,6 +2006,7 @@ final class CmsPageLoader: ObservableObject {
                 columnViews: definition.columnViews ?? [],
                 cardViews: definition.cardViews ?? [],
                 mutations: definition.mutations ?? [],
+                tables: definition.tables ?? [],
                 functions: definition.functions ?? [],
                 widgets: definition.widgets ?? []
             )
@@ -2247,6 +2259,7 @@ final class CmsPageLoader: ObservableObject {
             columnViews: snapshot.columnViews,
             cardViews: snapshot.cardViews,
             mutations: snapshot.mutations,
+            tables: snapshot.tables,
             functions: snapshot.functions,
             widgets: snapshot.widgets
         )
@@ -2611,7 +2624,7 @@ private struct CmsDesignPill: View {
                     .font(.system(size: 12, weight: .semibold))
                 if let label {
                     Text(label)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(runtime.theme.font(exactly: 12, weight: .medium))
                 }
             }
             .foregroundStyle(active ? Color.accentColor : Color.secondary)
@@ -2773,7 +2786,7 @@ struct CmsNoticeView: View {
                         .cmsInspectorID("Cms.notice.warning")
                 }
             }
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

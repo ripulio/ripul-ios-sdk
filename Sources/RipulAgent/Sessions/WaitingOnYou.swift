@@ -547,6 +547,10 @@ struct WaitingOnYouScreen: View {
                 }
                 return .handled
             }
+            if let artefactLink = RipulArtefactLink.parse(url) {
+                openArtefact(id: artefactLink.artefactId)
+                return .handled
+            }
             if RipulSecureConnection.open(url) { return .handled }
             if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
                 UIApplication.shared.open(url)
@@ -1375,11 +1379,15 @@ struct WaitingOnYouScreen: View {
         if entries.isEmpty { centre.close() }
     }
 
-    /// A row of the list: a question still waiting opens as its card, to be answered here; any other, its chat.
+    /// A row of the list: a question still waiting opens as its card, to be answered here; any other, its chat (or artefact).
     private func selectListed(_ item: QuestionHistoryItem) {
         if item.isOpen, entries.contains(where: { $0.id == item.id }) {
             showingList = false
             current = item.id
+            return
+        }
+        if let artefactId = RipulArtefactLink.artefactId(fromReviewQuestionId: item.questionId) {
+            openArtefact(id: artefactId)
             return
         }
         openInChat(PendingAgentQuestion(chatId: item.chatId, questionId: item.questionId, title: item.title,
@@ -1417,16 +1425,19 @@ struct WaitingOnYouScreen: View {
     }
 
     private func openArtefact(_ item: PendingAgentQuestion) {
-        guard let artefactId = item.artefactId, !artefactId.isEmpty else {
+        guard let artefactId = RipulArtefactLink.artefactId(from: item) else {
             openInChat(item)
             return
         }
+        openArtefact(id: artefactId)
+    }
+
+    private func openArtefact(id artefactId: String) {
         dictation.cancel()
-        let encoded = artefactId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? artefactId
-        guard let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)") else { return }
+        let url = RipulArtefactLink(artefactId: artefactId).openArtefactURL
         centre.close()
         WaitingOnYouWindow.hide {
-            _ = RipulSecureConnection.open(url)
+            NotificationCenter.default.post(name: .ripulOpenAppURL, object: url)
         }
     }
 }

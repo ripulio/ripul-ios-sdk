@@ -117,6 +117,7 @@ final class CmsRichListTests: XCTestCase {
                 .object(["text": .string("ios"), "color": .string("primary")]),
             ]),
             "icons": .array([
+                .object(["icon": .string("iphone"), "color": .string("accent"), "label": .string("Using iPhone 17 Pro simulator"), "placement": .string("beforeText")]),
                 .object(["icon": .string("person.2.fill"), "label": .string("Group")]),
             ]),
         ]
@@ -125,7 +126,9 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(CmsRichListRow.segments(row, "segments").count, 3)
         XCTAssertEqual(CmsRichListRow.segments(row, "segments")[2].separatorBefore, true)
         XCTAssertEqual(CmsRichListRow.tags(row, "tags").map(\.text), ["3.1", "ios"])
-        XCTAssertEqual(CmsRichListRow.trailingIcons(row, "icons").map(\.icon), ["person.2.fill"])
+        let trailingIcons = CmsRichListRow.trailingIcons(row, "icons")
+        XCTAssertEqual(trailingIcons.map(\.icon), ["iphone", "person.2.fill"])
+        XCTAssertEqual(trailingIcons.map(\.placement), ["beforeText", nil])
         XCTAssertEqual(
             CmsRichListRow.fillTemplate("Take Out From Under “{parentTitle}”", row: row),
             "Take Out From Under “Release 3.1”"

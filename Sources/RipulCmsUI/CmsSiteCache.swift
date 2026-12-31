@@ -207,10 +207,21 @@ public actor CmsSiteCache {
         return visitor
     }
 
+    /// Where a site's file is read. A debug build started with `RIPUL_APP_URL` asks that server for it too, by the file's own name:
+    /// something that stands between the two can lay pages nobody has published over the site's own.
+    private static func asked(_ url: URL) -> URL {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["RIPUL_APP_URL"] != nil, let stand = URL(string: RipulDomain.demoURL) else { return url }
+        return stand.appendingPathComponent("definitions").appendingPathComponent(url.lastPathComponent)
+        #else
+        return url
+        #endif
+    }
+
     private func refresh(_ site: CmsPublicSite, prior: Entry?) async throws -> Refresh {
         let request: URLRequest
         if let definitionURL = site.definitionURL {
-            var get = URLRequest(url: definitionURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            var get = URLRequest(url: Self.asked(definitionURL), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             get.httpMethod = "GET"
             get.setValue("application/json", forHTTPHeaderField: "Accept")
             get.setValue(prior?.etag, forHTTPHeaderField: "If-None-Match")
@@ -273,8 +284,20 @@ public actor CmsSiteCache {
             ("mutations", CmsMutationDef.read)
         ] {
             if let items = cms[name] as? [[String: Any]] {
-                body[name] = items.map { item in item.filter { keys.contains($0.key) } }
+                body[name] = items.map { item -> [String: Any] in
+                    var kept = item.filter { keys.contains($0.key) }
+                    if name == "mutations", kept["sqlParams"] == nil, let sql = item["sql"] as? String {
+                        let params = CmsSqlParams.extract(from: sql)
+                        if !params.isEmpty { kept["sqlParams"] = params }
+                    }
+                    return kept
+                }
             }
+        }
+        if let tables = cms["tables"] as? [[String: Any]] {
+            let kept = tables.map { $0.filter { CmsTableDef.projectedKeys.contains($0.key) } }
+                .filter { CmsPublicField.validates($0) }
+            if !kept.isEmpty { body["tables"] = kept }
         }
         // Each by itself: a private-looking field in one widget's sample costs that widget, not the site.
         if let widgets = cms["widgets"] as? [Any] { body["widgets"] = widgets.filter { CmsPublicField.validates($0) } }

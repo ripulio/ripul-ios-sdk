@@ -2,6 +2,7 @@
 import Combine
 import SwiftUI
 import UIKit
+import RipulCmsCore
 import RipulCmsUI
 
 /// The site on one phone: the whole app, opened at the phone's page.
@@ -12,10 +13,12 @@ struct SitePhoneScreen: View {
     @State private var theme: CmsPortalThemeConfig?
     @State private var trying: Task<Void, Never>?
     @State private var look: CmsColorMode?
+    @State private var platform: CmsThemePlatform
 
     init(phone: SitePhone, workspace: SiteWorkspace) {
         (self.phone, self.workspace) = (phone, workspace)
         _look = State(initialValue: phone.look)
+        _platform = State(initialValue: phone.platform)
         _showing = ObservedObject(wrappedValue: workspace.showing)
     }
 
@@ -61,6 +64,8 @@ struct SitePhoneScreen: View {
             }
             .environment(\.cmsPhoneColorMode, CmsPhoneColorMode(chosen: look, choose: { [weak phone] in phone?.look = $0 }, wear: { [weak phone] in phone?.worn = $0 }))
             .onReceive(phone.$look.removeDuplicates()) { look = $0 }
+            .environment(\.cmsThemePlatform, platform)
+            .onReceive(phone.$platform.removeDuplicates()) { platform = $0 }
             // Only its theme: a phone being moved or resized is not the site changing.
             .onReceive(phone.$theme.removeDuplicates()) { json in
                 trying?.cancel()
@@ -134,7 +139,7 @@ struct SitePhoneTitle: View {
 
     private var sizeMenu: some View {
             RipulMenu { SitePhoneSizeMenu(phone: phone, workspace: workspace) } label: {
-                Text(verbatim: phone.setup.label)
+                Text(verbatim: phone.setup.label + (phone.platform == .ios ? "" : ", \(SiteThemeFonts.title(phone.platform))"))
                     .font(.ripul(SiteText.small))
                     .foregroundStyle(.ripul(.textSecondary))
                     .lineLimit(1)
@@ -225,6 +230,11 @@ struct SitePhoneSizeMenu: View {
     /// The one the phone is in: chosen on it, or what the site starts in.
     private var inUse: CmsColorMode { phone.look ?? theme?.mode.flatMap(CmsColorMode.init(rawValue:)) ?? .system }
 
+    /// The site as it is lettered on another device.
+    private func fonts(_ platform: CmsThemePlatform, _ name: LocalizedStringKey) -> some View {
+        Button(name, systemImage: phone.platform == platform ? "checkmark" : SiteThemeFonts.symbol(platform).sf) { phone.platform = platform }
+    }
+
     /// Light, dark, or as the device is.
     private func look(_ mode: CmsColorMode, _ name: LocalizedStringKey, _ symbol: String) -> some View {
         Button(name, systemImage: inUse == mode ? "checkmark" : symbol) { phone.look = mode }
@@ -246,6 +256,11 @@ struct SitePhoneSizeMenu: View {
                 look(.light, "Light", "sun.max")
                 look(.dark, "Dark", "moon")
             }
+        }
+        Section { // theme-exempt: a menu's groups, not a list's
+            fonts(.ios, "iPhone’s Fonts")
+            fonts(.android, "Android’s Fonts")
+            fonts(.web, "The Web’s Fonts")
         }
         #if targetEnvironment(macCatalyst)
         if let page = workspace.page(phone.pageId) {

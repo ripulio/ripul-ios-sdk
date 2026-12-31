@@ -11,6 +11,8 @@ package final class CmsSiteOverlay {
     package var redraw: ((CmsSiteSnapshot) -> CmsSiteSnapshot)? { didSet { changed.send() } }
     /// Draw the app in this theme instead of the site's, to try it out. Nil gives it its own back.
     @Published package var theme: CmsPortalThemeConfig?
+    /// Whose version of the theme the app is drawn in, to see another platform's.
+    @Published package var platform = CmsThemePlatform.ios
     /// What the overlay's own cards do, by the name in their `open.host`.
     package var actions: [String: @MainActor () -> Void] = [:]
     /// Where each block is on screen, and the app's runtime.

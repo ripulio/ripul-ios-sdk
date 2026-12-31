@@ -208,14 +208,14 @@ struct CmsFileLibraryBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if !text("heading", "Files").isEmpty { Text(text("heading", "Files")).font(.system(size: 22, weight: .heavy)) }
-            if !text("intro").isEmpty { Text(text("intro")).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary) }
+            if !text("heading", "Files").isEmpty { Text(text("heading", "Files")).font(runtime.theme.font(exactly: 22, weight: .heavy)) }
+            if !text("intro").isEmpty { Text(text("intro")).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
             if store.isEmpty {
-                Label("Choose a file store for this block.", systemImage: "info.circle").font(.system(size: 13))
+                Label("Choose a file store for this block.", systemImage: "info.circle").font(runtime.theme.font(exactly: 13, weight: .regular))
             } else if let listing {
                 content(listing)
             } else if let error {
-                Text(error).font(.system(size: 14)).foregroundColor(runtime.theme.error)
+                Text(error).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.error)
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(20)
             }
@@ -251,12 +251,12 @@ struct CmsFileLibraryBlockView: View {
                 VStack(spacing: 4) {
                     if let uploading {
                         ProgressView()
-                        Text("Uploading \(uploading)").font(.system(size: 14, weight: .bold))
+                        Text("Uploading \(uploading)").font(runtime.theme.font(exactly: 14, weight: .bold))
                     } else {
                         Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .semibold))
-                        Text(text("dropTitle", "Choose files to upload")).font(.system(size: 15, weight: .bold))
+                        Text(text("dropTitle", "Choose files to upload")).font(runtime.theme.font(exactly: 15, weight: .bold))
                         if !text("dropDetail").isEmpty {
-                            Text(text("dropDetail")).font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary)
+                            Text(text("dropDetail")).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                         }
                     }
                 }
@@ -272,13 +272,13 @@ struct CmsFileLibraryBlockView: View {
             .disabled(uploading != nil || runtime.isDesignMode)
             .cmsInspectorID("Cms.fileLibrary.upload")
         }
-        if let error { Text(error).font(.system(size: 13)).foregroundColor(runtime.theme.error) }
-        if let notice { Text(notice).font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary) }
+        if let error { Text(error).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.error) }
+        if let notice { Text(notice).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
 
         if text("layout", "list") == "weeks" {
             weeksView(files, listing: listing, canUpload: canUpload)
         } else if files.isEmpty {
-            Text(text("emptyText", "No files yet.")).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary)
+            Text(text("emptyText", "No files yet.")).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(files.sorted { $0.createdAt > $1.createdAt }.enumerated()), id: \.element.id) { i, f in
@@ -305,7 +305,7 @@ struct CmsFileLibraryBlockView: View {
             ForEach(built.weeks) { weekCard($0, listing: listing, canUpload: canUpload) }
         }
         if !built.unfiled.isEmpty {
-            Text("NOT FILED UNDER A WEEK").font(.system(size: 11, weight: .bold)).tracking(1.2).foregroundColor(runtime.theme.textSecondary)
+            Text("NOT FILED UNDER A WEEK").font(runtime.theme.font(exactly: 11, weight: .bold)).tracking(1.2).foregroundColor(runtime.theme.textSecondary)
             VStack(spacing: 0) {
                 ForEach(Array(built.unfiled.enumerated()), id: \.element.id) { i, f in
                     if i > 0 { Divider() }
@@ -348,9 +348,9 @@ struct CmsFileLibraryBlockView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tag.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.2).opacity(0.85)
-                        Text(p.label).font(.system(size: 20, weight: .heavy))
-                        Text(dates).font(.system(size: 13)).opacity(0.9)
+                        Text(tag.uppercased()).font(runtime.theme.font(exactly: 11, weight: .bold)).tracking(1.2).opacity(0.85)
+                        Text(p.label).font(runtime.theme.font(exactly: 20, weight: .heavy))
+                        Text(dates).font(runtime.theme.font(exactly: 13, weight: .regular)).opacity(0.9)
                     }
                     Spacer()
                     Button {
@@ -366,8 +366,8 @@ struct CmsFileLibraryBlockView: View {
                 HStack(spacing: 16) {
                     ForEach(figures, id: \.1) { f in
                         VStack(spacing: 1) {
-                            Text(f.0).font(.system(size: 18, weight: .heavy))
-                            Text(f.1.uppercased()).font(.system(size: 9.5, weight: .bold)).tracking(0.6).opacity(0.85)
+                            Text(f.0).font(runtime.theme.font(exactly: 18, weight: .heavy))
+                            Text(f.1.uppercased()).font(runtime.theme.font(exactly: 9.5, weight: .bold)).tracking(0.6).opacity(0.85)
                         }
                     }
                 }
@@ -383,13 +383,13 @@ struct CmsFileLibraryBlockView: View {
                     Spacer()
                     if !askChat.isEmpty && !periodAsks.isEmpty {
                         if p.files.isEmpty {
-                            Text("Upload a rota to check this period").font(.system(size: 12.5)).opacity(0.85)
+                            Text("Upload a rota to check this period").font(runtime.theme.font(exactly: 12.5, weight: .regular)).opacity(0.85)
                         } else {
                             RipulMenu {
                                 ForEach(periodAsks, id: \.self) { a in Button(a.label) { ask(a, period: p) } }
                             } label: {
                                 Label(runtime.words.ask, systemImage: "sparkles")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(runtime.theme.font(exactly: 13, weight: .bold))
                                     .foregroundColor(runtime.theme.primary)
                                     .padding(.horizontal, 12).padding(.vertical, 6)
                                     .background(Capsule().fill(onBrand))
@@ -447,17 +447,17 @@ struct CmsFileLibraryBlockView: View {
                 Image(systemName: mark).font(.system(size: 14, weight: .bold)).foregroundColor(color)
                     .frame(width: 34, height: 34).background(Circle().fill(color.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(w.label).font(.system(size: 16, weight: .heavy))
+                    Text(w.label).font(runtime.theme.font(exactly: 16, weight: .heavy))
                     // This week, next week and last week carry a small pill leading the line
                     // under the dates; every week is drawn alike, as on the web (George, 23 Oct 2026).
                     HStack(spacing: 6) {
                         if !tag.isEmpty {
-                            Text(tag).font(.system(size: 12, weight: .bold)).foregroundColor(runtime.theme.primary)
+                            Text(tag).font(runtime.theme.font(exactly: 12, weight: .bold)).foregroundColor(runtime.theme.primary)
                                 .padding(.horizontal, 8).padding(.vertical, 1)
                                 .background(Capsule().fill(runtime.theme.tint))
                                 .fixedSize()
                         }
-                        Text(note).font(.system(size: 13))
+                        Text(note).font(runtime.theme.font(exactly: 13, weight: .regular))
                             .foregroundColor(st == .missing || { if case .differences = st { return true } else { return false } }() ? color : runtime.theme.textSecondary)
                     }
                 }
@@ -500,14 +500,14 @@ struct CmsFileLibraryBlockView: View {
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: "doc").foregroundColor(runtime.theme.textSecondary).padding(.top, 2)
             VStack(alignment: .leading, spacing: 6) {
-                Text(f.filename).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                Text(detail.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12.5))
+                Text(f.filename).font(runtime.theme.font(exactly: 14.5, weight: .semibold)).lineLimit(1)
+                Text(detail.filter { !$0.isEmpty }.joined(separator: " · ")).font(runtime.theme.font(exactly: 12.5, weight: .regular))
                     .foregroundColor(runtime.theme.textSecondary).lineLimit(2)
                 if !fileAsks.isEmpty {
                     RipulMenu {
                         ForEach(fileAsks, id: \.self) { a in Button(a.label) { ask(a, file: f, week: week) } }
                     } label: {
-                        Label(runtime.words.ask, systemImage: "sparkles").font(.system(size: 13, weight: .semibold))
+                        Label(runtime.words.ask, systemImage: "sparkles").font(runtime.theme.font(exactly: 13, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

@@ -220,4 +220,31 @@ final class CmsSiteSignInTests: XCTestCase {
         XCTAssertEqual(next.paths["site:app-menu"]?.map(\.pageSlug), ["my-bookings", "admin-shell"])
         XCTAssertEqual(next.selected, "site:app-menu")
     }
+
+    func testOpeningSectionShellDirectlyLandsOneStepDeepOnHub() throws {
+        let pages = try alderbay()
+        XCTAssertNil(CmsAppSection.shell(for: "admin-shell", pages: pages, siteShellId: "p_shell"))
+        var state = CmsAppNavigationState(siteTabs: [(id: "site:home", rootSlug: "home"), (id: "site:app-menu", rootSlug: "app-menu")],
+                                          tabIDs: ["site:home", "site:app-menu"], selected: "site:app-menu")
+        let openable: Set = ["home", "app-menu", "admin-shell", "bookings", "team"]
+        state.open(pageSlug: "admin-shell", openableSlugs: openable, sectionShell: nil)
+        XCTAssertEqual(state.paths["site:app-menu"]?.map(\.pageSlug), ["admin-shell"])
+    }
+
+    func testSectionHubInheritsMenuLinkListStyleWhenThemeDefaultUnset() throws {
+        var pages = try alderbay()
+        let appMenu = try page(#"""
+        {"id":"p_menu","slug":"app-menu","title":"More","bodyType":"blocks","blocks":{"layout":"list","items":[
+          {"id":"b_links","type":"linkList","props":{"listStyle":"cards","items":[]}}
+        ]}}
+        """#)
+        pages.append(appMenu)
+        let admin = try XCTUnwrap(pages.first { $0.slug == "admin-shell" })
+        // No sidebar listStyle and no theme defaultListStyle → inherits "cards" from app-menu's linkList.
+        XCTAssertEqual(CmsAppSection.listStyleName(for: admin, allPages: pages, themeConfig: nil), "cards")
+        // When theme defines defaultListStyle, returns nil so CmsResolvedListStyle uses theme default.
+        var themed = CmsPortalThemeConfig()
+        themed.defaultListStyle = "plain"
+        XCTAssertNil(CmsAppSection.listStyleName(for: admin, allPages: pages, themeConfig: themed))
+    }
 }

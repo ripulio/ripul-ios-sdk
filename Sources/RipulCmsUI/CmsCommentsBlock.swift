@@ -111,20 +111,20 @@ struct CmsCommentsBlockView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let resolvedTitle {
                 Text(resolvedTitle)
-                    .font(.headline)
+                    .font(runtime.theme.font(.headline, weight: .semibold))
             }
 
             if isLoading && rows.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("Loading comments…")
-                        .font(.subheadline)
+                        .font(runtime.theme.font(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 8)
             } else if rows.isEmpty {
                 Text(emptyMessage)
-                    .font(.subheadline)
+                    .font(runtime.theme.font(.subheadline))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
             } else {
@@ -212,12 +212,12 @@ struct CmsCommentsBlockView: View {
                     .font(.caption2)
                     .foregroundStyle(runtime.theme.textSecondary)
                 Text(author.isEmpty ? text : "\(author) · \(text)")
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundStyle(runtime.theme.textSecondary)
                 Spacer(minLength: 4)
                 if !when.isEmpty {
                     Text(CmsCommentsFormatting.shortTime(when))
-                        .font(.caption2)
+                        .font(runtime.theme.font(.caption2))
                         .foregroundStyle(runtime.theme.textSecondary.opacity(0.75))
                 }
             }
@@ -230,18 +230,18 @@ struct CmsCommentsBlockView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(initial)
-                        .font(.caption2.weight(.bold))
+                        .font(runtime.theme.font(.caption2, weight: .bold))
                         .foregroundStyle(runtime.theme.primary)
                         .frame(width: 22, height: 22)
                         .background(runtime.theme.primary.opacity(0.14), in: Circle())
                     Text(displayAuthor)
-                        .font(.caption.weight(.semibold))
+                        .font(runtime.theme.font(.caption, weight: .semibold))
                         .foregroundStyle(runtime.theme.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if !when.isEmpty {
                         Text(CmsCommentsFormatting.shortTime(when))
-                            .font(.caption2)
+                            .font(runtime.theme.font(.caption2))
                             .foregroundStyle(runtime.theme.textSecondary)
                     }
                 }
@@ -261,7 +261,7 @@ struct CmsCommentsBlockView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let sendError {
                 Text(sendError)
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundStyle(runtime.theme.error)
             }
             HStack(alignment: .bottom, spacing: 8) {

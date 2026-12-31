@@ -117,6 +117,9 @@ public struct CmsAppView: View {
     @StateObject private var loader: CmsPageLoader
     @StateObject private var ownedController = CmsAppController()
     @StateObject private var ownedChrome = CmsShellChrome()
+    #if os(iOS)
+    @State private var topChrome = WindowTopChromeClearance()
+    #endif
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
@@ -145,6 +148,7 @@ public struct CmsAppView: View {
     @Environment(\.cmsSiteOverlay) private var overlay
     /// An editor's phone, when this is on one: light or dark is chosen on it, not on the device.
     @Environment(\.cmsPhoneColorMode) private var phoneColorMode
+    @Environment(\.cmsThemePlatform) private var themePlatform
     @StoredDefault private var storedColorMode: String
     private var chosenColorMode: CmsColorMode? { phoneColorMode.map(\.chosen) ?? CmsColorMode(rawValue: storedColorMode) }
 
@@ -299,6 +303,10 @@ public struct CmsAppView: View {
             }
         }
         .preference(key: CmsSiteShownKey.self, value: siteShown)
+        #if os(iOS)
+        .environment(\.cmsTopChrome, topChrome)
+        .background { WindowTopChrome { topChrome = $0 } }
+        #endif
         .environment(\.cmsBlockPlaces, places)
         .environment(\.cmsShellChrome, chrome)
         // A site that forces light or dark sets it for the whole app: the
@@ -321,12 +329,14 @@ public struct CmsAppView: View {
             loader.updateHostUserRole(userRole, hasAccount: hasAccount)
             loader.runtime.updateEffectiveDark(colorScheme == .dark)
             loader.runtime.updateColorMode(chosenColorMode)
+            if overlay == nil { loader.runtime.show(as: themePlatform) }
             loader.load(pageSlug: nil)
         }
         .onChange(of: colorScheme) { newScheme in
             loader.runtime.updateEffectiveDark(newScheme == .dark)
         }
         .onChange(of: chosenColorMode) { _, chosen in loader.runtime.updateColorMode(chosen) }
+        .onChange(of: themePlatform) { _, platform in loader.runtime.show(as: platform) }
         .onChange(of: theme) { _, theme in loader.triedTheme = theme }
         .onChange(of: scenePhase) { _, phase in
             // A signed-in session refreshes what it holds itself.
@@ -653,8 +663,18 @@ private struct CmsAppTabsView: View {
     /// The feature button, when the site's bar has one for the iPhone.
     private var feature: CmsTabBarFeature? { tabBar?.featureButton }
 
+    /// The tabs are along the bottom, or down the side of a closed iPhone Duo. Held open it is as wide as an iPad, and has them along the
+    /// bottom all the same.
+    private var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     private func hidesBar(_ tabID: String) -> Bool {
-        guard sizeClass == .compact, tabBar?.hideOnPush == true,
+        guard sizeClass == .compact || isPhone, tabBar?.hideOnPush == true,
               let top = nav?.paths[tabID]?.last else { return false }
         return !top.keepsTabBar(page(top.pageSlug))
     }
@@ -1875,6 +1895,7 @@ private struct CmsAppTabsView: View {
         } else if let shell = page(route.pageSlug), CmsAppSection.isSectionShell(shell, siteShellId: loader.shellPageId) {
             CmsAppSectionListView(
                 shell: shell,
+                allPages: loader.allPages,
                 openableSlugs: openableSlugs,
                 open: { open($0) },
                 isTabRoot: { slug in nav?.rootSlugs.values.contains(slug) == true || slug == landingPage?.slug },

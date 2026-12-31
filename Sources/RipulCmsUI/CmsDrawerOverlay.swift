@@ -107,7 +107,7 @@ private struct CmsOpenDrawer: View {
             if let title = request.title {
                 HStack {
                     Text(title)
-                        .font(.headline)
+                        .font(runtime.theme.font(.headline, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
                     Button {

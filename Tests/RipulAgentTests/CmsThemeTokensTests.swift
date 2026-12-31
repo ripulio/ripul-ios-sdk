@@ -72,11 +72,37 @@ final class CmsThemeTokensTests: XCTestCase {
             for (part, colour) in parts {
                 assertColour(theme.partRGBA[try XCTUnwrap(CmsThemePart(rawValue: part))], colour, "\(what), \(part)")
             }
+            // What a fill of each runs to.
+            let runs = try XCTUnwrap(entry["runs"] as? [String: Any]), partRuns = try XCTUnwrap(entry["partRuns"] as? [String: Any])
+            XCTAssertEqual(Set(theme.runsRGBA.keys), Set(runs.keys.map { "color.\($0)" }), "\(what): the ones that run")
+            for (name, colour) in runs { assertColour(theme.runsRGBA["color.\(name)"], colour, "\(what), \(name) runs to") }
+            XCTAssertEqual(Set(theme.partRuns.keys.map(\.rawValue)), Set(partRuns.keys), "\(what): the parts that run")
+            for (part, colour) in partRuns { assertColour(theme.partRuns[try XCTUnwrap(CmsThemePart(rawValue: part))], colour, "\(what), \(part) runs to") }
             // A name the site doesn't have draws in the muted text colour.
             XCTAssertNil(theme.lookup("color.nothing"), what)
             XCTAssertEqual(theme.resolve("color.nothing"), theme.textSecondary, what)
             assertColour(theme.rgba(role: try XCTUnwrap(CmsPaletteRole(rawValue: "color.nothing"))), entry["unknown"], "\(what), a name it doesn't have")
         }
+    }
+
+    /// From corner to corner, the other two corners are halfway, however wide it is: a sweep's lines are square to it.
+    func testAGradientFromCornerToCorner() throws {
+        let theme = CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(##"{"gradient":{"stops":["#000000","#FFFFFF"],"angle":45,"corners":true}}"##.utf8)))
+        XCTAssertTrue(theme.gradientCorners)
+        for size in [CGSize(width: 100, height: 100), CGSize(width: 669, height: 118), CGSize(width: 60, height: 300)] {
+            for (angle, start) in [(45.0, CGPoint(x: 0, y: 1)), (135, CGPoint(x: 0, y: 0)), (225, CGPoint(x: 1, y: 0)), (315, CGPoint(x: 1, y: 1))] {
+                let ends = CmsPortalTheme.cornerPoints(angle: angle, size: size)
+                func far(_ corner: CGPoint) -> Double {
+                    let a = CGPoint(x: ends.start.x * size.width, y: ends.start.y * size.height), b = CGPoint(x: ends.end.x * size.width, y: ends.end.y * size.height)
+                    let p = CGPoint(x: corner.x * size.width, y: corner.y * size.height), d = CGPoint(x: b.x - a.x, y: b.y - a.y)
+                    return ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / (d.x * d.x + d.y * d.y)
+                }
+                XCTAssertEqual(far(start), 0, accuracy: 1e-6, "\(angle), \(size)")
+                XCTAssertEqual(far(CGPoint(x: 1 - start.x, y: 1 - start.y)), 1, accuracy: 1e-6, "\(angle), \(size)")
+                XCTAssertEqual(far(CGPoint(x: 1 - start.x, y: start.y)), 0.5, accuracy: 1e-6, "\(angle), \(size)")
+            }
+        }
+        XCTAssertFalse(CmsPortalTheme(config: nil).gradientCorners)
     }
 
     func testAGradientsStopsFollowLinks() throws {

@@ -191,6 +191,10 @@ extension WaitingOnYouCentre {
             open(focusing: item.id)
             return
         }
+        if let artefactId = RipulArtefactLink.artefactId(fromReviewQuestionId: item.questionId) {
+            NotificationCenter.default.post(name: .ripulOpenAppURL, object: RipulArtefactLink(artefactId: artefactId).openArtefactURL)
+            return
+        }
         store.openQuestion?(PendingAgentQuestion(chatId: item.chatId, questionId: item.questionId, title: item.title,
                                                  question: item.question, blocking: 0, createdAt: item.askedAt, expiresAt: nil))
     }

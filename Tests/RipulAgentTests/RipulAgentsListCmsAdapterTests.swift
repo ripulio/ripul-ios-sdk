@@ -14,7 +14,8 @@ final class RipulAgentsListCmsAdapterTests: XCTestCase {
         project: String = "ripul",
         tags: [String] = [],
         startedBy: SessionStartedBy? = nil,
-        isSharedGuest: Bool = false
+        isSharedGuest: Bool = false,
+        activeSimulator: SessionActiveSimulator? = nil
     ) -> UnifiedSession {
         let chat = ChatSession(
             id: "cli_\(id)",
@@ -39,6 +40,7 @@ final class RipulAgentsListCmsAdapterTests: XCTestCase {
             tags: tags,
             startedBy: startedBy,
             runningOnHost: false,
+            activeSimulator: activeSimulator,
             ripulSession: chat
         )
     }
@@ -622,5 +624,109 @@ final class RipulAgentsListCmsAdapterTests: XCTestCase {
         let rowsAfterTick = adapter.buildRecentRows(model: model, bridge: bridge, cache: cache, limit: 5, now: baseTime.addingTimeInterval(75))
         XCTAssertEqual(rowsAfterTick.first?["trailing"]?.stringValue, "3m")
         XCTAssertEqual(adapter.arrangeCountForTesting, 1, "Age tick must never re-run SessionFamilies.arrange")
+    }
+
+    func testActiveSimulatorEmitsBeforeTextTrailingIconForOwnRowAndCollapsedChild() {
+        let (adapter, model, bridge, cache) = makeFixture()
+        let now = Date(timeIntervalSince1970: 1_794_400_000)
+        let iosSim = SessionActiveSimulator(platform: "ios", family: "iphone", name: "iPhone 17 Pro")
+        let androidSim = SessionActiveSimulator(platform: "android", family: "android", name: "Pixel 9")
+
+        let parent = makeSession(id: "sim-parent", title: "Parent Chat", lastUsed: now)
+        let child = makeSession(
+            id: "sim-child",
+            title: "Child Worker",
+            lastUsed: now.addingTimeInterval(-20),
+            startedBy: SessionStartedBy(agentId: "cli_sim-parent", title: "Parent Chat"),
+            activeSimulator: iosSim
+        )
+        let androidChat = makeSession(
+            id: "sim-android",
+            title: "Android Chat",
+            lastUsed: now.addingTimeInterval(-5),
+            activeSimulator: androidSim
+        )
+        model.setUnifiedSessionsForTesting([parent, child, androidChat])
+
+        let inputs = makeInputs(bridge: bridge, model: model, cache: cache, sessions: [parent, child, androidChat], revision: 1)
+        adapter.prepareSync(inputs: inputs, callbacks: makeCallbacks())
+
+        let initialRows = adapter.hostData["host:agents_rows"] ?? []
+        let androidRow = initialRows.first(where: { $0["title"]?.stringValue == "Android Chat" })
+        let androidIcons = CmsRichListRow.trailingIcons(androidRow ?? [:], "trailingIcons")
+        XCTAssertEqual(androidIcons.count, 1)
+        XCTAssertEqual(androidIcons[0].icon, "candybarphone")
+        XCTAssertEqual(androidIcons[0].color, "accent")
+        XCTAssertEqual(androidIcons[0].placement, "beforeText")
+        XCTAssertEqual(androidIcons[0].label, "Using Pixel 9 simulator")
+
+        // When parent is expanded, parent has no simulator icon and child has the iPhone icon.
+        let expandedParent = initialRows.first(where: { $0["title"]?.stringValue == "Parent Chat" })
+        let expandedChild = initialRows.first(where: { $0["title"]?.stringValue == "Child Worker" })
+        XCTAssertTrue(CmsRichListRow.trailingIcons(expandedParent ?? [:], "trailingIcons").isEmpty)
+        let childIcons = CmsRichListRow.trailingIcons(expandedChild ?? [:], "trailingIcons")
+        XCTAssertEqual(childIcons.first?.icon, "iphone")
+        XCTAssertEqual(childIcons.first?.placement, "beforeText")
+
+        // Collapsing parent puts child away -> parent surfaces child's active simulator icon.
+        XCTAssertTrue(adapter.handleHostAction("agents.rowAction", params: ["verb": .string("toggleFamily"), "id": .string(parent.id)]))
+        let collapsedParent = (adapter.hostData["host:agents_rows"] ?? []).first(where: { $0["title"]?.stringValue == "Parent Chat" })
+        let parentIcons = CmsRichListRow.trailingIcons(collapsedParent ?? [:], "trailingIcons")
+        XCTAssertEqual(parentIcons.first?.icon, "iphone")
+        XCTAssertEqual(parentIcons.first?.placement, "beforeText")
+        XCTAssertEqual(parentIcons.first?.label, "Using iPhone 17 Pro simulator")
+
+        // Recent sessions adapter emits the same beforeText simulator icon.
+        let recentAdapter = RipulRecentSessionsCmsAdapter()
+        let recentRows = recentAdapter.buildRecentRows(model: model, bridge: bridge, cache: cache, limit: 5, now: now)
+        let recentAndroid = recentRows.first(where: { $0["title"]?.stringValue == "Android Chat" })
+        let recentIcons = CmsRichListRow.trailingIcons(recentAndroid ?? [:], "trailingIcons")
+        XCTAssertEqual(recentIcons.first?.icon, "candybarphone")
+        XCTAssertEqual(recentIcons.first?.placement, "beforeText")
+    }
+
+    func testSessionActiveSimulatorApplyMatchesWireKeysAndClearsReleasedLeases() {
+        let now = Date()
+        var rows = [
+            RemoteSessionInfo(
+                id: "claude-cli:11111111-2222-3333-4444-555555555555",
+                sourceChatId: "11111111-2222-3333-4444-555555555555",
+                displayName: "Row A",
+                createdAt: now,
+                lastModified: now,
+                isRunning: true,
+                projectName: "ripul",
+                cwd: nil,
+                gitBranch: "main",
+                messageCount: 1,
+                provider: "claude-cli",
+                providerLabel: "Claude Code",
+                model: "claude-opus-4-6",
+                hostChatId: "cli_11111111-2222-3333-4444-555555555555",
+                machineId: "studio"
+            ),
+        ]
+
+        let acquired = SessionActiveSimulator.apply(
+            wireMap: [
+                "11111111-2222-3333-4444-555555555555": ["platform": "ios", "family": "ipad", "name": "iPad Pro"],
+            ],
+            to: &rows
+        )
+        XCTAssertTrue(acquired)
+        XCTAssertEqual(rows[0].activeSimulator, SessionActiveSimulator(platform: "ios", family: "ipad", name: "iPad Pro"))
+        XCTAssertEqual(rows[0].activeSimulator?.sfSymbol, "ipad")
+
+        // Re-applying identical map is a no-op.
+        XCTAssertFalse(SessionActiveSimulator.apply(
+            wireMap: [
+                "cli_11111111-2222-3333-4444-555555555555": ["platform": "ios", "family": "ipad", "name": "iPad Pro"],
+            ],
+            to: &rows
+        ))
+
+        // Empty map clears the active simulator.
+        XCTAssertTrue(SessionActiveSimulator.apply(wireMap: [:], to: &rows))
+        XCTAssertNil(rows[0].activeSimulator)
     }
 }

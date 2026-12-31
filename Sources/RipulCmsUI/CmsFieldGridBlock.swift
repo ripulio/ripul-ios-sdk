@@ -112,7 +112,7 @@ struct CmsFieldGridBlockView: View {
                 .padding(.vertical, 20)
         case .waiting(let reason):
             Label(reason, systemImage: "hourglass")
-                .font(.footnote)
+                .font(runtime.theme.font(.footnote))
                 .foregroundColor(.secondary)
                 .padding(12)
         case .error(let message):
@@ -232,7 +232,7 @@ struct CmsFieldGridBlockView: View {
         }} label: {
             HStack(spacing: 4) {
                 Text(current.map(recordLabel) ?? "Pick a record")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(runtime.theme.font(exactly: 14, weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 10))
@@ -566,10 +566,10 @@ struct CmsFieldGridBlockView: View {
         let body = VStack(alignment: .leading, spacing: 2) {
             if let insetLabel {
                 labelText(Field(key: field.key, valueFrom: field.valueFrom, label: insetLabel, format: nil, image: nil))
-                    .font(.system(size: 11))
+                    .font(runtime.theme.font(exactly: 11, weight: .regular))
             }
             Text(text.isEmpty ? " " : text)
-                .font(.system(size: 14))
+                .font(runtime.theme.font(exactly: 14, weight: .regular))
                 .foregroundColor(.primary)
                 .frame(maxWidth: .infinity, alignment: valueFrameAlignment)
         }

@@ -674,9 +674,8 @@ public struct RipulCmsProjectPageView: View {
     }
 
     private func openArtefactPage(_ id: String) {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        guard let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)") else { return }
-        if !RipulSecureConnection.open(url) { openURL(url) }
+        guard !id.isEmpty else { return }
+        NotificationCenter.default.post(name: .ripulOpenAppURL, object: RipulArtefactLink(artefactId: id).openArtefactURL)
     }
 
     private func patchObservation(_ id: String, _ body: [String: Any]) {

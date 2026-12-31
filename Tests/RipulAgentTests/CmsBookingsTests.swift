@@ -257,9 +257,9 @@ final class CmsBookingsTests: XCTestCase {
         XCTAssertEqual(CmsBookingQuote.safeExternalURL("https://checkout.stripe.com/pay/1")?.host, "checkout.stripe.com")
 
         let server = Server([
-            (200, #"{"currency":"gbp","stays":[{"key":"montauk","label":"Montauk","available":true,"totalMinor":55000,"reason":null}],"available":true,"totalMinor":55000,"dueNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","termsUrl":"https://example.com/terms"}"#),
+            (200, #"{"currency":"eur","unitNounPlural":"villas","stays":[{"key":"montauk","label":"Montauk","available":true,"totalMinor":55000,"reason":null}],"available":true,"totalMinor":55000,"dueNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","termsUrl":"https://example.com/terms"}"#),
             (200, #"{"orderId":"bko_99","token":"tok_abc","url":"https://checkout.stripe.com/c/pay/cs_99"}"#),
-            (200, #"{"orderId":"bko_99","status":"confirmed","arrival":"2026-12-10","departure":"2026-12-13","stays":[{"key":"montauk","label":"Montauk","totalMinor":55000}],"currency":"gbp","totalMinor":55000,"paidNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","guestFirstName":"Alex","guestEmail":"alex@example.com"}"#),
+            (200, #"{"orderId":"bko_99","status":"confirmed","arrival":"2026-12-10","departure":"2026-12-13","stays":[{"key":"montauk","label":"Montauk","totalMinor":55000}],"currency":"eur","totalMinor":55000,"paidNowMinor":16500,"balanceMinor":38500,"balanceDueOn":"2026-12-01","guestFirstName":"Alex","guestEmail":"alex@example.com"}"#),
         ])
 
         let quote = try await CmsBookingQuote.fetch(
@@ -272,6 +272,7 @@ final class CmsBookingsTests: XCTestCase {
         )
         XCTAssertTrue(quote.available)
         XCTAssertEqual(quote.termsUrl, "https://example.com/terms")
+        XCTAssertEqual(quote.unitNounPlural, "villas")
 
         let started = try await CmsBookingQuote.startCheckout(
             site: "cms_site",
@@ -299,5 +300,95 @@ final class CmsBookingsTests: XCTestCase {
         XCTAssertTrue(status.isSettled)
         XCTAssertEqual(status.guestFirstName, "Alex")
         XCTAssertEqual(server.sent[2].url?.absoluteString, "https://api.example.com/v1/cms-bookings/cms_site/orders/bko_99?t=tok_abc")
+    }
+
+    func testCheckoutRewardsPreviewBucketsAndAuthenticatedSpend() async throws {
+        let server = Server([
+            (200, #"{"currency":"gbp","stays":[{"key":"montauk","label":"Montauk","available":true,"totalMinor":80000,"reason":null}],"available":true,"grossTotalMinor":80000,"totalMinor":80000,"dueNowMinor":16000,"balanceMinor":64000,"balanceDueOn":"2027-01-29","depositPercent":20,"rewardsEnabled":true,"rewards":{"availablePoints":2000,"minPoints":100,"maxPointsUsable":2000,"maxDiscountMinor":17500,"appliedPoints":0,"discountMinor":0,"buckets":[{"maxPoints":1500,"pencePerPoint":10},{"maxPoints":3000,"pencePerPoint":5}]},"termsUrl":"https://example.com/terms"}"#),
+            (200, #"{"orderId":"bko_pts","token":"tok_pts","url":"https://checkout.stripe.com/c/pay/cs_pts"}"#),
+            (200, #"{"orderId":"bko_pts","status":"confirmed","arrival":"2027-02-12","departure":"2027-02-14","stays":[{"key":"montauk","label":"Montauk","totalMinor":76000}],"currency":"gbp","totalMinor":76000,"paidNowMinor":15200,"balanceMinor":60800,"balanceDueOn":"2027-01-29","pointsUsed":400,"pointsDiscountMinor":4000,"guestFirstName":"Alex","guestEmail":"alex@example.com"}"#),
+        ])
+
+        let quote = try await CmsBookingQuote.fetch(
+            site: "cms_site",
+            arrival: "2027-02-12",
+            departure: "2027-02-14",
+            units: [.init(key: "montauk", adults: 2, children: 0)],
+            token: "guest_tok",
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertEqual(server.sent[0].value(forHTTPHeaderField: "Authorization"), "Bearer guest_tok")
+        XCTAssertEqual(quote.rewardsEnabled, true)
+        XCTAssertEqual(quote.rewards?.maxPointsUsable, 2000)
+        // Custom partial points (400 pts in 10p/pt quiet bucket = £40 off of £800 → £760 net, 20% deposit = £152).
+        let partial = quote.previewTotals(usingPoints: 400)
+        XCTAssertEqual(partial, .init(grossMinor: 80000, discountMinor: 4000, totalMinor: 76000, dueNowMinor: 15200, balanceMinor: 60800))
+        // Spanning buckets (1,500 × 10p + 200 × 5p = 16,000p = £160 off).
+        let spanned = quote.previewTotals(usingPoints: 1700)
+        XCTAssertEqual(spanned.discountMinor, 16000)
+        XCTAssertEqual(spanned.totalMinor, 64000)
+
+        let guest = CmsBookingGuestDetails(firstName: "Alex", lastName: "Taylor", email: "alex@example.com", phone: "07700900111")
+        _ = try await CmsBookingQuote.startCheckout(
+            site: "cms_site",
+            arrival: "2027-02-12",
+            departure: "2027-02-14",
+            units: [.init(key: "montauk", adults: 2, children: 0)],
+            guest: guest,
+            usePoints: 400,
+            token: "guest_tok",
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertEqual(server.sent[1].value(forHTTPHeaderField: "Authorization"), "Bearer guest_tok")
+        let payload = try JSONSerialization.jsonObject(with: server.sent[1].httpBody!) as? [String: Any]
+        XCTAssertEqual(payload?["usePoints"] as? Int, 400)
+
+        let status = try await CmsBookingQuote.orderStatus(
+            site: "cms_site",
+            orderId: "bko_pts",
+            token: "tok_pts",
+            baseUrl: "https://api.example.com",
+            send: server.send
+        )
+        XCTAssertEqual(status.pointsUsed, 400)
+        XCTAssertEqual(status.pointsDiscountMinor, 4000)
+    }
+
+    func testBookingHubClientAndPrivacyDecoding() async throws {
+        let hubJSON = #"{"orderId":"bko_hub1","reference":"HUB1","status":"confirmed","arrival":"2027-02-12","departure":"2027-02-14","nights":2,"stays":[{"label":"Montauk","adults":2,"children":0}],"currency":"gbp","role":"guest","leadName":"Ada Guest","showGroupTotals":false,"balanceDueOn":"2027-01-29","members":[{"id":"lead_bko_hub1","role":"lead","name":"Ada Guest","status":"joined","isMe":false},{"id":"bkm_sam","role":"guest","name":"Sam Friend","email":"sam@example.com","status":"joined","shareMinor":40000,"paidMinor":0,"remainingMinor":40000,"isMe":true}],"myMemberId":"bkm_sam","myShareMinor":40000,"myPaidMinor":0,"myRemainingMinor":40000,"rewardsEnabled":true,"rewards":{"availablePoints":500,"minPoints":100,"maxPointsUsable":500,"maxDiscountMinor":5000,"appliedPoints":0,"discountMinor":0,"buckets":[{"maxPoints":500,"pencePerPoint":10}]},"addOns":[],"addOnsOpen":true}"#
+        let server = Server([
+            (200, hubJSON),
+            (200, hubJSON),
+            (200, hubJSON),
+            (200, #"{"hub":\#(hubJSON),"memberId":"bkm_sam","inviteUrl":"https://site.example/my-bookings?hubInvite=bkm_sam&t=abc"}"#),
+            (200, #"{"paymentId":"bkp_1","status":"awaiting_payment","url":"https://checkout.stripe.com/c/pay/cs_split_1"}"#),
+        ])
+        let c = client(server)
+        let hub = try await c.bookingHub(orderId: "bko_hub1")
+        XCTAssertFalse(hub.isLead)
+        XCTAssertFalse(hub.showGroupTotals)
+        XCTAssertNil(hub.totalMinor)
+        XCTAssertEqual(hub.myRemainingMinor, 40000)
+        XCTAssertEqual(hub.rewards?.discount(for: 300), 3000)
+
+        _ = try await c.updateBookingHubSettings(orderId: "bko_hub1", showGroupTotals: true, generateGroupLink: true)
+        _ = try await c.applyBookingHubEqualSplit(orderId: "bko_hub1")
+        let invited = try await c.inviteBookingHubMember(orderId: "bko_hub1", name: "Sam Friend", email: "sam@example.com", shareMinor: 40000)
+        XCTAssertEqual(invited.memberId, "bkm_sam")
+        let paid = try await c.startBookingHubSplitPayment(orderId: "bko_hub1", usePoints: 300)
+        XCTAssertEqual(paid.paymentId, "bkp_1")
+
+        XCTAssertEqual(server.sent.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" }, [
+            "GET /v1/cms-bookings/cms_site/hub/orders/bko_hub1",
+            "PATCH /v1/cms-bookings/cms_site/hub/orders/bko_hub1/settings",
+            "POST /v1/cms-bookings/cms_site/hub/orders/bko_hub1/equal-split",
+            "POST /v1/cms-bookings/cms_site/hub/orders/bko_hub1/members",
+            "POST /v1/cms-bookings/cms_site/hub/pay",
+        ])
+        let payBody = try JSONSerialization.jsonObject(with: server.sent[4].httpBody!) as? [String: Any]
+        XCTAssertEqual(payBody?["orderId"] as? String, "bko_hub1")
+        XCTAssertEqual(payBody?["usePoints"] as? Int, 300)
     }
 }

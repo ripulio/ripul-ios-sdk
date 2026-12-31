@@ -12,6 +12,12 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         case lettering(item: SiteThemeMap.Item, from: String, to: String)
         /// A colour (`item` nil) or an item the live theme doesn't have, or has and the draft doesn't.
         case added(String, item: SiteThemeMap.Item?), removed(String, item: SiteThemeMap.Item?)
+        /// One of the theme's fonts, by its name, is another font where the site is designed, or a new name, or gone.
+        case font(String, said: String)
+        /// It is something else on one platform than it was there.
+        case fontOn(String, CmsThemePlatform, said: String)
+        /// The platform the site is designed on is another.
+        case designed(from: CmsThemePlatform, to: CmsThemePlatform)
         /// Anything else in the theme: its type, corners, styles.
         case other(key: String)
     }
@@ -30,9 +36,17 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         case .lettering(let item, _, _): return "lettering." + item.id
         case .added(let name, let item): return "added." + (item?.id ?? "colour." + name)
         case .removed(let name, let item): return "removed." + (item?.id ?? "colour." + name)
+        case .font(let name, _): return "font." + name
+        case .fontOn(let name, let platform, _): return "font.\(name)@\(platform.rawValue)"
+        case .designed: return "designed"
         case .other(let key): return "other." + key
         }
     }
+
+    /// Whose version of the theme it is seen in.
+    var platform: CmsThemePlatform? { if case .fontOn(_, let platform, _) = what { return platform }; return nil }
+    /// It is in all of a page's words, and not in one place of it.
+    var isOfFonts: Bool { switch what { case .font, .fontOn: true; default: false } }
 
     /// `lilac goes from #A17AB1 to #7A5489`, `Scheduled uses teal instead of lilac`.
     public var sentence: String {
@@ -42,6 +56,8 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         case .lettering(let item, let from, let to): return "\(item.title) is \(to) instead of \(from)"
         case .added(let name, let item): return "\(item?.title ?? name) is new"
         case .removed(let name, let item): return "\(item?.title ?? name) is gone"
+        case .font(_, let said), .fontOn(_, _, let said): return said
+        case .designed(let from, let to): return "The site is designed on \(SiteThemeFonts.inside(to)) instead of \(SiteThemeFonts.inside(from))"
         case .other(let key): return "The theme's \(SiteThemeWords.title(key).lowercased()) changed"
         }
     }
@@ -91,8 +107,100 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         }
         out += old.allItems.filter { new.item($0.id) == nil }.map { .init(what: .removed($0.key, item: $0), changes: [$0.id]) }
         out += old.colours.compactMap(\.name).filter { new.colour($0) == nil }.map { .init(what: .removed($0, item: nil), changes: []) }
-        let a = live?.objectValue ?? [:], b = draft?.objectValue ?? [:]
+        // The fonts are said by themselves, and what else is beside them as anything else is.
+        if !dark { out += fonts(live, draft) }
+        let a = withoutFonts(live), b = withoutFonts(draft)
         out += Set(a.keys).union(b.keys).subtracting(tiers).filter { a[$0] != b[$0] }.sorted().map { .init(what: .other(key: $0), changes: []) }
+        return out
+    }
+
+    // MARK: Fonts
+
+    private static func fonts(_ live: CmsJSON?, _ draft: CmsJSON?) -> [SiteThemeChange] {
+        let old = SiteThemeFonts(theme: live), new = SiteThemeFonts(theme: draft)
+        var out: [SiteThemeChange] = []
+        for name in new.all.map(\.name) + old.all.map(\.name).filter({ new.font($0) == nil }) {
+            let title = SiteThemeFonts.title(name), was = old.font(name), now = new.font(name)
+            func family(_ font: SiteThemeFonts.Font?) -> String { font?.usual ?? "each device’s own" }
+            var said: String?
+            switch (was, now) {
+            case (nil, let now?): said = "\(title) is new: \(now.follows.map(SiteThemeFonts.title) ?? family(now))"
+            case (_?, nil): said = "\(title) is gone"
+            case (let was?, let now?) where was.follows != now.follows:
+                said = now.follows.map { "\(title) follows \(SiteThemeFonts.title($0)) instead of being \(family(was))" } ?? "\(title) is \(family(now)) instead of following \(was.follows.map(SiteThemeFonts.title) ?? "")"
+            case (let was?, let now?) where now.follows == nil && was.usual.map({ usual in now.usual.map { !CmsThemeFonts.same($0, usual) } ?? true }) ?? (now.usual != nil):
+                // What an author chose for a platform was chosen beside the old one, and stays.
+                let kept = CmsThemePlatform.allCases.compactMap { platform in new.madeFor(name, on: platform, before: old).flatMap { _ in new.read.found(name, on: platform).family }.map { "\(platform == .web ? "The web" : SiteThemeFonts.title(platform)) keeps \($0)" } }
+                said = (["\(title) is \(family(now)) instead of \(family(was))"] + kept).joined(separator: ". ")
+            default: break
+            }
+            if let said { out.append(.init(what: .font(name, said: said), changes: [])) }
+            guard let was, let now, now.follows == nil else { continue }
+            for platform in CmsThemePlatform.allCases where platform != new.read.home && old.read.written(name, on: platform) != new.read.written(name, on: platform) {
+                let before = Self.said(old, name, platform), after = Self.said(new, name, platform)
+                if before != after, was.usual != nil { out.append(.init(what: .fontOn(name, platform, said: "On \(SiteThemeFonts.inside(platform)), \(title) is \(after) instead of \(before)"), changes: [])) }
+            }
+        }
+        if old.read.home != new.read.home { out.append(.init(what: .designed(from: old.read.home, to: new.read.home), changes: [])) }
+        return out
+    }
+
+    /// "Nunito Sans at 98%", "Lato for everybody".
+    private static func said(_ fonts: SiteThemeFonts, _ name: String, _ platform: CmsThemePlatform) -> String {
+        let found = fonts.read.found(name, on: platform)
+        return SiteThemeFonts.family(found, on: platform) + (found.size == 1 ? "" : " at \(SiteThemeFonts.size(found.size))") + (found.isForOthers ? " where \(fonts.usual(name) ?? "it") is missing" : fonts.isOnSome(name, on: platform) ? " for everybody" : "")
+    }
+
+    /// Where a theme lists a font, for apps from before they had names or for want of one, and the name each is in.
+    private static func lists(_ theme: CmsJSON?) -> [(path: [SiteKey], name: String)] {
+        CmsThemeFonts(theme: theme).named.flatMap { font in font.uses.map { use in
+            (use == "body" ? ["typography", "fontFamily"] : use == "heading" ? ["typography", "headingFontFamily"] : ["typography", "styles", .key(use), "fontFamily"], font.name)
+        } }
+    }
+
+    /// `to` with one of the theme's fonts as `from` has it: on one platform, or where the site is designed.
+    private static func font(_ name: String, on platform: CmsThemePlatform?, from: CmsJSON?, to: CmsJSON?) -> CmsJSON {
+        var site = SiteDocument(json: ["theme": to ?? .object([:])])
+        let source = CmsThemeFonts(theme: from), font = source.font(name)
+        if let platform {
+            site.say(source.written(name, on: platform), of: name, on: platform)
+        } else if let other = font?.follows {
+            site.followFont(name, other)
+        } else if let usual = font?.usual {
+            site.useFont(usual, for: name)
+        } else {
+            // It had none: neither the name nor a list says one.
+            site.set(["theme", "fonts", .key(name)], to: nil)
+            for list in lists(site.themeJSON) where list.name == name { site.set(["theme"] + list.path, to: nil) }
+        }
+        return settled(site.themeJSON ?? .object([:]), like: from)
+    }
+
+    /// Written as `theme` has it wherever it says the same: a list there may have more fonts in it, or a name be left unsaid.
+    private static func settled(_ made: CmsJSON, like theme: CmsJSON?) -> CmsJSON {
+        let mine = CmsThemeFonts(theme: made), theirs = CmsThemeFonts(theme: theme)
+        func usual(_ fonts: CmsThemeFonts, _ name: String) -> [String?] { [fonts.font(name)?.follows, fonts.font(name)?.usual?.lowercased()] }
+        func elsewhere(_ fonts: CmsThemeFonts, _ name: String) -> [String?] { CmsThemePlatform.allCases.map { fonts.written(name, on: $0).map { "\($0.names) \($0.size ?? 1)" } } }
+        // A list says which it is where the site is designed, and the name says the rest.
+        let listed = Set((mine.named + theirs.named).map(\.name).filter { usual(mine, $0) == usual(theirs, $0) }), same = listed.filter { elsewhere(mine, $0) == elsewhere(theirs, $0) }
+        var out = made
+        func take(_ path: [SiteKey]) { if out[path] != theme?[path] { out = out.setting(path[...], to: theme?[path]) ?? .object([:]) } }
+        for name in same { take(["fonts", .key(name)]) }
+        for list in lists(theme) + lists(made) where listed.contains(list.name) { take(list.path) }
+        for path: [SiteKey] in [["fonts"], ["typography"]] where theme?[path] == nil && out[path]?.objectValue?.isEmpty == true { out = out.setting(path[...], to: nil) ?? .object([:]) }
+        return out
+    }
+
+    /// The rest of a theme, once its fonts have been said.
+    private static func withoutFonts(_ theme: CmsJSON?) -> [String: CmsJSON] {
+        guard var rest = theme else { return [:] }
+        for list in lists(theme) where rest[list.path] != nil { rest = rest.setting(list.path[...], to: nil) ?? .object([:]) }
+        // Styles that only said a font are not a change by being there or not.
+        for path: [SiteKey] in lists(theme).map({ Array($0.path.dropLast()) }).filter({ $0.count > 1 }) + [["typography", "styles"], ["typography"]] where rest[path]?.objectValue?.isEmpty == true {
+            rest = rest.setting(path[...], to: nil) ?? .object([:])
+        }
+        var out = rest.objectValue ?? [:]
+        (out["designedFor"], out["fonts"]) = (nil, nil)
         return out
     }
 
@@ -115,6 +223,8 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
         case .colour(let name, _, _): return [["primitives", .key(name)]]
         case .link(let item, _, _): return [["primitives", .key(item.link)]] + place(of: item)
         case .lettering: return []
+        // Changed, and taken back, by what each says of the name.
+        case .font, .fontOn, .designed: return []
         case .added(let name, let item), .removed(let name, let item):
             return item.map(place) ?? [["primitives", .key(name)]]
         case .other(let key): return [[.key(key)]]
@@ -123,6 +233,19 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
 
     private static func copy(_ paths: [[SiteKey]], from: CmsJSON?, to: CmsJSON?) -> CmsJSON {
         paths.reduce(to ?? .object([:])) { theme, path in theme.setting(path[...], to: from?[path]) ?? .object([:]) }
+    }
+
+    /// A change of a font, or of the platform the site is designed on, made to one theme as another has it. Nil for any other.
+    private func fontsCopied(from: CmsJSON?, to: CmsJSON?) -> CmsJSON? {
+        switch what {
+        case .font(let name, _): return Self.font(name, on: nil, from: from, to: to)
+        case .fontOn(let name, let platform, _): return Self.font(name, on: platform, from: from, to: to)
+        case .designed:
+            var site = SiteDocument(json: ["theme": to ?? .object([:])])
+            site.design(on: CmsThemeFonts(theme: from).home)
+            return Self.settled(site.themeJSON ?? .object([:]), like: from)
+        default: return nil
+        }
     }
 
     /// `to` with this item lettered as in `from`, and the colour it has: the two are changed, and taken back, by themselves.
@@ -135,6 +258,7 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
     /// The live theme with only this change, for a picture of it before and after.
     public func alone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
         if case .lettering(let item, _, _) = what { return Self.letter(item, from: draft, to: live ?? .object([:])) }
+        if let made = fontsCopied(from: draft, to: live) { return made }
         // A colour the live theme has already keeps its live value: that it changed is another change.
         let paths = paths(live: live, draft: draft).filter { path in
             if case .link = what, path.first == "primitives" { return live?[path] == nil && draft?[path] != nil }
@@ -148,6 +272,7 @@ public struct SiteThemeChange: Identifiable, Equatable, Sendable {
     /// The draft without this change.
     public func undone(live: CmsJSON?, draft: CmsJSON?) -> CmsJSON {
         if case .lettering(let item, _, _) = what { return Self.letter(item, from: live, to: draft ?? .object([:])) }
+        if let made = fontsCopied(from: live, to: draft) { return made }
         var paths = paths(live: live, draft: draft)
         if case .link(let item, _, _) = what {
             // The colour made for it goes too, unless something else has come to use it.

@@ -476,6 +476,25 @@ public final class CmsRuntime: ObservableObject {
     }
     /// Saved mutations, keyed by slug — set by the loader; action blocks run them.
     public var mutationDefs: [String: CmsMutationDef] = [:]
+    /// Site table schemas (`CmsDefinition.tables`), keyed by slug — drives native editing forms on grids/fieldGrids.
+    public var tableDefs: [String: CmsTableDef] = [:]
+    /// Reference-counted set of `watchQuerySlug` values currently observed by mounted `modal` / drawer blocks.
+    @Published var watchedSelectionQueries: [String: Int] = [:]
+
+    func registerWatchedSelectionQuery(_ slug: String) {
+        guard !slug.isEmpty else { return }
+        watchedSelectionQueries[slug, default: 0] += 1
+    }
+
+    func unregisterWatchedSelectionQuery(_ slug: String) {
+        guard !slug.isEmpty, let count = watchedSelectionQueries[slug] else { return }
+        if count <= 1 { watchedSelectionQueries.removeValue(forKey: slug) }
+        else { watchedSelectionQueries[slug] = count - 1 }
+    }
+
+    func isSelectionQueryWatched(_ slug: String) -> Bool {
+        !slug.isEmpty && (watchedSelectionQueries[slug] ?? 0) > 0
+    }
     /// Site calculation functions (`CmsDefinition.functions`), keyed by slug —
     /// record forms evaluate `fn.<slug>(...)` against them off the main thread.
     public var functionDefs: [String: CmsFunctionDef] = [:]
@@ -520,7 +539,13 @@ public final class CmsRuntime: ObservableObject {
     @Published public var theme = CmsPortalTheme(config: nil)
     /// Raw portal theme config, kept so the runtime can recompute `theme`
     /// when the OS color scheme changes (system mode follows `effectiveDark`).
+    /// It is the site's as it is on `platform`; `useTheme` sets it.
     @Published public package(set) var themeConfig: CmsPortalThemeConfig?
+    /// The theme as the site has it, with what it says of every platform.
+    package private(set) var siteTheme: CmsPortalThemeConfig?
+    /// Whose version of the theme is drawn: the iPhone's own, but in an editor that shows another's.
+    package private(set) var platform = CmsThemePlatform.ios
+    private var fontsSub: AnyCancellable?
     /// What this site calls its product, its assistant, clocking in and clocking out. Set by the loader.
     @Published public internal(set) var words = CmsSiteWords()
     /// The app this runs in, when it is one of the site's own (`portalConfig.apps`).
@@ -577,15 +602,34 @@ public final class CmsRuntime: ObservableObject {
     /// Recompute the portal theme from the current config, OS color-scheme, and theme source.
     @MainActor
     public func rebuildTheme() {
-        theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource, isRaised: isRaised)
+        theme = CmsPortalTheme(config: drawnTheme, effectiveDark: effectiveDark, source: themeSource, isRaised: isRaised, platform: platform)
+        // A font the site names may still be on its way here. Any other's coming, as in a list to choose from, is nothing to its pages.
+        if fontsSub == nil {
+            // perf-ok: a font has come that these pages wait for, once for each
+            fontsSub = NotificationCenter.default.publisher(for: CmsFontLibrary.didChange).sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let font = CmsFontLibrary.arrival(note), self.theme.picker.waits(for: font) else { return }
+                    self.rebuildTheme()
+                }
+            }
+        }
     }
 
     /// Draws what the app shows by itself, such as a form of its own (`CmsActionForm.localEditor`), as the site's pages are
     /// drawn, before any of them has been read. A page sets it by itself.
     @MainActor
     public func useTheme(_ config: CmsPortalThemeConfig?) {
-        themeConfig = config
+        siteTheme = config
+        themeConfig = config?.on(platform)
         rebuildTheme()
+    }
+
+    /// Draw the theme as another platform has it: its fonts, and what the site says is different there.
+    @MainActor
+    package func show(as platform: CmsThemePlatform) {
+        guard self.platform != platform else { return }
+        self.platform = platform
+        useTheme(siteTheme)
     }
 
     /// The page is on something that stands over others (`cmsIsRaised`), which only the app's own colours mind.

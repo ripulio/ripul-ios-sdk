@@ -46,23 +46,29 @@ struct CmsSiteMarkdown {
         #endif
     }
 
-    /// `family` and `headingFamily` are the site's own typefaces, for text whose style names none, as the web's theme gives them.
+    /// `fonts`: the site's theme, whose typefaces are for text whose style names none, as on the web.
     @MainActor
-    func theme(colour: (String?) -> Color?, fallback: Color, link siteLink: Color? = nil,
-               family siteFamily: String? = nil, headingFamily: String? = nil) -> Theme {
+    func theme(colour: (String?) -> Color?, fallback: Color, link siteLink: Color? = nil, fonts: CmsPortalTheme? = nil) -> Theme {
         let bodyColour = body.color.flatMap { colour($0) } ?? fallback
         let bodySize = Self.scaled(body.size ?? 16)
         let bodyWeight = CmsTypography.weight(css: body.weight ?? 400)
-        let ownFamily = body.family == nil ? siteFamily : nil
-        let bodyFamily = ownFamily.map { CmsPortalTheme.faceName(family: $0, weight: bodyWeight) } ?? CmsSiteText.installedFamily(stack: body.family)
-        let strongFamily = ownFamily.map { CmsPortalTheme.faceName(family: $0, weight: .bold) }
+        // One a style names goes by its family, and the site's by the very font: a family of one file each can't be asked for a weight.
+        func family(_ stack: String?, _ site: CmsFontFace?, _ weight: Font.Weight) -> (name: String, scale: CGFloat)? {
+            if stack == nil { return site.map { ($0.name(weight), $0.scale) } }
+            return (fonts.map { $0.face(stack) } ?? CmsSiteText.installedFamily(stack: stack).map { CmsFontFace(family: $0) }).map { face in
+                (CmsFontLibrary.shared.face(face.family, CmsTypography.css(weight)) ?? face.family, face.scale)
+            }
+        }
+        let bodyFace = family(body.family, fonts?.bodyFace, bodyWeight)
+        let bodyFamily = bodyFace?.name, strongFamily = body.family == nil ? family(nil, fonts?.bodyFace, .bold)?.name : nil
+        let drawnSize = bodySize * (bodyFace?.scale ?? 1)
         let italic = body.italic
         let spacing = self.spacing
         let lineExtra = body.lineHeight.map { max(0, $0 - 1.2) } ?? 0.2
         var theme = Theme.basic
             .text {
                 if let bodyFamily { FontFamily(.custom(bodyFamily)) }
-                FontSize(bodySize)
+                FontSize(drawnSize)
                 FontWeight(bodyWeight)
                 if italic { FontStyle(.italic) }
                 ForegroundColor(bodyColour)
@@ -93,11 +99,10 @@ struct CmsSiteMarkdown {
             let headingColour = (ownColour ?? style.color).flatMap { colour($0) } ?? bodyColour
             let size = Self.scaled(style.size ?? bodySize)
             let weight = CmsTypography.weight(css: style.weight ?? 600)
-            let site = style.family == nil ? headingFamily : nil
-            let family = site.map { CmsPortalTheme.faceName(family: $0, weight: weight) } ?? CmsSiteText.installedFamily(stack: style.family) ?? bodyFamily
+            let face = family(style.family, fonts?.headingFace, weight) ?? bodyFace
             let headingItalic = style.italic
             let extra = style.lineHeight.map { max(0, $0 - 1.2) } ?? 0.1
-            let look = HeadingLook(family: family, size: size, weight: weight, italic: headingItalic, colour: headingColour,
+            let look = HeadingLook(family: face?.name, size: size * (face?.scale ?? 1), weight: weight, italic: headingItalic, colour: headingColour,
                                    extra: extra, after: spacing.map { $0 / 2 } ?? 8)
             switch level {
             case 1: theme = theme.heading1 { look.view($0) }
@@ -146,11 +151,11 @@ struct CmsSiteMarkdown {
 
 /// A markdown block none of the site's text styles reach: the renderer's own look, in the site's typeface.
 struct CmsSiteMarkdownFamily: ViewModifier {
-    let family: String?
+    let face: CmsFontFace?
 
     func body(content: Content) -> some View {
         content.markdownTextStyle {
-            if let family { FontFamily(.custom(family)) }
+            if let face { FontFamily(.custom(CmsSiteText.deviceFamily(face.family) ?? face.name(.regular))) }
         }
     }
 }

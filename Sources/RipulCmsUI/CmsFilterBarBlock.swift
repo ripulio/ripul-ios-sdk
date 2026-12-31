@@ -436,7 +436,7 @@ struct CmsFilterBarBlockView: View {
                                 resetFilters()
                             } label: {
                                 Label("Clear", systemImage: "xmark.circle.fill")
-                                    .font(.caption.weight(.semibold))
+                                    .font(runtime.theme.font(.caption, weight: .semibold))
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 6)
                                     .foregroundStyle(runtime.theme.textSecondary)

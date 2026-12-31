@@ -9,7 +9,7 @@ import RipulCmsUI
 /// was one more text with a look of its own, and nothing said so. So the two lines have the name's tag on them, as its colour has,
 /// and a text is given its own only by asking for that.
 extension SiteSettingsRows {
-    private static let toTheme = "!theme", toOwn = "!own", toFollow = "!follow"
+    private static let toTheme = "!theme", toOwn = "!own", toFollow = "!follow", toNew = "!new"
 
     /// Draws the line, where a name in the theme says it. False where none does, and it is a setting like any other.
     mutating func addLettering(_ field: SiteBlockCatalogue.Field, _ line: SiteLine, isSet: Bool, help: String) -> Bool {
@@ -29,15 +29,26 @@ extension SiteSettingsRows {
             // The name, as the colour has it, and what the name gives beside it. With the value alone it wasn't seen to be the
             // theme's (Peter, 30 December 2026: "they don't use token names. It's still 17 and semibold").
             guard let given = isSize ? link.has.size.map({ SiteThemeWords.lettering(CmsLettering(size: $0)) }) : link.has.weight.map({ weight in options.first { $0.value == weight }?.label ?? weight }) else { return false }
+            // Another name can be taken from here as well as from the colour (Peter, 30 December 2026, in this menu: "how would I
+            // link that card to a different token name"). Each says what it gives, and it gives all three.
+            let first = context.workspace.roles.first { context.workspace.lettering(ofColour: $0.name) != nil }?.name
+            let names = context.workspace.roles.compactMap { one in context.workspace.lettering(ofColour: one.name).map { (one, $0) } }.map { one, has in
+                option(one.name, "\(one.label) · \(SiteThemeWords.lettering(has))", "", ["colour": .string(CmsHex.of(one.colour)), "isChosen": Self.yes(SiteColourLink(one.name) == .theme(link.name)), "divider": Self.yes(one.name == first)])
+            }
+            let new = option(Self.toNew, "New Name…", "plus")
             put(link.title, given: given, says: "\(link.title), \(given), follows the theme", [
                 option(Self.toTheme, "Change “\(link.title)” Everywhere…", "textformat.size"),
+                option("names", "Use Another Name", "tag", ["behind": .array([new] + names)]),
                 option(Self.toOwn, "Its Own Size and Weight, Just Here…", "pin", ["divider": Self.yes(true)]),
             ], isNamed: true) { what, to in
                 guard what == "set" else { return }
                 switch to {
                 case Self.toTheme: context.workspace.changeInTheme(link.name)
+                case Self.toNew: context.nameAnew(home + ["color"], following: link.name)
                 case Self.toOwn: context.letter(home, itself: true, as: link.has, name: "Give It Its Own Size")
-                default: break
+                // The menu they are in was pressed, and nothing in that.
+                case "names": break
+                default: context.colour(home + ["color"], to: .string(to), name: "Use “\(SiteColourLink(to).title ?? to)”")
                 }
             }
             return true
@@ -79,6 +90,22 @@ extension SiteFieldContext {
                 let changed = site.set(ref, home + ["lettering"], to: itself ? .string("own") : nil)
                 return site.letter(ref, home, as: has) || changed || did
             }
+        }
+    }
+
+    /// Ask for a name nobody has, and have this go by it. It follows the name this has now, so nothing looks different until the
+    /// new one is changed (Peter, 30 December 2026: "Add it").
+    func nameAnew(_ path: [SiteKey], following item: String) {
+        let paths = everywhere([path]), ref = ref, workspace = workspace
+        workspace.naming = SiteNaming(follows: SiteThemeWords.title(item)) { [weak workspace] typed in
+            guard let workspace else { return nil }
+            guard let name = SiteDocument.ownName(from: typed) else { return "“\(typed)” can’t be a name in the theme. Start with a letter." }
+            guard workspace.editor.document.canName(name) else { return "The theme already has “\(SiteThemeWords.title(name))”. You can choose it in Use Another Name." }
+            workspace.editor.change("Name It “\(SiteThemeWords.title(name))”") { site in
+                site.addOwn(name, following: item)
+                return paths.reduce(false) { site.set(ref, $1, to: .string("color.\(name)")) || $0 }
+            }
+            return nil
         }
     }
 

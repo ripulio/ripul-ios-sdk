@@ -99,9 +99,12 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
         public var angle: Double?
         /// The stops when the site renders dark. Unset: `stops`.
         public var darkStops: [String]?
+        /// From the corner the angle starts nearest to the one across from it, whatever the shape: its other two corners are halfway
+        /// (CSS's `to top right`). A band is far wider than it is tall, and at an angle alone it runs from side to side.
+        public var corners: Bool?
 
-        public init(stops: [String]? = nil, angle: Double? = nil, darkStops: [String]? = nil) {
-            self.stops = stops; self.angle = angle; self.darkStops = darkStops
+        public init(stops: [String]? = nil, angle: Double? = nil, darkStops: [String]? = nil, corners: Bool? = nil) {
+            self.stops = stops; self.angle = angle; self.darkStops = darkStops; self.corners = corners
         }
 
         public init(from decoder: Decoder) throws {
@@ -109,6 +112,7 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
             stops = c.lossyStrings(.stops)
             angle = c.lossyDouble(.angle)
             darkStops = c.lossyStrings(.darkStops)
+            corners = (try? c.decodeIfPresent(Bool.self, forKey: .corners)) ?? nil
         }
     }
 
@@ -229,6 +233,10 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     public var cardStyles: [String: CmsJSON]?
     /// `plain` | `elevated` | `outlined` | a key of `cardStyles`; unset = `elevated`.
     public var defaultCardStyle: String?
+    /// The site's own control styles, by name, as JSON: how its buttons and fields are drawn (CmsControlStyle.swift).
+    public var controlStyles: [String: CmsJSON]?
+    /// `material` | `ios` | a key of `controlStyles`. The iPhone draws `ios` by itself, and reads only a site's own.
+    public var defaultControlStyle: String?
     /// The site's masthead styles, by name, as JSON (CmsMasthead.swift).
     public var mastheads: [String: CmsJSON]?
     /// `standard` | a key of `mastheads`; unset = `standard`.
@@ -240,6 +248,14 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
     public var backButton: CmsJSON?
     /// The site's input settings, as JSON: `choiceStyle` is read (the style choice inputs take when they name none).
     public var inputs: CmsJSON?
+    /// The site's fonts by name, as JSON: what each is on every platform (CmsThemePlatforms.swift).
+    public var fonts: CmsJSON?
+    /// The platform the site is designed on, whose values are the usual ones: the iPhone unless it says.
+    public var designedFor: String?
+    /// What else is different on each other platform, as JSON. `on` lays one over the rest.
+    public var platforms: CmsJSON?
+    /// The files of the site's own fonts, as JSON: by family, then by weight.
+    public var fontFiles: CmsJSON?
 
     public init(mode: String? = nil, palette: Palette? = nil, darkPalette: Palette? = nil,
                 gradient: Gradient? = nil, typography: Typography? = nil, spacing: Double? = nil,
@@ -275,12 +291,43 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
         defaultListStyle = c.lossyString(.defaultListStyle)
         cardStyles = styles(.cardStyles)
         defaultCardStyle = c.lossyString(.defaultCardStyle)
+        controlStyles = (try? c.decodeIfPresent([String: CmsJSON].self, forKey: .controlStyles))?.mapValues(tokens.withoutUnknownColours)
+        defaultControlStyle = c.lossyString(.defaultControlStyle)
         mastheads = styles(.mastheads)
         defaultPageMasthead = try? c.decode(CmsJSON.self, forKey: .defaultPageMasthead)
         defaultMasthead = c.lossyString(.defaultMasthead)
         formPresentation = try? c.decodeIfPresent(CmsJSON.self, forKey: .formPresentation)
         backButton = try? c.decodeIfPresent(CmsJSON.self, forKey: .backButton)
         inputs = try? c.decodeIfPresent(CmsJSON.self, forKey: .inputs)
+        fonts = try? c.decodeIfPresent(CmsJSON.self, forKey: .fonts)
+        designedFor = c.lossyString(.designedFor)
+        platforms = try? c.decodeIfPresent(CmsJSON.self, forKey: .platforms)
+        fontFiles = try? c.decodeIfPresent(CmsJSON.self, forKey: .fontFiles)
+    }
+
+    /// Its fonts by name, and what each is on every platform.
+    public var themeFonts: CmsThemeFonts {
+        CmsThemeFonts(designedFor: designedFor, fonts: fonts, fontFiles: fontFiles, body: typography?.fontFamily,
+                      heading: typography?.headingFontFamily, styles: (typography?.styles ?? [:]).compactMapValues(\.fontFamily))
+    }
+
+    /// The theme as one platform has it: what the site says is different there of shapes and controls, over the rest. Its fonts stay
+    /// as they are written, and are read there by `CmsThemeFonts`.
+    public func on(_ platform: CmsThemePlatform) -> CmsPortalThemeConfig {
+        guard let over = platforms?.objectValue?[platform.rawValue]?.objectValue, (designedFor.flatMap(CmsThemePlatform.init(rawValue:)) ?? .ios) != platform else { return self }
+        func laid<Part: Codable>(_ part: Part?, _ key: String) -> Part? {
+            guard let own = over[key]?.objectValue, !own.isEmpty else { return part }
+            // main-thread-ok: a few settings, and only where the site says they are different on this platform
+            let usual = part.flatMap { try? JSONDecoder().decode(CmsJSON.self, from: JSONEncoder().encode($0)) }?.objectValue ?? [:]
+            // main-thread-ok: as above
+            return (try? JSONDecoder().decode(Part.self, from: JSONEncoder().encode(CmsJSON.object(usual.merging(own) { $1 })))) ?? part
+        }
+        var config = self
+        config.shape = laid(shape, "shape")
+        config.buttons = laid(buttons, "buttons")
+        config.inputs = laid(inputs, "inputs")
+        config.defaultControlStyle = over["defaultControlStyle"]?.stringValue ?? defaultControlStyle
+        return config
     }
 
     /// The theme's colours as names linked to names, and the way through them.
@@ -415,6 +462,10 @@ public struct CmsPortalTheme {
     let roleRGBA: [CmsPaletteRole: CmsRGBA]
     /// The site's own meanings, by the name a page gives them: `color.recordPending`.
     let ownRGBA: [String: CmsRGBA]
+    /// What a fill of one of those runs to (`{ light, to }`), for the ones that do.
+    let runsRGBA: [String: CmsRGBA]
+    /// The same of the parts the CMS draws by itself.
+    let partRuns: [CmsThemePart: CmsRGBA]
     /// The parts the site gives a colour of its own.
     let partRGBA: [CmsThemePart: CmsRGBA]
     /// How words in the site's own meanings and in its parts are lettered, where its theme says: by `color.jobName`, and by part.
@@ -425,6 +476,8 @@ public struct CmsPortalTheme {
     package let gradient: LinearGradient
     let gradientStops: [CmsRGBA]
     let gradientAngle: Double
+    /// It runs from corner to corner of what it fills (`gradient(across:)`).
+    let gradientCorners: Bool
     /// Base radius (`shape.borderRadius`, MUI default 4).
     let baseRadius: CGFloat
     let cardRadius: CGFloat
@@ -442,6 +495,8 @@ public struct CmsPortalTheme {
     let buttonStyle: String
     let buttonFontWeight: Font.Weight?
     let buttonUppercase: Bool
+    /// What the site's own control style says of the parts an iPhone reads it for. Empty for a site that has none.
+    let controls: CmsControlStyle
 
     /// True when the site's palette (its dark one when dark) names a page
     /// background. Only then does a native page paint `background`; a site
@@ -450,18 +505,25 @@ public struct CmsPortalTheme {
     /// True when this theme follows the embedding host app's live `RipulTheme`
     /// rather than the CMS site's standalone palette & typography.
     public let isHostTheme: Bool
-    /// The site's body font family (`typography.fontFamily`'s first family),
-    /// when it is installed on this device; nil = the system font.
-    let fontFamily: String?
+    /// Which font each of the site's lists of them is drawn in here.
+    let picker: CmsFontPicker
+    /// The site's body font: the first in `typography.fontFamily` that is here. Nil = the system font.
+    let bodyFace: CmsFontFace?
+    var fontFamily: String? { bodyFace?.family }
 
     // Heading typography (h1–h6).
-    let headingFontFamily: String?
+    let headingFace: CmsFontFace?
+    /// A page header's title is a heading, in a theme that names the font for those (`fonts.heading`). In one from before fonts had
+    /// names it is in the site's own, as it always was.
+    let titleFace: CmsFontFace?
     let headingWeight: Font.Weight?
     /// Tracking in em — multiply by the font size for points.
     let headingLetterSpacing: Double?
 
     /// `isRaised`: in the app's colours, as iOS draws them on something that stands over a page (`cmsIsRaised`).
-    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false, source: CmsThemeSource = .site, isRaised: Bool = false) {
+    /// `platform`: whose version of the theme this is, in an editor that shows another's.
+    public init(config: CmsPortalThemeConfig?, effectiveDark: Bool = false, source: CmsThemeSource = .site, isRaised: Bool = false, platform: CmsThemePlatform = .ios) {
+        let config = config?.on(platform)
         let dark: Bool
         if source == .host {
             dark = effectiveDark
@@ -600,6 +662,14 @@ public struct CmsPortalTheme {
             own[named] = colour(tokens.meaning(name, dark: dark))
         }
         ownRGBA = own
+        // In a host's own colours a fill is plain.
+        let runs = source == .host ? [:] : own.keys.reduce(into: [String: CmsRGBA]()) { found, named in
+            found[named] = tokens.run(of: String(named.dropFirst("color.".count)), dark: dark).flatMap(colour)
+        }
+        runsRGBA = runs
+        partRuns = source == .host ? [:] : CmsThemePart.allCases.reduce(into: [CmsThemePart: CmsRGBA]()) { found, part in
+            found[part] = tokens.run(of: part, dark: dark).flatMap(colour)
+        }
         var parts: [CmsThemePart: CmsRGBA] = [:]
         for part in CmsThemePart.allCases { parts[part] = tokens.part(part, dark: dark).flatMap(colour) }
         partRGBA = parts
@@ -620,6 +690,7 @@ public struct CmsPortalTheme {
         let points = Self.gradientPoints(angle: angle)
         gradient = LinearGradient(colors: stops.map(\.color),
                                   startPoint: points.start, endPoint: points.end)
+        gradientCorners = source != .host && ownGradient?.corners == true
 
         let shape = config?.shape
         let radius = shape?.borderRadius ?? 4
@@ -633,20 +704,23 @@ public struct CmsPortalTheme {
         buttonStyle = config?.buttons?.style ?? "solid"
         buttonFontWeight = config?.buttons?.fontWeight.map(CmsTypography.weight(css:))
         buttonUppercase = config?.buttons?.textTransform == "uppercase"
+        controls = source == .host ? CmsControlStyle() : CmsControlStyle(config)
 
         // In host mode, let the embedding Ripul screen's own background shine through edge-to-edge.
         setsPageBackground = source == .host ? false : (palette[.background] != nil)
         let typography = config?.typography
+        picker = CmsFontPicker(config?.themeFonts ?? CmsThemeFonts(), on: platform)
         if source == .host {
             let hostFace = RipulTheme.face(.text)
-            fontFamily = hostFace.hasPrefix("system") ? nil : CmsSiteText.installedFamily(stack: hostFace)
-            headingFontFamily = fontFamily
+            bodyFace = hostFace.hasPrefix("system") ? nil : CmsSiteText.installedFamily(stack: hostFace).map { CmsFontFace(family: $0) }
+            (headingFace, titleFace) = (bodyFace, bodyFace)
         } else {
-            // The first family in each stack this device has: a site's stack names its
+            // The first of its fonts this device has, or can fetch: a site's list names its
             // web font first (freight-sans-pro), then the one an app bundles (Source Sans 3).
-            fontFamily = CmsSiteText.installedFamily(stack: typography?.fontFamily)
+            bodyFace = picker.body
             // Headings resolving to nothing fall back to the body family, as the web's inherit.
-            headingFontFamily = CmsSiteText.installedFamily(stack: typography?.headingFontFamily) ?? fontFamily
+            headingFace = picker.heading ?? bodyFace
+            titleFace = picker.fonts.font(CmsThemeFonts.heading)?.isWritten == true ? headingFace : bodyFace
         }
         headingWeight = typography?.headingWeight.map(CmsTypography.weight(css:))
         headingLetterSpacing = typography?.headingLetterSpacing
@@ -704,6 +778,7 @@ public struct CmsPortalTheme {
     /// SwiftUI's `Font.custom(family, size:).weight(weight)` ignores `.weight` on
     /// many static multi-face families on iOS and falls back to Regular.
     public static func faceName(family: String, weight: Font.Weight) -> String {
+        if let fetched = CmsFontLibrary.shared.face(family, CmsTypography.css(weight)) { return fetched }
         let key = "\(family)#\(weightKey(weight))"
         faceCacheLock.lock()
         if let cached = faceCache[key] {
@@ -796,35 +871,50 @@ public struct CmsPortalTheme {
 
     /// A font at `size` and `weight` in the site's family, or the system font.
     public func font(size: CGFloat, weight: Font.Weight) -> Font {
-        guard let fontFamily else { return .system(size: size, weight: weight) }
-        return Font.custom(Self.faceName(family: fontFamily, weight: weight), size: size)
+        guard let bodyFace else { return .system(size: size, weight: weight) }
+        return Font.custom(bodyFace.name(weight), size: size * bodyFace.scale)
     }
 
     /// The same at exactly `size`, for one that already follows the person's text size (`@ScaledMetric`):
     /// `Font.custom(_:size:)` grows by itself, so it would scale such a size a second time.
     func font(exactly size: CGFloat, weight: Font.Weight) -> Font {
-        guard let fontFamily else { return .system(size: size, weight: weight) }
-        return Font.custom(Self.faceName(family: fontFamily, weight: weight), fixedSize: size)
+        bodyFace?.font(exactly: size, weight: weight) ?? .system(size: size, weight: weight)
     }
 
     #if os(iOS)
     /// The site's family for a UIKit control, or nil when the site names none.
     func uiFont(size: CGFloat, weight: Font.Weight) -> UIFont? {
-        fontFamily.flatMap { UIFont(name: Self.faceName(family: $0, weight: weight), size: size) }
+        bodyFace.flatMap { UIFont(name: $0.name(weight), size: size * $0.scale) }
     }
     #endif
 
     /// A Dynamic-Type-scaling font at `size` and `weight` in the site's family, or the system font.
     public func font(size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle) -> Font {
-        guard let fontFamily else { return .system(size: size, weight: weight) }
-        return Font.custom(Self.faceName(family: fontFamily, weight: weight), size: size, relativeTo: style)
+        guard let bodyFace else { return .system(size: size, weight: weight) }
+        return Font.custom(bodyFace.name(weight), size: size * bodyFace.scale, relativeTo: style)
     }
 
     /// A system text style in the site's family, growing with the person's text size. A site with no family
     /// keeps the system's own font and size; `size` is the family's at the default text size.
     public func font(_ style: Font.TextStyle, weight: Font.Weight = .regular, size: CGFloat? = nil) -> Font {
-        guard let fontFamily else { return .system(style, weight: weight) }
-        return .custom(Self.faceName(family: fontFamily, weight: weight), size: size ?? Self.points(style), relativeTo: style)
+        guard let bodyFace else { return .system(style, weight: weight) }
+        return .custom(bodyFace.name(weight), size: (size ?? Self.points(style)) * bodyFace.scale, relativeTo: style)
+    }
+
+    /// What its words are drawn in here, for a check: the font of its regular weight. Nil for the system's.
+    package var drawnFont: String? { bodyFace?.name(.regular) }
+
+    /// The font a list of them (CSS) is drawn in here, for a text that names its own. Nil: the system's.
+    func face(_ stack: String?) -> CmsFontFace? { stack == nil ? nil : picker.face(stack) }
+
+    /// A page header's title.
+    func titleFont(size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle) -> Font {
+        titleFace.map { .custom($0.name(weight), size: size * $0.scale, relativeTo: style) } ?? .system(size: size, weight: weight)
+    }
+
+    /// A heading in the site's font for them. Nil where it has none.
+    func headingFont(size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle) -> Font? {
+        headingFace.map { face in face.font(weight) { .custom($0, size: size * face.scale, relativeTo: style) } }
     }
 
     private static func points(_ style: Font.TextStyle) -> CGFloat {
@@ -956,9 +1046,29 @@ public struct CmsPortalTheme {
         roleRGBA[role] ?? lookup(role.rawValue) ?? roleRGBA[.mutedText] ?? CmsRGBA(r: 0, g: 0, b: 0)
     }
 
+    /// A page is the colour of the cards on it, so a card there is seen by its shadow alone.
+    var pageIsPaper: Bool { rgba(role: .background) == rgba(role: .paper) }
+
+    /// Behind rows in groups, as the system's own forms have them: the page's colour, unless that is the groups' own. They have no shadow
+    /// to be seen by, and then stand on the site's quiet colour.
+    var groupedGround: Color { pageIsPaper ? surfaceMuted : background }
+
     /// The colour the site gives one of the parts the CMS draws by itself (`theme.components`);
     /// nil keeps the CMS's own.
     public func part(_ part: CmsThemePart) -> Color? { partRGBA[part]?.color }
+
+    /// What a fill of this colour runs to, from the leading side to the trailing one; nil for a plain one, and for anything drawn
+    /// in it that isn't a fill.
+    func run(_ value: String?) -> Color? { value.flatMap { runsRGBA[$0.trimmingCharacters(in: .whitespaces)] }?.color }
+
+    /// A colour as a fill, with what it runs to.
+    static func fill(_ colour: Color, to run: Color?) -> AnyShapeStyle {
+        guard let run else { return AnyShapeStyle(colour) }
+        return AnyShapeStyle(LinearGradient(colors: [colour, run], startPoint: .leading, endPoint: .trailing))
+    }
+
+    /// One of the CMS's parts as a fill. `usual` is the CMS's own colour for it.
+    func fill(_ part: CmsThemePart, _ usual: Color) -> AnyShapeStyle { Self.fill(self.part(part) ?? usual, to: partRuns[part]?.color) }
 
     /// The names of the site's own colours, as a page writes them.
     package var ownColourNames: [String] { ownRGBA.keys.sorted() }
@@ -967,7 +1077,23 @@ public struct CmsPortalTheme {
     /// other value resolves as a colour. nil = no paint.
     public func fill(_ value: String?) -> AnyShapeStyle? {
         if value == "color.gradient" { return AnyShapeStyle(gradient) }
-        return resolve(value).map { AnyShapeStyle($0) }
+        return resolve(value).map { Self.fill($0, to: run(value)) }
+    }
+
+    /// The brand gradient over something of this size.
+    func gradient(across size: CGSize) -> LinearGradient {
+        let points = gradientCorners ? Self.cornerPoints(angle: gradientAngle, size: size) : Self.gradientPoints(angle: gradientAngle)
+        return LinearGradient(colors: gradientStops.map(\.color), startPoint: points.start, endPoint: points.end)
+    }
+
+    /// The ends of a sweep that starts at one corner, ends at the one across from it, and is halfway at the other two. SwiftUI
+    /// draws a sweep's lines square to it in points, not in the shape's own proportions, so the ends lie off a shape that isn't square.
+    static func cornerPoints(angle: Double, size: CGSize) -> (start: UnitPoint, end: UnitPoint) {
+        let (w, h) = (size.width * size.width, size.height * size.height)
+        guard w + h > 0 else { return gradientPoints(angle: angle) }
+        let turn = angle * .pi / 180
+        let (dx, dy) = ((sin(turn) < 0 ? -1 : 1) * h / (w + h), (cos(turn) < 0 ? 1 : -1) * w / (w + h))
+        return (UnitPoint(x: 0.5 - dx, y: 0.5 - dy), UnitPoint(x: 0.5 + dx, y: 0.5 + dy))
     }
 
     /// Radius token table — mirror of radiusTokens.ts. Role tokens

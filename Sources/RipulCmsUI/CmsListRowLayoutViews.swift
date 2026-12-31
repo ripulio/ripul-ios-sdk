@@ -52,17 +52,20 @@ struct CmsScaledFont: ViewModifier {
     let theme: CmsPortalTheme
     let weight: Font.Weight
     let monospaced: Bool
+    /// Another of the theme's fonts than the site's own.
+    let face: CmsFontFace?
     @ScaledMetric private var size: CGFloat
 
-    init(theme: CmsPortalTheme, size: CGFloat, weight: Font.Weight, relativeTo textStyle: Font.TextStyle, monospaced: Bool = false) {
+    init(theme: CmsPortalTheme, size: CGFloat, weight: Font.Weight, relativeTo textStyle: Font.TextStyle, monospaced: Bool = false, face: CmsFontFace? = nil) {
         self.theme = theme
+        self.face = face
         self.weight = weight
         self.monospaced = monospaced
         _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
     }
 
     func body(content: Content) -> some View {
-        content.font(monospaced ? .system(size: size, weight: weight, design: .monospaced) : theme.font(exactly: size, weight: weight))
+        content.font(monospaced ? .system(size: size, weight: weight, design: .monospaced) : face?.font(exactly: size, weight: weight) ?? theme.font(exactly: size, weight: weight))
     }
 }
 

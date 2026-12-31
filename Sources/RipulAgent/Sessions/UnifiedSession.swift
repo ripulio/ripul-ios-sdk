@@ -74,6 +74,9 @@ public struct UnifiedSession: Identifiable, Codable {
     /// phase in `SessionListStore` only reaches chats open here as a tab. Not
     /// kept in the cache, where it would be a claim about a turn long over.
     public let runningOnHost: Bool
+    /// Active simulator/emulator lease currently held by this chat on its host Mac.
+    /// Live state only — omitted from persisted cache so stale icons never appear on cold start.
+    public let activeSimulator: SessionActiveSimulator?
 
     public var isOpenInRipul: Bool { ripulSession != nil || cachedIsOpen }
 
@@ -227,6 +230,7 @@ public struct UnifiedSession: Identifiable, Codable {
         titleFromScan = try c.decodeIfPresent(Bool.self, forKey: .titleFromScan) ?? false
         startedBy = try c.decodeIfPresent(SessionStartedBy.self, forKey: .startedBy)
         runningOnHost = false
+        activeSimulator = nil
         ripulSession = nil
     }
 
@@ -245,12 +249,14 @@ public struct UnifiedSession: Identifiable, Codable {
         titleFromScan: Bool = false, titleRenamedAt: Double? = nil,
         startedBy: SessionStartedBy? = nil,
         runningOnHost: Bool = false,
+        activeSimulator: SessionActiveSimulator? = nil,
         ripulSession: ChatSession?
     ) {
         self.titleFromScan = titleFromScan
         self.titleRenamedAt = titleRenamedAt
         self.startedBy = startedBy
         self.runningOnHost = runningOnHost
+        self.activeSimulator = activeSimulator
         self.id = id; self.title = title; self.lastUsed = lastUsed
         self.hasKnownActivity = hasKnownActivity
         self.gitBranch = gitBranch; self.messageCount = messageCount
@@ -363,6 +369,7 @@ public struct UnifiedSession: Identifiable, Codable {
             titleRenamedAt: newTitle == nil ? titleRenamedAt : Self.manualTitleVersion(match),
             startedBy: startedBy,
             runningOnHost: runningOnHost,
+            activeSimulator: activeSimulator,
             ripulSession: match
         )
     }
@@ -443,6 +450,7 @@ public struct UnifiedSession: Identifiable, Codable {
             titleFromScan: titleFromScan, titleRenamedAt: titleRenamedAt,
             startedBy: startedBy,
             runningOnHost: runningOnHost,
+            activeSimulator: activeSimulator,
             ripulSession: ripulSession
         )
     }
@@ -460,6 +468,7 @@ public struct UnifiedSession: Identifiable, Codable {
             titleFromScan: titleFromScan, titleRenamedAt: titleRenamedAt,
             startedBy: startedBy,
             runningOnHost: runningOnHost,
+            activeSimulator: activeSimulator,
             ripulSession: ripulSession
         )
     }
@@ -479,6 +488,7 @@ public struct UnifiedSession: Identifiable, Codable {
             titleFromScan: titleFromScan, titleRenamedAt: titleRenamedAt,
             startedBy: startedBy,
             runningOnHost: runningOnHost,
+            activeSimulator: activeSimulator,
             ripulSession: ripulSession
         )
     }
@@ -550,6 +560,7 @@ public struct UnifiedSession: Identifiable, Codable {
             // Who started a chat never changes; a scan that could not say keeps what was known.
             startedBy: startedBy ?? previous.startedBy,
             runningOnHost: runningOnHost,
+            activeSimulator: activeSimulator,
             ripulSession: ripulSession
         )
     }
@@ -840,6 +851,7 @@ public struct UnifiedSession: Identifiable, Codable {
                 titleFromScan: true, titleRenamedAt: useLocal ? localVersion : remoteVersion,
                 startedBy: r.startedBy,
                 runningOnHost: r.isRunning,
+                activeSimulator: r.activeSimulator,
                 ripulSession: ripulMatch
             ))
         }
@@ -966,6 +978,7 @@ extension UnifiedSession: Equatable {
         lhs.startedBy == rhs.startedBy &&
         // Draws the running mark on a chat this device has not opened.
         lhs.runningOnHost == rhs.runningOnHost &&
+        lhs.activeSimulator == rhs.activeSimulator &&
         // Both affect session-list state: projectPath re-roots the folder tree,
         // cachedIsOpen is half of `isOpenInRipul`. Omitting
         // them let a rebuild that ONLY corrects one of them be dropped by the
@@ -993,6 +1006,7 @@ extension UnifiedSession: Equatable {
         hasher.combine(tags)
         hasher.combine(startedBy)
         hasher.combine(runningOnHost)
+        hasher.combine(activeSimulator)
         hasher.combine(projectPath)
         hasher.combine(cachedIsOpen)
         hasher.combine(ripulSession?.id)

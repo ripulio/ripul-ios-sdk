@@ -462,6 +462,7 @@ public struct CmsRenderDefinition: Codable {
     public var cardViews: [CmsCardView]?
     public var portalConfig: CmsPortalConfig?
     public var mutations: [CmsMutationDef]?
+    public var tables: [CmsTableDef]?
     public var functions: [CmsFunctionDef]?
     public var apiOperations: [CmsJSON]?
     public var recordEditSessions: [CmsJSON]?
@@ -504,6 +505,113 @@ struct CmsQuestion: Equatable {
     var destructive = false
 }
 
+/// Extracts unique `@param` names in order of appearance from a SQL statement.
+/// Used by native table editing to determine which columns a SQL mutation reads/writes
+/// without persisting raw SQL in cached site copies.
+enum CmsSqlParams {
+    static func extract(from sql: String?) -> [String] {
+        guard let sql, !sql.isEmpty else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: #"@([a-zA-Z_][a-zA-Z0-9_]*)"#) else { return [] }
+        let range = NSRange(sql.startIndex..., in: sql)
+        var seen = Set<String>()
+        var out: [String] = []
+        for match in regex.matches(in: sql, range: range) {
+            guard match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: sql) else { continue }
+            let name = String(sql[r])
+            if seen.insert(name).inserted { out.append(name) }
+        }
+        return out
+    }
+}
+
+/// Minimal table schema slice (`CmsDefinition.tables`) used by native editing blocks
+/// (`agGrid`, `fieldGrid`) for column types, labels, choices, nullability, PKs, and edit roles.
+public struct CmsTableDef: Codable, Equatable {
+    public var slug: String
+    public var name: String?
+    public var primaryKey: [String]?
+    public var editRoles: [String]?
+    public var columns: [CmsTableColumnDef]
+
+    static let projectedKeys: Set<String> = ["slug", "name", "primaryKey", "editRoles", "columns"]
+
+    public init(slug: String, name: String? = nil, primaryKey: [String]? = nil,
+                editRoles: [String]? = nil, columns: [CmsTableColumnDef] = []) {
+        self.slug = slug
+        self.name = name
+        self.primaryKey = primaryKey
+        self.editRoles = editRoles
+        self.columns = columns
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case slug, name, primaryKey, editRoles, columns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try c.decode(String.self, forKey: .slug)
+        name = try? c.decodeIfPresent(String.self, forKey: .name)
+        primaryKey = try? c.decodeIfPresent([String].self, forKey: .primaryKey)
+        editRoles = try? c.decodeIfPresent([String].self, forKey: .editRoles)
+        columns = (try? c.decodeIfPresent([CmsTableColumnDef].self, forKey: .columns)) ?? []
+    }
+}
+
+public struct CmsTableColumnDef: Codable, Equatable {
+    public var name: String
+    public var type: String?
+    public var label: String?
+    public var description: String?
+    public var nullable: Bool?
+    public var immutable: Bool?
+    public var managed: Bool?
+    public var defaultValue: CmsJSON?
+    public var options: CmsColumnOptions?
+    public var validation: CmsColumnValidation?
+    public var conditional: CmsColumnConditional?
+    public var generate: CmsJSON?
+
+    public init(name: String, type: String? = nil, label: String? = nil, description: String? = nil,
+                nullable: Bool? = nil, immutable: Bool? = nil, managed: Bool? = nil,
+                defaultValue: CmsJSON? = nil, options: CmsColumnOptions? = nil,
+                validation: CmsColumnValidation? = nil, conditional: CmsColumnConditional? = nil,
+                generate: CmsJSON? = nil) {
+        self.name = name
+        self.type = type
+        self.label = label
+        self.description = description
+        self.nullable = nullable
+        self.immutable = immutable
+        self.managed = managed
+        self.defaultValue = defaultValue
+        self.options = options
+        self.validation = validation
+        self.conditional = conditional
+        self.generate = generate
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, type, label, description, nullable, immutable, managed, defaultValue, options, validation, conditional, generate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        type = try? c.decodeIfPresent(String.self, forKey: .type)
+        label = try? c.decodeIfPresent(String.self, forKey: .label)
+        description = try? c.decodeIfPresent(String.self, forKey: .description)
+        nullable = try? c.decodeIfPresent(Bool.self, forKey: .nullable)
+        immutable = try? c.decodeIfPresent(Bool.self, forKey: .immutable)
+        managed = try? c.decodeIfPresent(Bool.self, forKey: .managed)
+        defaultValue = try? c.decodeIfPresent(CmsJSON.self, forKey: .defaultValue)
+        options = try? c.decodeIfPresent(CmsColumnOptions.self, forKey: .options)
+        validation = try? c.decodeIfPresent(CmsColumnValidation.self, forKey: .validation)
+        conditional = try? c.decodeIfPresent(CmsColumnConditional.self, forKey: .conditional)
+        generate = try? c.decodeIfPresent(CmsJSON.self, forKey: .generate)
+    }
+}
+
 /// Slice of CmsMutation an action needs: how its params resolve, what to
 /// ask first, what to say after, and which queries to refresh.
 public struct CmsMutationDef: Codable, Equatable {
@@ -518,6 +626,10 @@ public struct CmsMutationDef: Codable, Equatable {
     public var destructive: Bool?
     public var successMessage: String?
     public var invalidateQueries: [String]?
+    /// Roles allowed to run this mutation (when restricted).
+    public var requiredRoles: [String]?
+    /// Parameter names referenced by `@param` in the mutation's SQL (extracted on decode/projection; raw SQL is not kept).
+    public var sqlParams: [String]?
     /// The action contract: the inputs an action button asks for in a form
     /// before it runs (`CmsActionForm`).
     public var action: CmsActionConfigDef?
@@ -526,7 +638,11 @@ public struct CmsMutationDef: Codable, Equatable {
     static let read = Set(CodingKeys.allCases.map(\.rawValue))
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case slug, name, paramSources, confirmMessage, confirmTitle, confirmLabel, cancelLabel, destructive, successMessage, invalidateQueries, action
+        case slug, name, paramSources, confirmMessage, confirmTitle, confirmLabel, cancelLabel, destructive, successMessage, invalidateQueries, requiredRoles, sqlParams, action
+    }
+
+    private enum ExtraCodingKeys: String, CodingKey {
+        case sql
     }
 
     /// Lenient past the slug: a mutation is a side table to rendering, so an
@@ -543,15 +659,27 @@ public struct CmsMutationDef: Codable, Equatable {
         destructive = try? c.decodeIfPresent(Bool.self, forKey: .destructive)
         successMessage = try? c.decodeIfPresent(String.self, forKey: .successMessage)
         invalidateQueries = try? c.decodeIfPresent([String].self, forKey: .invalidateQueries)
+        requiredRoles = try? c.decodeIfPresent([String].self, forKey: .requiredRoles)
+        if let decoded = try? c.decodeIfPresent([String].self, forKey: .sqlParams), !decoded.isEmpty {
+            sqlParams = decoded
+        } else if let extra = try? decoder.container(keyedBy: ExtraCodingKeys.self),
+                  let sql = try? extra.decodeIfPresent(String.self, forKey: .sql) {
+            let extracted = CmsSqlParams.extract(from: sql)
+            sqlParams = extracted.isEmpty ? nil : extracted
+        } else {
+            sqlParams = nil
+        }
         action = try? c.decodeIfPresent(CmsActionConfigDef.self, forKey: .action)
     }
 
     public init(slug: String, name: String? = nil, paramSources: [String: CmsQueryParamSource]? = nil,
                 confirmMessage: String? = nil, successMessage: String? = nil,
-                invalidateQueries: [String]? = nil, action: CmsActionConfigDef? = nil) {
+                invalidateQueries: [String]? = nil, requiredRoles: [String]? = nil,
+                sqlParams: [String]? = nil, action: CmsActionConfigDef? = nil) {
         self.slug = slug; self.name = name; self.paramSources = paramSources
         self.confirmMessage = confirmMessage; self.successMessage = successMessage
-        self.invalidateQueries = invalidateQueries; self.action = action
+        self.invalidateQueries = invalidateQueries; self.requiredRoles = requiredRoles
+        self.sqlParams = sqlParams; self.action = action
     }
 
     /// What it asks before it runs, in its own words where it has them; nil when it asks nothing. `label` is what was pressed.

@@ -103,7 +103,7 @@ struct CmsRecordCardsBlockView: View {
                 .padding(.vertical, 24)
         case .waiting(let reason):
             Label(reason, systemImage: "hourglass")
-                .font(.footnote)
+                .font(runtime.theme.font(.footnote))
                 .foregroundColor(.secondary)
                 .padding(12)
         case .error(let message):
@@ -111,7 +111,7 @@ struct CmsRecordCardsBlockView: View {
         case .ok(let result):
             if result.rows.isEmpty {
                 Text("No records")
-                    .font(.footnote)
+                    .font(runtime.theme.font(.footnote))
                     .foregroundColor(.secondary)
                     .padding(12)
             } else if isDropdown {
@@ -179,13 +179,13 @@ struct CmsRecordCardsBlockView: View {
         let allSelected = selectedCount >= rows.count && !rows.isEmpty
         return HStack {
             Text("\(selectedCount) selected")
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
             Spacer()
             Button(allSelected ? "Clear" : "Select all") {
                 runtime.setSelectedRows(querySlug, rows: allSelected ? [] : rows)
             }
-            .font(.caption.weight(.semibold))
+            .font(runtime.theme.font(.caption, weight: .semibold))
         }
         .padding(.horizontal, 4)
     }
@@ -194,7 +194,7 @@ struct CmsRecordCardsBlockView: View {
         let selected = isSelected(row)
         return cardBody(row: row, fields: fields)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground, in: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
+        .background { RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous).fill(cardBackground).shadow(color: cardShadow.color, radius: cardShadow.radius, y: cardShadow.y) }
         .overlay(
             RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
                 .strokeBorder(
@@ -202,7 +202,6 @@ struct CmsRecordCardsBlockView: View {
                     lineWidth: selected ? 2 : cardBorderWidth
                 )
         )
-        .shadow(color: cardShadow.color, radius: cardShadow.radius, y: cardShadow.y)
         .contentShape(Rectangle())
         .onTapGesture {
             guard selectionMode != "none", clickSelects else { return }
@@ -470,7 +469,7 @@ struct CmsRecordCardsBlockView: View {
         return VStack(alignment: .leading, spacing: 4) {
             if !label.isEmpty {
                 Text(label)
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundColor(.secondary)
             }
             Button {
@@ -508,13 +507,13 @@ struct CmsRecordCardsBlockView: View {
     private func collapsedSummaryView(selected: [[String: CmsJSON]], schema: [CmsQueryResultColumn]) -> some View {
         if selected.isEmpty {
             Text("Select…")
-                .font(.subheadline)
+                .font(runtime.theme.font(.subheadline))
                 .foregroundColor(.secondary)
         } else {
             switch block.props.string("dropdownDisplay") ?? "chips" {
             case "count":
                 Text("\(selected.count) record\(selected.count == 1 ? "" : "s") selected")
-                    .font(.subheadline)
+                    .font(runtime.theme.font(.subheadline))
                     .foregroundColor(.primary)
                     .lineLimit(1)
             case "avatars":
@@ -536,7 +535,7 @@ struct CmsRecordCardsBlockView: View {
                 }
                 if selected.count > shown {
                     Text("+\(selected.count - shown)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(runtime.theme.font(exactly: 11, weight: .medium))
                         .foregroundColor(.primary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.secondary.opacity(0.2)))
@@ -544,7 +543,7 @@ struct CmsRecordCardsBlockView: View {
                 }
             }
             Text("\(selected.count) selected")
-                .font(.caption)
+                .font(runtime.theme.font(.caption))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
         }
@@ -573,7 +572,7 @@ struct CmsRecordCardsBlockView: View {
 
     private func avatarInitial(_ label: String) -> some View {
         Text(String(label.prefix(1)).uppercased())
-            .font(.system(size: 12, weight: .medium))
+            .font(runtime.theme.font(exactly: 12, weight: .medium))
             .foregroundColor(.primary)
     }
 
@@ -583,7 +582,7 @@ struct CmsRecordCardsBlockView: View {
         return HStack(spacing: 6) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, label in
                 Text(label)
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
@@ -591,7 +590,7 @@ struct CmsRecordCardsBlockView: View {
             }
             if labels.count > shown.count {
                 Text("+\(labels.count - shown.count)")
-                    .font(.caption.weight(.medium))
+                    .font(runtime.theme.font(.caption, weight: .medium))
                     .foregroundColor(.secondary)
             }
         }

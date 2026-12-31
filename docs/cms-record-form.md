@@ -108,6 +108,16 @@ Inputs gain these, which older builds ignore:
 
 A length list (`listEditor` of durations) can ask about an item that has a length and no times, with `question: { field, text, onLabel, offLabel, when, limit, limitMessage }`. It asks as the list closes, once for each new item, and keeps the answer on the item. A yes that takes the total past `limit` minutes becomes a no, and `limitMessage` says so. Lengths are kept to the second.
 
+## One card, and the buttons in it
+
+A form with `style: "singleCard"` is one white card on the page (31 December 2026, measured beside wac's own app).
+
+- **With `sectionStyle: "panels"`** a section that folds is a panel inside the card, with its name on a chip over the panel's edge. The rows keep their places whatever is in them: a job with a role under its name takes that line from the room round the row (`capsuleRow`), so the times under it don't move. A sum's lines stand closer than fields do (`panelGap`), and one with nothing to show takes no room.
+- **Without panels** each field stands with what belongs to it (its name, its small print, the line under it), 24 points from the next. Rows with their answers opposite (`look: "valueRow"`) are a list, and stay as close as a list's. A job's capsule has a line under it, and a total by itself (`summary` with no lines) is a big figure in the site's primary.
+- **Save** is under the card, 16 points in from its edge, unless `stepButtonPlacement` is `inCard`. Its size is the site's control style's (`save`), and its fill `form.save`, which may run from one colour to another.
+- **The small tile** (`look: "compact"` on a time, `CmsTimeTileFace`): its name, the time, the day under that, all in the answer's colour, with the arrows in a lane at its end. On glass or a colour as the site's theme says (`form.dateTile.surface`, [control styles](../../chrome-extension/docs/architecture/cmsControlStyles.md)).
+- **A number with a unit** on a line of its own (`look: "underline"`, `suffix`) reads as one: `8 h`, and `£15.00` with a prefix. Its `detail` stands over it, under its name.
+
 ## How a date picker opens
 
 This is plan item 9 (Peter: "the style of how [the date] pops the picker should be configurable, where one choice supports the floating style in WAC").
@@ -192,7 +202,7 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
 
 ## Copies of a form, kept by name
 
-`form.presets` lets a person keep what is on a form and start the next one from it (`CmsFormPresets.swift`). The site supplies all of it: one query, and one mutation with a form of its own.
+`form.presets` lets a person keep what is on a form and start the next one from it (`CmsFormPresets.swift`, and on Android `CmsFormPresets.kt`, held to the same cases). The site supplies all of it: one query, and one mutation with a form of its own.
 
 A list of hours has the same picker without its day (`timeRanges.saved`, `CmsTimeRanges.row(from:)` and `adding(_:to:)`): a copy fills the last row while it is empty, else adds one. A `timestamp` with `timeOnly` shows and asks for its time alone, everywhere a date can be picked (`CmsTimeOnly.swift`).
 
@@ -238,6 +248,8 @@ From SDK 0.10.21. Both are the site's configuration, and the server keeps the ru
 - **`file` is a name, not the file.** Declare it `private` in the operation and put it in the body with `localFields`: no function sees it. The host's transport calls `CmsUploads.form(body)`, which gives a form with the file in it, or nil for any other body.
 - **A record that isn't saved yet** can't fill in `params`, so its files wait on the phone. They follow once it is saved, named by what saving answered. If one fails, a note says so and the record stays saved.
 - **The camera** is offered where there is one and the app has an `NSCameraUsageDescription`. A picture goes as its pixels alone, as a JPEG of at most 4096 points a side: nothing of where or when it was taken goes with it. The most a file can be is 20 MB.
+- **The website** has them too, from 31 December 2026 (`AttachmentsField.tsx`, `waitingFiles.ts`), with the same rules and words, and with any look. A file may be 10 MB there. A picture opens over the form, and anything else in the browser.
+- **Android** has them too, from 30 December 2026 (`CmsAttachmentField.kt`, `CmsUploads.kt`), with the same rules and words. Its transport calls `CmsUploads.requestBody(body)`. A file opens in whichever app on the phone shows its kind.
 
 ## A photo, a file or a signature as an answer
 
@@ -346,5 +358,4 @@ From SDK 0.10.21. Both are the site's configuration, and the server keeps the ru
 ## Limits
 
 - **Endpoint follow-ups:** a follow-up call after an endpoint mutation (`endpoint.then`, in the plan) is the server's, not the form's.
-- **Copies and attachments** are iPhone only so far. The web's form leaves both out.
 - **The duration field** steps minutes by 5.

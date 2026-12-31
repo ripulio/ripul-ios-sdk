@@ -181,7 +181,7 @@ final class CmsPortalThemeTests: XCTestCase {
         XCTAssertNil(config.buttons?.gradientAngle)
         let theme = CmsPortalTheme(config: config)
         // The first family in the stack this device has (Inter is not installed).
-        XCTAssertEqual(theme.headingFontFamily, "Helvetica Neue")
+        XCTAssertEqual(theme.headingFace?.family, "Helvetica Neue")
         XCTAssertEqual(theme.headingWeight, .heavy)
         XCTAssertEqual(theme.cardRadius, 16)
         XCTAssertEqual(theme.gradientAngle, 135)

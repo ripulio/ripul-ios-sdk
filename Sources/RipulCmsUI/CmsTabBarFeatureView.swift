@@ -821,7 +821,7 @@ struct CmsTabBarFeatureDisc: View {
             .contentShape(Circle())
             if resolved.showLabel {
                 Text(resolved.label)
-                    .font(.system(size: min(labelSize, 16), weight: .semibold))
+                    .font(theme.font(exactly: min(labelSize, 16), weight: .semibold))
                     .foregroundStyle(.ripul(.text))
                     .lineLimit(1)
             }

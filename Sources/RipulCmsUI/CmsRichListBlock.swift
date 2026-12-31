@@ -525,6 +525,7 @@ enum CmsRichListRow {
         var icon: String
         var color: String?
         var label: String?
+        var placement: String? = nil
     }
 
     /// What a row has in a column, or the words it says where a setting has some with its values among them (`CmsRowWords`).
@@ -611,7 +612,8 @@ enum CmsRichListRow {
             return TrailingIcon(
                 icon: icon,
                 color: o.nonEmptyString("color"),
-                label: o.nonEmptyString("label")
+                label: o.nonEmptyString("label"),
+                placement: o.nonEmptyString("placement")
             )
         }
     }
@@ -1112,8 +1114,8 @@ private struct CmsRichListBody: View, Equatable {
                         HStack(spacing: 12) {
                             Circle().frame(width: 32, height: 32)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Collection title").font(.body)
-                                Text("Item details").font(.caption)
+                                Text("Collection title").font(theme.font(.body))
+                                Text("Item details").font(theme.font(.caption))
                             }
                             Spacer()
                         }
@@ -3046,10 +3048,13 @@ private struct CmsRichListItemRow: View, Equatable {
         let pulseLabel = CmsRichListRow.string(row, t.pulseLabelColumn).nonEmpty
         let badgeCount = CmsRichListRow.int(row, t.badgeCountColumn)
         let icons = CmsRichListRow.trailingIcons(row, t.iconsColumn)
-        let hasBottom = pulseIcon != nil || badgeCount > 0 || !icons.isEmpty
+        let beforeTextIcons = icons.filter { $0.placement == "beforeText" }
+        let bottomIcons = icons.filter { $0.placement != "beforeText" }
+        let hasBottom = pulseIcon != nil || badgeCount > 0 || !bottomIcons.isEmpty
 
-        if text != nil || actionLabel != nil || spinner || busyLabel != nil || hasBottom {
+        if text != nil || actionLabel != nil || spinner || busyLabel != nil || !beforeTextIcons.isEmpty || hasBottom {
             let animatesPulse = listCanBeSeen && (screenIsShown || !NativeChatPerformance.isEnabled(.pulsesFollowTab))
+            let animatesTrailing = spec.leading?.temporaryIconColumn != nil || spec.subtitle?.lozengeTextColumn != nil
             VStack(alignment: .trailing, spacing: lineSpacing) {
                 Group {
                     if let busyLabel {
@@ -3065,28 +3070,56 @@ private struct CmsRichListItemRow: View, Equatable {
                             .foregroundStyle(actionColor)
                             .lineLimit(1)
                     } else {
-                        ZStack {
-                            if let text {
-                                Text(text)
-                                    .font(caption2Font.monospacedDigit())
-                                    .foregroundStyle(Color.ripul(.textTertiary))
-                                    .lineLimit(1)
-                                    .opacity(spinner ? 0 : 1)
-                                    .accessibilityHidden(spinner)
+                        let topLine = HStack(spacing: 4) {
+                            ForEach(Array(beforeTextIcons.enumerated()), id: \.offset) { _, ic in
+                                let icColor = CmsRichListRow.resolveColor(ic.color, theme: theme, fallback: Color.ripul(.textTertiary))
+                                if animatesTrailing {
+                                    Image(systemName: ic.icon)
+                                        .font(.ripulIcon(.caption2))
+                                        .foregroundStyle(icColor)
+                                        .modifier(SymbolReplaceWhileSessionListSeen())
+                                        .transition(.opacity)
+                                        .accessibilityLabel(ic.label ?? "")
+                                        .uiKitIdentifier("CmsRichListRow.trailingBeforeTextIcon")
+                                } else {
+                                    Image(systemName: ic.icon)
+                                        .font(.ripulIcon(.caption2))
+                                        .foregroundStyle(icColor)
+                                        .accessibilityLabel(ic.label ?? "")
+                                        .uiKitIdentifier("CmsRichListRow.trailingBeforeTextIcon")
+                                }
                             }
-                            if spinner {
-                                RenderServerSpinner(size: 15)
+                            if text != nil || spinner {
+                                ZStack {
+                                    if let text {
+                                        Text(text)
+                                            .font(caption2Font.monospacedDigit())
+                                            .foregroundStyle(Color.ripul(.textTertiary))
+                                            .lineLimit(1)
+                                            .opacity(spinner ? 0 : 1)
+                                            .accessibilityHidden(spinner)
+                                    }
+                                    if spinner {
+                                        RenderServerSpinner(size: 15)
+                                    }
+                                }
                             }
+                        }
+                        if animatesTrailing {
+                            let beforeKey = beforeTextIcons.map(\.icon).joined(separator: ",")
+                            topLine
+                                .animationWhileSessionListSeen(.easeInOut(duration: 0.175), value: beforeKey)
+                        } else {
+                            topLine
                         }
                     }
                 }
                 .frame(minHeight: titleMinHeight)
                 .alignmentGuide(.richListTitleLine) { $0[VerticalAlignment.center] }
 
-                let animatesTrailing = spec.leading?.temporaryIconColumn != nil || spec.subtitle?.lozengeTextColumn != nil
                 if hasBottom {
                     let trailingRow = HStack(spacing: 4) {
-                        ForEach(Array(icons.enumerated()), id: \.offset) { _, ic in
+                        ForEach(Array(bottomIcons.enumerated()), id: \.offset) { _, ic in
                             let icColor = CmsRichListRow.resolveColor(ic.color, theme: theme, fallback: Color.ripul(.textTertiary))
                             if animatesTrailing {
                                 Image(systemName: ic.icon)
@@ -3126,7 +3159,7 @@ private struct CmsRichListItemRow: View, Equatable {
                     }
                     .frame(height: 16)
                     if animatesTrailing {
-                        let trailingKey = "\(icons.map(\.icon).joined(separator: ","))|\(pulseIcon ?? "")|\(badgeCount)"
+                        let trailingKey = "\(bottomIcons.map(\.icon).joined(separator: ","))|\(pulseIcon ?? "")|\(badgeCount)"
                         trailingRow
                             .animationWhileSessionListSeen(.easeInOut(duration: 0.175), value: trailingKey)
                     } else {

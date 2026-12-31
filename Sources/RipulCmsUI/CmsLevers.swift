@@ -214,7 +214,7 @@ private struct CmsPinnedPlace: View {
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: height.value ?? 0)
+            .frame(height: max(0, height.value ?? 0))
             .accessibilityHidden(true)
             // Measured and handed straight to the layers, not as a preference: one
             // changed in the frame that read it, SwiftUI dropped the later values,
@@ -222,6 +222,19 @@ private struct CmsPinnedPlace: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CmsPinnedSpace.name)) } action: { frame in
                 report?.send(CmsPinnedGeometry(contentTop: frame.minY - raised, surfaceBottom: frame.maxY + given))
             }
+    }
+}
+
+/// The list of a page whose fixed header ends in the room kept clear at the top (`CmsFixedPageBand`). Its place there is less than
+/// nothing, which no view can be, so the whole list starts that much higher.
+struct CmsPinnedLift: ViewModifier {
+    @Environment(\.cmsPinnedHeight) private var height
+
+    func body(content: Content) -> some View { content.modifier(Lift(height: height ?? CmsPinnedPlaceHeight())) }
+
+    private struct Lift: ViewModifier {
+        @ObservedObject var height: CmsPinnedPlaceHeight
+        func body(content: Content) -> some View { content.padding(.top, min(0, height.value ?? 0)) }
     }
 }
 

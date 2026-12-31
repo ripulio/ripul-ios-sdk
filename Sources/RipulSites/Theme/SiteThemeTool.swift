@@ -9,7 +9,7 @@ final class SiteThemeTool: SiteTool {
     let id = "theme"
     let symbol = "paintpalette"
     let title: LocalizedStringKey = "Theme"
-    let listTitle: LocalizedStringKey = "Colours"
+    let listTitle: LocalizedStringKey = "Fonts and Colours"
 
     /// Kept while another tool is in hand, so coming back finds what was picked.
     private(set) var studio: SiteThemeStudio?
@@ -19,8 +19,8 @@ final class SiteThemeTool: SiteTool {
     private var flat: [SitePhone.ID: (key: SiteColourKey, config: CmsPortalThemeConfig)] = [:]
     private weak var workspace: SiteWorkspace?
 
-    func list(_ workspace: SiteWorkspace) -> AnyView { studio.map { AnyView(SiteThemeList(studio: $0) { workspace.showsPanel = true }) } ?? AnyView(Color.clear) }
-    func panel(_ workspace: SiteWorkspace) -> AnyView { studio.map { AnyView(SiteThemePanel(studio: $0)) } ?? AnyView(Color.clear) }
+    func list(_ workspace: SiteWorkspace) -> AnyView { studio.map { AnyView(SiteThemeList(studio: $0, workspace: workspace)) } ?? AnyView(Color.clear) }
+    func panel(_ workspace: SiteWorkspace) -> AnyView { studio.map { AnyView(SiteThemePanel(studio: $0, workspace: workspace, showsList: workspace.showsOutline)) } ?? AnyView(Color.clear) }
 
     func began(_ workspace: SiteWorkspace) {
         self.workspace = workspace
@@ -43,6 +43,7 @@ final class SiteThemeTool: SiteTool {
         (lenses, watching, flat) = ([:], [], [:])
     }
 
+    func hasPicked(_ workspace: SiteWorkspace) -> Bool { studio?.hasPicked ?? false }
     func closedPanel(_ workspace: SiteWorkspace) {
         studio?.take(nil)
         studio?.isOpen = false
@@ -65,8 +66,8 @@ final class SiteThemeTool: SiteTool {
             lens.shell = workspace?.editor.document.json.string("shellPageId")
             lens.onMove = { [weak self] in self?.settle() }
             lenses[phone.id] = lens
-            // Turned, resized, or put in the dark.
-            phone.$setup.map { _ in () }.merge(with: phone.$look.map { _ in () }).dropFirst(2).receive(on: RunLoop.main).sink { [weak self] in self?.settle() }.store(in: &watching)
+            // Turned, resized, put in the dark, or shown as on another device.
+            phone.$setup.map { _ in () }.merge(with: phone.$look.map { _ in () }, phone.$platform.map { _ in () }).dropFirst(3).receive(on: RunLoop.main).sink { [weak self] in self?.settle() }.store(in: &watching)
         }
         settle()
     }
@@ -179,6 +180,8 @@ final class SiteThemeTool: SiteTool {
                 studio.miss(phone.block(at: point))
             }
             workspace.showsPanel = true
+            // What was tapped is what is wanted, whichever side the panel is on.
+            workspace.showsOutline = false
         }
     }
 

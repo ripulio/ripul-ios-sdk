@@ -93,7 +93,7 @@ struct CmsFeaturePanelBlockView: View {
         VStack(alignment: centered ? .center : .leading, spacing: 0) {
             if !badge.isEmpty {
                 Text(badge)
-                    .font(.caption.weight(.bold))
+                    .font(runtime.theme.font(.caption, weight: .bold))
                     .foregroundColor(s.badgeForeground)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
@@ -108,7 +108,7 @@ struct CmsFeaturePanelBlockView: View {
             }
             if !display.isEmpty {
                 Text(display)
-                    .font(.system(size: displaySize, weight: .heavy))
+                    .font(runtime.theme.font(exactly: displaySize, weight: .heavy))
                     .tracking(-0.03 * displaySize)
                     .lineLimit(2)
                     .minimumScaleFactor(0.5)
@@ -116,11 +116,11 @@ struct CmsFeaturePanelBlockView: View {
             }
             if !subheading.isEmpty {
                 Text(subheading)
-                    .font(.title3.weight(.semibold))
+                    .font(runtime.theme.font(.title3, weight: .semibold))
             }
             if !note.isEmpty {
                 Text(note)
-                    .font(.subheadline)
+                    .font(runtime.theme.font(.subheadline))
                     .foregroundColor(s.muted)
                     .padding(.top, 8)
             }
@@ -148,9 +148,7 @@ struct CmsFeaturePanelBlockView: View {
     /// Web: Typography h5 with fontWeight 700 — the theme's heading family
     /// and tracking still apply; the sx weight wins over headingWeight.
     private var headingFont: Font {
-        let base = runtime.theme.headingFontFamily
-            .map { Font.custom($0, size: 22, relativeTo: .title2) } ?? .title2
-        return base.weight(.bold)
+        runtime.theme.headingFont(size: 22, weight: .bold, relativeTo: .title2) ?? .title2.weight(.bold)
     }
 
     private func itemRow(_ item: Item, index: Int, marker: String, surface s: Surface) -> some View {
@@ -158,11 +156,11 @@ struct CmsFeaturePanelBlockView: View {
             markerView(marker, index: index, surface: s)
             VStack(alignment: .leading, spacing: 2) {
                 if !item.title.isEmpty {
-                    Text(item.title).font(.body.weight(.bold))
+                    Text(item.title).font(runtime.theme.font(.body, weight: .bold))
                 }
                 if !item.detail.isEmpty {
                     Text(item.detail)
-                        .font(.subheadline)
+                        .font(runtime.theme.font(.subheadline))
                         .foregroundColor(s.muted)
                 }
             }
@@ -184,7 +182,7 @@ struct CmsFeaturePanelBlockView: View {
                 Circle().fill(s.markerBackground)
                 if marker == "number" {
                     Text("\(index + 1)")
-                        .font(.system(size: 13, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 13, weight: .heavy))
                 } else {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .heavy))

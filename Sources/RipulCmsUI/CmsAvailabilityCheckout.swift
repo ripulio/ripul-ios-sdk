@@ -118,9 +118,35 @@ struct CmsAvailabilityCheckout: View {
     @State private var acceptedTerms = false
     @State private var paying = false
     @State private var pollTask: Task<Void, Never>?
+    @State private var usePoints = false
+    @State private var pointsText = ""
 
     private var signedInEmail: String? { runtime.siteSignIn?.email }
     private var signedIn: Bool { signedInEmail != nil }
+
+    private var parsedPoints: Int? {
+        let trimmed = pointsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.allSatisfy(\.isNumber) else { return nil }
+        return Int(trimmed)
+    }
+
+    private var pointsValidationError: String? {
+        guard usePoints, let rewards = quote?.rewards, rewards.maxPointsUsable > 0 else { return nil }
+        guard let pts = parsedPoints, pts >= rewards.minPoints else {
+            return "Enter at least \(CmsBookingWording.count(rewards.minPoints)) points."
+        }
+        if pts > rewards.maxPointsUsable {
+            return "Up to \(CmsBookingWording.count(rewards.maxPointsUsable)) points can be used on this stay."
+        }
+        return nil
+    }
+
+    private var appliedPoints: Int {
+        guard usePoints, let rewards = quote?.rewards, rewards.maxPointsUsable > 0, pointsValidationError == nil, let pts = parsedPoints else {
+            return 0
+        }
+        return pts
+    }
 
     private var chosen: [CmsBookingQuote.Stay] {
         units.filter { $0.free && choices[$0.key]?.selected == true }
@@ -151,13 +177,14 @@ struct CmsAvailabilityCheckout: View {
                 } label: {
                     Text("Continue to your details")
                         .cmsSiteFont("body1", 16, weight: 600)
-                        .foregroundStyle(runtime.theme.primaryContrast)
+                        .foregroundStyle(pointsValidationError == nil ? runtime.theme.primaryContrast : Color.ripul(.textSecondary))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(runtime.theme.buttonShape)
                 .controlSize(.large)
                 .tint(runtime.theme.primary)
+                .disabled(pointsValidationError != nil)
                 .padding(.top, 14)
                 .accessibilityIdentifier("Cms.availabilityCheckout.continue")
             }
@@ -175,8 +202,14 @@ struct CmsAvailabilityCheckout: View {
             stage = .choose
             error = nil
             paying = false
+            usePoints = false
+            pointsText = ""
         }
-        .task(id: "\(arrival)|\(departure)|\(chosen.map { "\($0.key):\($0.adults):\($0.children)" }.joined(separator: ","))") {
+        .onChange(of: signedInEmail) { _, _ in
+            usePoints = false
+            pointsText = ""
+        }
+        .task(id: "\(arrival)|\(departure)|\(signedInEmail ?? "")|\(chosen.map { "\($0.key):\($0.adults):\($0.children)" }.joined(separator: ","))") {
             await requote()
         }
         .task(id: signedInEmail) {
@@ -245,7 +278,7 @@ struct CmsAvailabilityCheckout: View {
 
     @ViewBuilder
     private var total: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             if quoting && quote == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -253,10 +286,25 @@ struct CmsAvailabilityCheckout: View {
                 }
             }
             if let quote {
-                Text("Total \(CmsBookingQuote.money(quote.totalMinor, quote.currency))")
+                if quote.available {
+                    rewardsPanel(quote)
+                }
+                let totals = quote.previewTotals(usingPoints: appliedPoints)
+                if totals.discountMinor > 0 {
+                    Text("Stay total \(CmsBookingQuote.money(totals.grossMinor, quote.currency))")
+                        .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                        .foregroundStyle(.ripul(.textSecondary))
+                        .monospacedDigit()
+                    Text("Reward points (\(CmsBookingWording.count(appliedPoints)) pts) −\(CmsBookingQuote.money(totals.discountMinor, quote.currency))")
+                        .cmsSiteFont("body2", 14, relativeTo: .subheadline, weight: 600)
+                        .foregroundStyle(runtime.theme.primary)
+                        .monospacedDigit()
+                }
+                Text("Total \(CmsBookingQuote.money(totals.totalMinor, quote.currency))")
                     .cmsSiteFont("body1", 16, weight: 700)
-                Text(quote.balanceMinor > 0 && quote.balanceDueOn != nil
-                     ? "\(CmsBookingQuote.money(quote.dueNowMinor, quote.currency)) now, and the balance of \(CmsBookingQuote.money(quote.balanceMinor, quote.currency)) taken from the same card on \(CmsBookingQuote.day(quote.balanceDueOn!))."
+                    .monospacedDigit()
+                Text(totals.balanceMinor > 0 && quote.balanceDueOn != nil
+                     ? "\(CmsBookingQuote.money(totals.dueNowMinor, quote.currency)) now, and the balance of \(CmsBookingQuote.money(totals.balanceMinor, quote.currency)) taken from the same card on \(CmsBookingQuote.day(quote.balanceDueOn!))."
                      : "Paid in full now.")
                     .cmsSiteFont("body2", 14, relativeTo: .subheadline)
                     .foregroundStyle(.ripul(.textSecondary))
@@ -265,9 +313,158 @@ struct CmsAvailabilityCheckout: View {
         .padding(.top, 12)
     }
 
+    @ViewBuilder
+    private func rewardsPanel(_ quote: CmsBookingQuote) -> some View {
+        if let rewards = quote.rewards {
+            if rewards.maxPointsUsable > 0 && stage == .choose {
+                let presets = Self.pointPresets(minPoints: rewards.minPoints, maxPoints: rewards.maxPointsUsable)
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: Binding(
+                        get: { usePoints },
+                        set: { on in
+                            usePoints = on
+                            if on && pointsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                pointsText = "\(rewards.maxPointsUsable)"
+                            }
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use reward points")
+                                .cmsSiteFont("body1", 15, weight: 600)
+                                .foregroundStyle(runtime.theme.textPrimary)
+                            Text("You have \(CmsBookingWording.count(rewards.availablePoints)) points — use up to \(CmsBookingWording.count(rewards.maxPointsUsable)) (\(CmsBookingQuote.money(rewards.maxDiscountMinor, quote.currency)) off) on this stay.")
+                                .cmsSiteFont("caption", 13, relativeTo: .footnote)
+                                .foregroundStyle(.ripul(.textSecondary))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(runtime.theme.primary)
+                    .accessibilityIdentifier("Cms.availabilityCheckout.usePointsToggle")
+
+                    if usePoints {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                TextField("Points to use", text: Binding(
+                                    get: { pointsText },
+                                    set: { raw in pointsText = raw.filter(\.isNumber) }
+                                ))
+                                .modifier(CmsSiteFieldStyle(theme: runtime.theme))
+                                .keyboardType(.numberPad)
+                                .monospacedDigit()
+                                .frame(maxWidth: 150)
+                                .accessibilityIdentifier("Cms.availabilityCheckout.pointsInput")
+
+                                Spacer(minLength: 4)
+
+                                ForEach(presets, id: \.label) { preset in
+                                    let active = appliedPoints == preset.points
+                                    Button {
+                                        pointsText = "\(preset.points)"
+                                    } label: {
+                                        Text(preset.label)
+                                            .cmsSiteFont("caption", 13, relativeTo: .footnote, weight: 600)
+                                            .foregroundStyle(active ? runtime.theme.primaryContrast : runtime.theme.primary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                Capsule(style: .continuous)
+                                                    .fill(active ? runtime.theme.primary : runtime.theme.primary.opacity(0.1))
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("Cms.availabilityCheckout.pointsPreset.\(preset.label)")
+                                }
+                            }
+
+                            if rewards.maxPointsUsable > rewards.minPoints {
+                                Slider(
+                                    value: Binding(
+                                        get: {
+                                            Double(min(rewards.maxPointsUsable, max(rewards.minPoints, parsedPoints ?? rewards.minPoints)))
+                                        },
+                                        set: { val in
+                                            pointsText = "\(Int(val.rounded()))"
+                                        }
+                                    ),
+                                    in: Double(rewards.minPoints)...Double(rewards.maxPointsUsable),
+                                    step: 1
+                                )
+                                .tint(runtime.theme.primary)
+                                .accessibilityLabel("Reward points to use")
+                                .accessibilityIdentifier("Cms.availabilityCheckout.pointsSlider")
+                            }
+
+                            if let validationError = pointsValidationError {
+                                Text(validationError)
+                                    .cmsSiteFont("caption", 13, relativeTo: .footnote)
+                                    .foregroundStyle(.ripul(.warning))
+                                    .accessibilityIdentifier("Cms.availabilityCheckout.pointsError")
+                            } else {
+                                let previewDiscount = rewards.discount(for: appliedPoints)
+                                Text("\(CmsBookingQuote.money(previewDiscount, quote.currency)) off this stay (\(CmsBookingWording.count(rewards.minPoints))–\(CmsBookingWording.count(rewards.maxPointsUsable)) pts)")
+                                    .cmsSiteFont("caption", 13, relativeTo: .footnote)
+                                    .foregroundStyle(.ripul(.textSecondary))
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: runtime.theme.cardCorner(12), style: .continuous)
+                        .fill(Color.ripul(.surface))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: runtime.theme.cardCorner(12), style: .continuous)
+                        .strokeBorder(mark.opacity(0.18), lineWidth: 1)
+                )
+                .padding(.bottom, 6)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("Cms.availabilityCheckout.rewards")
+            } else if rewards.maxPointsUsable == 0, let reason = rewards.reason, !reason.isEmpty {
+                let text = rewards.availablePoints > 0
+                    ? "You have \(CmsBookingWording.count(rewards.availablePoints)) reward points. \(reason)"
+                    : reason
+                Text(text)
+                    .cmsSiteFont("caption", 13, relativeTo: .footnote)
+                    .foregroundStyle(.ripul(.textSecondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
+            }
+        } else if !signedIn && quote.rewardsEnabled == true {
+            Button(action: signIn) {
+                Text("Have reward points? Sign in to use them on this stay.")
+                    .cmsSiteFont("body2", 14, relativeTo: .subheadline)
+                    .foregroundStyle(runtime.theme.primary)
+                    .underline()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
+            .accessibilityIdentifier("Cms.availabilityCheckout.rewardsSignInHint")
+        }
+    }
+
+    private static func pointPresets(minPoints: Int, maxPoints: Int) -> [(label: String, points: Int)] {
+        let raw: [(String, Int)] = [
+            ("25%", Int((Double(maxPoints) * 0.25).rounded())),
+            ("50%", Int((Double(maxPoints) * 0.5).rounded())),
+            ("Max", maxPoints),
+        ]
+        var seen: Set<Int> = []
+        var out: [(label: String, points: Int)] = []
+        for (label, pts) in raw {
+            guard pts >= minPoints, (label == "Max" || pts < maxPoints), !seen.contains(pts) else { continue }
+            seen.insert(pts)
+            out.append((label: label, points: pts))
+        }
+        return out
+    }
+
     private func detailsForm(_ quote: CmsBookingQuote) -> some View {
-        let ready = guest.isComplete(acceptedTerms: acceptedTerms) && !paying
+        let ready = guest.isComplete(acceptedTerms: acceptedTerms) && !paying && pointsValidationError == nil
         let termsURL = CmsBookingQuote.safeExternalURL(quote.termsUrl)
+        let dueNowMinor = quote.previewTotals(usingPoints: appliedPoints).dueNowMinor
         return VStack(alignment: .leading, spacing: 12) {
             TextField("First name", text: $guest.firstName)
                 .modifier(CmsSiteFieldStyle(theme: runtime.theme))
@@ -359,7 +556,9 @@ struct CmsAvailabilityCheckout: View {
                 } label: {
                     HStack(spacing: 8) {
                         if paying { ProgressView().controlSize(.small).tint(runtime.theme.primaryContrast) }
-                        Text(paying ? "Holding your cottages…" : "Pay \(CmsBookingQuote.money(quote.dueNowMinor, quote.currency)) securely")
+                        Text(paying
+                             ? (quote.unitNounPlural.map { "Holding your \($0)…" } ?? "Holding your booking…")
+                             : "Pay \(CmsBookingQuote.money(dueNowMinor, quote.currency)) securely")
                             .cmsSiteFont("body1", 16, weight: 600)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -392,7 +591,7 @@ struct CmsAvailabilityCheckout: View {
             }
             .padding(.top, 2)
 
-            Text("Your cottages are held for 30 minutes while you pay with Stripe. If any is taken in the meantime, nothing is charged.")
+            Text("\(quote.unitNounPlural.map { "Your \($0) are" } ?? "Your dates are") held for 30 minutes while you pay with Stripe. If any is taken in the meantime, nothing is charged.")
                 .cmsSiteFont("caption", 12, relativeTo: .footnote)
                 .foregroundStyle(.ripul(.textSecondary))
         }
@@ -432,9 +631,20 @@ struct CmsAvailabilityCheckout: View {
         try? await Task.sleep(nanoseconds: 350_000_000)
         guard !Task.isCancelled else { return }
         do {
-            let q = try await CmsBookingQuote.fetch(site: site, arrival: arrival, departure: departure, units: request)
+            let token = runtime.siteSignIn?.token()
+            let q = try await CmsBookingQuote.fetch(site: site, arrival: arrival, departure: departure, units: request, token: token)
             guard !Task.isCancelled else { return }
             quote = q
+            if let rewards = q.rewards, rewards.maxPointsUsable > 0 {
+                if pointsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pointsText = "\(rewards.maxPointsUsable)"
+                } else if let current = parsedPoints, current > rewards.maxPointsUsable {
+                    pointsText = "\(rewards.maxPointsUsable)"
+                }
+            } else {
+                usePoints = false
+                pointsText = ""
+            }
         } catch {
             guard !Task.isCancelled else { return }
             quote = nil
@@ -445,16 +655,19 @@ struct CmsAvailabilityCheckout: View {
 
     private func pay() async {
         let request = chosen
-        guard !request.isEmpty, guest.isComplete(acceptedTerms: acceptedTerms) else { return }
+        guard !request.isEmpty, guest.isComplete(acceptedTerms: acceptedTerms), pointsValidationError == nil else { return }
         paying = true
         error = nil
         do {
+            let token = runtime.siteSignIn?.token()
             let result = try await CmsBookingQuote.startCheckout(
                 site: site,
                 arrival: arrival,
                 departure: departure,
                 units: request,
-                guest: guest
+                guest: guest,
+                usePoints: appliedPoints > 0 ? appliedPoints : nil,
+                token: token
             )
             guard let checkoutURL = CmsBookingQuote.safeExternalURL(result.url) else {
                 error = "Payment link was not valid. Nothing has been charged."
@@ -530,13 +743,17 @@ struct CmsBookingOrderBanner: View {
         let dates = "\(CmsBookingQuote.day(order.arrival)) to \(CmsBookingQuote.day(order.departure))"
         if order.isConfirmed {
             let verb = order.stays.count > 1 ? "are" : "is"
+            let pointsNote: String = {
+                guard let pts = order.pointsUsed, pts > 0 else { return "" }
+                return " (after \(CmsBookingWording.count(pts)) reward points for \(CmsBookingQuote.money(order.pointsDiscountMinor ?? 0, order.currency)) off)"
+            }()
             let balance = order.balanceMinor > 0 && order.balanceDueOn != nil
                 ? ", and the balance of \(CmsBookingQuote.money(order.balanceMinor, order.currency)) will be taken on \(CmsBookingQuote.day(order.balanceDueOn!))"
                 : ""
             CmsBookingNotice(
                 kind: .success,
                 title: "Thank you, \(order.guestFirstName).",
-                lines: ["\(names) \(verb) booked for \(dates). You paid \(CmsBookingQuote.money(order.paidNowMinor, order.currency))\(balance). A receipt is on its way to \(order.guestEmail)."],
+                lines: ["\(names) \(verb) booked for \(dates). You paid \(CmsBookingQuote.money(order.paidNowMinor, order.currency))\(pointsNote)\(balance). A receipt is on its way to \(order.guestEmail)."],
                 onClose: onClose
             )
             .cmsInspectorID("Cms.availabilityCalendar.orderBanner")

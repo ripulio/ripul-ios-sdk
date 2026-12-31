@@ -1851,6 +1851,10 @@ public struct QuestionThreadView: View {
                 NotificationCenter.default.post(name: .ripulOpenAppURL, object: chatLink.openChatURL)
                 return .handled
             }
+            if let artefactLink = RipulArtefactLink.parse(url) {
+                NotificationCenter.default.post(name: .ripulOpenAppURL, object: artefactLink.openArtefactURL)
+                return .handled
+            }
             if RipulSecureConnection.open(url) { return .handled }
             if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel"].contains(scheme) {
                 UIApplication.shared.open(url)

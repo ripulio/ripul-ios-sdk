@@ -21,6 +21,7 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
 
     private struct InkMeasurement {
         let timer: HorizontalSpan
+        let topSpans: [HorizontalSpan]
         let icons: [HorizontalSpan]
     }
 
@@ -33,7 +34,8 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
         isTeamShared: Bool = false,
         unreadMentionCount: Int = 0,
         isOpening: Bool = false,
-        isArchiving: Bool = false
+        isArchiving: Bool = false,
+        activeSimulator: SessionActiveSimulator? = nil
     ) throws -> InkMeasurement {
         guard #available(macOS 26.0, *) else { throw XCTSkip("Requires macOS 26+") }
         _ = NSApplication.shared
@@ -67,6 +69,7 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
             matchKeys: [id],
             tags: [],
             startedBy: nil,
+            activeSimulator: activeSimulator,
             ripulSession: tab
         )
         let store = SessionListStore()
@@ -179,7 +182,7 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
             iconBand = nil
         } else {
             XCTFail("Expected inked pixels in trailing column, found none")
-            return InkMeasurement(timer: HorizontalSpan(minX: 0, maxX: 0), icons: [])
+            return InkMeasurement(timer: HorizontalSpan(minX: 0, maxX: 0), topSpans: [], icons: [])
         }
 
         func horizontalSpans(in band: (minY: Int, maxY: Int), mergeGapPt: CGFloat) -> [HorizontalSpan] {
@@ -209,16 +212,17 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
             }
         }
 
-        // Merge letters of the timestamp ("2s", "25m") into one span (gaps between glyphs < 4pt).
-        let timerSpans = horizontalSpans(in: timerBand, mergeGapPt: 6)
-        guard let timer = timerSpans.first else {
+        // Split distinct top-line elements (simulator icon vs timer separated by HStack spacing 4pt)
+        // while keeping timer characters ("25m") merged together (internal glyph gap <= 2.5pt).
+        let topSpans = horizontalSpans(in: timerBand, mergeGapPt: 3.0)
+        guard let timer = topSpans.last else {
             XCTFail("Expected timer ink span")
-            return InkMeasurement(timer: HorizontalSpan(minX: 0, maxX: 0), icons: [])
+            return InkMeasurement(timer: HorizontalSpan(minX: 0, maxX: 0), topSpans: [], icons: [])
         }
         // Individual icons are separated by HStack spacing (4pt) plus symbol blanks (>= 3.5pt),
         // while internal gaps inside a single glyph (e.g. person.2.fill, server.rack) are <= 2pt.
         let icons = iconBand.map { horizontalSpans(in: $0, mergeGapPt: 2.5) } ?? []
-        return InkMeasurement(timer: timer, icons: icons)
+        return InkMeasurement(timer: timer, topSpans: topSpans, icons: icons)
     }
 
     /// The screenshot case: tool + running server + group chat icons under "2s".
@@ -323,6 +327,46 @@ final class SessionRowTrailingAnchorTests: XCTestCase {
         // Row is 402pt wide with 16pt horizontal padding -> trailing edge at x = 386pt.
         XCTAssertEqual(idle.timer.maxX, 386, accuracy: 1.0,
                        "Timer on iconless row (\(idle.timer)) should end on the trailing edge")
+    }
+
+    /// Active simulator icon sits immediately before the timer on the top line
+    /// WITHOUT shifting the timer off-centre above the rightmost bottom icon.
+    func testActiveSimulatorIconSitsBeforeTimerAndPreservesTrailingAnchor() throws {
+        let sim = SessionActiveSimulator(platform: "ios", family: "iphone", name: "iPhone 17 Pro")
+
+        let withoutSim = try renderAndMeasureInk(
+            ageSeconds: 2,
+            running: true,
+            toolName: "Read",
+            isGroupChat: true
+        )
+        let withSim = try renderAndMeasureInk(
+            ageSeconds: 2,
+            running: true,
+            toolName: "Read",
+            isGroupChat: true,
+            activeSimulator: sim
+        )
+
+        XCTAssertEqual(withSim.topSpans.count, 2, "Expected [simulatorIcon, timer] spans on top line, got \(withSim.topSpans)")
+        let simSpan = withSim.topSpans[0]
+        let timerSpan = withSim.topSpans[1]
+        let rightmost = try XCTUnwrap(withSim.icons.last)
+
+        XCTAssertLessThan(simSpan.maxX, timerSpan.minX,
+                          "Simulator icon (\(simSpan)) must sit strictly to the left of the timer (\(timerSpan))")
+        XCTAssertEqual(timerSpan.midX, withoutSim.timer.midX, accuracy: 0.5,
+                       "Adding simulator icon must not shift timer horizontally (without=\(withoutSim.timer), with=\(timerSpan))")
+        XCTAssertEqual(timerSpan.midX, rightmost.midX, accuracy: 1.0,
+                       "Timer (\(timerSpan)) must stay centred over rightmost bottom icon (\(rightmost))")
+
+        // Also check an idle iconless row: timer stays flush at trailing edge, simulator sits to its left.
+        let idleWithSim = try renderAndMeasureInk(ageSeconds: 2, activeSimulator: sim)
+        XCTAssertTrue(idleWithSim.icons.isEmpty)
+        XCTAssertEqual(idleWithSim.topSpans.count, 2, "Expected [simulatorIcon, timer] on idle row, got \(idleWithSim.topSpans)")
+        XCTAssertLessThan(idleWithSim.topSpans[0].maxX, idleWithSim.topSpans[1].minX)
+        XCTAssertEqual(idleWithSim.timer.maxX, 386, accuracy: 1.0,
+                       "Timer on iconless simulator row (\(idleWithSim.timer)) must remain on the trailing edge")
     }
 }
 #endif

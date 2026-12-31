@@ -478,8 +478,8 @@ struct CmsActionListBlockView: View {
         let checkable = open.filter { Self.gridCheckedKinds.contains(copy.kind($0.kind)) }.map(\.id).sorted().joined(separator: ",")
 
         return VStack(alignment: .leading, spacing: 14) {
-            if !text("heading", "To-do list").isEmpty { Text(text("heading", "To-do list")).font(.system(size: 22, weight: .heavy)) }
-            if !text("intro").isEmpty { Text(text("intro")).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary) }
+            if !text("heading", "To-do list").isEmpty { Text(text("heading", "To-do list")).font(runtime.theme.font(exactly: 22, weight: .heavy)) }
+            if !text("intro").isEmpty { Text(text("intro")).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
 
             band(open: open, openValue: openValue, list: list ?? [], now: now)
 
@@ -499,10 +499,10 @@ struct CmsActionListBlockView: View {
                     Image(systemName: view == "open" ? "checkmark" : "tray").font(.system(size: 22, weight: .bold))
                         .foregroundColor(runtime.theme.success).frame(width: 52, height: 52)
                         .background(Circle().fill(runtime.theme.success.opacity(0.14)))
-                    Text(view == "open" ? "All clear" : "Nothing done yet").font(.system(size: 17, weight: .heavy))
+                    Text(view == "open" ? "All clear" : "Nothing done yet").font(runtime.theme.font(exactly: 17, weight: .heavy))
                     if view == "open" {
                         Text(text("emptyStateBody", "Nothing to sort. Everything \(copy.assistant) finds lands here, so it is put right before payday."))
-                            .font(.system(size: 13.5)).foregroundColor(runtime.theme.textSecondary).multilineTextAlignment(.center)
+                            .font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary).multilineTextAlignment(.center)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -513,7 +513,7 @@ struct CmsActionListBlockView: View {
             } else {
                 ForEach(days, id: \.0) { day in
                     Text(Self.dayHeading(day.0, now: now).uppercased())
-                        .font(.system(size: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
+                        .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
                     ForEach(day.1) { row($0) }
                 }
             }
@@ -521,7 +521,7 @@ struct CmsActionListBlockView: View {
         .overlay(alignment: .bottom) {
             if let undo {
                 HStack {
-                    Text("Marked done: \(undo.title)").font(.system(size: 14)).lineLimit(1)
+                    Text("Marked done: \(undo.title)").font(runtime.theme.font(exactly: 14, weight: .regular)).lineLimit(1)
                     Spacer()
                     Button("Undo") { tick(local[undo.id] ?? undo); self.undo = nil }.fontWeight(.bold)
                 }
@@ -564,20 +564,20 @@ struct CmsActionListBlockView: View {
         if openValue > 0 { figures.append((money(openValue), "to sort")) }
         figures.append(("\(Self.doneThisWeek(list, now: now))", "done this week"))
         return VStack(alignment: .leading, spacing: 10) {
-            Text("TO SORT BEFORE PAYDAY").font(.system(size: 11, weight: .bold)).tracking(1.2).opacity(0.85)
-            Text(open.isEmpty ? "All clear" : "\(open.count) to sort").font(.system(size: 24, weight: .heavy))
+            Text("TO SORT BEFORE PAYDAY").font(runtime.theme.font(exactly: 11, weight: .bold)).tracking(1.2).opacity(0.85)
+            Text(open.isEmpty ? "All clear" : "\(open.count) to sort").font(runtime.theme.font(exactly: 24, weight: .heavy))
             HStack(spacing: 22) {
                 ForEach(figures, id: \.1) { f in
                     VStack(spacing: 1) {
-                        Text(f.0).font(.system(size: 20, weight: .heavy))
-                        Text(f.1.uppercased()).font(.system(size: 10, weight: .bold)).tracking(0.6).opacity(0.85)
+                        Text(f.0).font(runtime.theme.font(exactly: 20, weight: .heavy))
+                        Text(f.1.uppercased()).font(runtime.theme.font(exactly: 10, weight: .bold)).tracking(0.6).opacity(0.85)
                     }
                 }
             }
             if !text("askChat").isEmpty && !text("dailyPrompt").isEmpty {
                 Button(action: runDaily) {
                     Label(text("dailyLabel", "Run today’s check"), systemImage: "sparkles")
-                        .font(.system(size: 13, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 13, weight: .heavy))
                         .foregroundColor(runtime.theme.primary)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Capsule().fill(onBrand))
@@ -610,22 +610,22 @@ struct CmsActionListBlockView: View {
             .disabled(runtime.isDesignMode)
             .accessibilityLabel(isDone ? "Put back to do: \(a.title)" : "Mark done: \(a.title)")
             VStack(alignment: .leading, spacing: 5) {
-                Text(a.title).font(.system(size: 14.5, weight: .bold))
+                Text(a.title).font(runtime.theme.font(exactly: 14.5, weight: .bold))
                     .foregroundColor(isDone ? runtime.theme.textSecondary : runtime.theme.textPrimary)
                     .strikethrough(isDone)
                 HStack(spacing: 6) {
-                    Label(kind.0, systemImage: kind.1).font(.system(size: 11.5, weight: .bold))
+                    Label(kind.0, systemImage: kind.1).font(runtime.theme.font(exactly: 11.5, weight: .bold))
                         .foregroundColor(runtime.theme.primary)
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Capsule().fill(runtime.theme.tint))
-                    if let v = a.value { Text(money(v)).font(.system(size: 12, weight: .semibold)) }
-                    if !a.person.isEmpty { Text(a.person).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary).lineLimit(1) }
+                    if let v = a.value { Text(money(v)).font(runtime.theme.font(exactly: 12, weight: .semibold)) }
+                    if !a.person.isEmpty { Text(a.person).font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary).lineLimit(1) }
                 }
                 if !a.detail.isEmpty {
-                    Text(a.detail).font(.system(size: 12.5)).foregroundColor(runtime.theme.textSecondary)
+                    Text(a.detail).font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                 }
                 if isDone && a.doneHow == "grid" {
-                    Label("Seen on the shifts", systemImage: "checkmark.seal").font(.system(size: 11.5)).foregroundColor(runtime.theme.success)
+                    Label("Seen on the shifts", systemImage: "checkmark.seal").font(runtime.theme.font(exactly: 11.5, weight: .regular)).foregroundColor(runtime.theme.success)
                 }
             }
             Spacer(minLength: 0)

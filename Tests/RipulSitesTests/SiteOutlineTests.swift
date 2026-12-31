@@ -13,7 +13,7 @@ final class SiteOutlineTests: XCTestCase {
         get throws {
             try SiteDocument(data: Data("""
             {"pages":[
-              {"id":"p","slug":"home","blocks":{"layout":"sidebar","variant":"left","slots":{
+              {"id":"p","slug":"home","titleDisplay":"hidden","blocks":{"layout":"sidebar","variant":"left","slots":{
                 "main":{"layout":"list","items":[
                   {"id":"a","slug":"title","type":"text","props":{"text":"# Welcome back\\nand more"}},
                   {"id":"s","slug":"panel","type":"section","name":"Your week","props":{},"children":{"layout":"list","items":[
@@ -22,7 +22,7 @@ final class SiteOutlineTests: XCTestCase {
                   {"id":"e","slug":"empty","type":"section","props":{},"children":{"layout":"list","items":[]}},
                   {"id":"z","slug":"last","type":"divider","props":{}}]},
                 "left":{"layout":"list","items":[]}}}},
-              {"id":"q","slug":"one","blocks":{"layout":"template","templateId":"t","slots":{"content":{"layout":"list","items":[
+              {"id":"q","slug":"one","titleDisplay":"hidden","blocks":{"layout":"template","templateId":"t","slots":{"content":{"layout":"list","items":[
                   {"id":"f","slug":"form","type":"fieldGrid","props":{"gridLayout":{"slots":{"one":{"layout":"list","items":[{"id":"d","slug":"d","type":"divider","props":{}}]}}}}}]}}}}
             ]}
             """.utf8))
@@ -119,5 +119,122 @@ final class SiteOutlineTests: XCTestCase {
         XCTAssertNil(dropping("s", at: 6), "never inside itself")
         XCTAssertNil(dropping("a", at: 3))
         XCTAssertNil(dropping("a", at: 4))
+    }
+
+    // MARK: What a tap on the page picks
+
+    /// A page as people build them: a header, a block of cards, a layout, and another block of cards.
+    private var profile: SiteDocument {
+        get throws {
+            try SiteDocument(data: Data("""
+            {"shellPageId":"shell","pages":[
+              {"id":"shell","slug":"app","title":"App","blocks":{"layout":"list","items":[{"id":"tabs","slug":"tabs","type":"tabBar","props":{"items":[{"label":"Home","page":"home"},{"label":"Records","page":"shifts"}]}}]}},
+              {"id":"p","slug":"account","title":"Profile","masthead":{"style":"band"},"titleDisplay":"hidden","blocks":{"layout":"list","items":[
+                {"id":"hub","slug":"hub","type":"cards","name":"Account: settings hub","props":{"items":[
+                  {"card":{"id":"jobs","title":"Jobs","body":"Manage your jobs"}},
+                  {"card":{"id":"settings","layout":{"kind":"row","children":[{"kind":"text","text":"Settings"},{"kind":"text","text":"Manage your account"}]}}},
+                  {"rows":{"query":"documents","card":{"title":"{name}"}}},
+                  {"card":{"id":"out","title":"Sign out"}}]}},
+                {"id":"links","slug":"links","type":"layout","name":"Social links","props":{"root":{"kind":"row","children":[]}}},
+                {"id":"terms","slug":"terms","type":"cards","name":"Account: privacy and terms","props":{"items":[{"card":{"title":"Legal"}}]}}]}},
+              {"id":"bare","slug":"bare","title":"Bare","titleDisplay":"hidden","blocks":{"layout":"list","items":[{"id":"t","slug":"t","type":"text","props":{"text":"Hello"}}]}},
+              {"id":"bar","slug":"bar","title":"In the bar","blocks":{"layout":"list","items":[]}}]}
+            """.utf8))
+        }
+    }
+    private func lines(_ site: SiteDocument, _ page: String) async -> [String] {
+        site.outline(page, catalogue: await SiteBlockCatalogue.bundled()).map { String(repeating: " ", count: $0.depth) + $0.title }
+    }
+
+    /// Peter, 30 December 2026, of a page with a dozen cards whose outline had three lines: "this seems wrong".
+    func testTheCardsOfABlockAreInTheOutline() async throws {
+        let rows = try profile.outline("p", catalogue: await SiteBlockCatalogue.bundled())
+        XCTAssertEqual(rows.map { String(repeating: " ", count: $0.depth) + $0.title },
+                       ["Page header", "Account: settings hub", " Jobs", " Settings", " Card design", " Sign out", "Social links", "Account: privacy and terms", " Legal"])
+        let hub = SiteBlockRef(pageId: "p", blockId: "hub")
+        XCTAssertEqual(rows[0].picks, .init(block: SiteBlockRef(pageId: "p", blockId: CmsMasthead.pageBlockId), path: nil))
+        XCTAssertEqual([rows[1], rows[3]].map(\.picks), [.init(block: hub, path: nil), .init(block: hub, path: ["props", "items", 1])])
+        XCTAssertNil(rows[3].ref, "a card is not copied, hidden or deleted as a block is")
+        func line(_ path: [SiteKey]?) -> String? { rows.line(of: hub, path.map { SitePart(path: $0) })?.title }
+        XCTAssertEqual([line(nil), line(["props", "items", 3]), line(["props", "items", 1, "card", "layout", "children", 0]), line(["props", "empty", 2]), line(["props", "items", 8])],
+                       ["Account: settings hub", "Sign out", "Settings", "Account: settings hub", "Account: settings hub"], "or what it is in")
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        let tabs = await lines(try profile, "shell")
+        XCTAssertEqual(tabs, ["Tab Bar", " Home", " Records"], "the app's frame has no header, and its tabs are things too")
+    }
+
+    func testAPageHasItsHeaderWhereItShowsOne() async throws {
+        let bare = await lines(try profile, "bare"), bar = await lines(try profile, "bar")
+        XCTAssertEqual(bare, ["Hello"])
+        XCTAssertEqual(bar, ["Page header", "Nothing here yet"], "its title is in iOS's own bar")
+        // A site may give every page a band.
+        var site = try profile
+        site.set(["theme"], to: .object(["defaultPageMasthead": .bool(true)]))
+        let banded = await lines(site, "bare")
+        XCTAssertEqual(banded, ["Page header", "Hello"])
+    }
+
+    /// Rows: 0 header, 1 hub, 2 Jobs, 3 Settings, 4 design, 5 Sign out, 6 links, 7 terms, 8 Legal.
+    func testABlockLandsAmongBlocksWhateverItIsLetGoOver() async throws {
+        let catalogue = await SiteBlockCatalogue.bundled(), start = try profile, rows = start.outline("p", catalogue: catalogue)
+        func dropping(_ row: Int, at gap: Int) -> [String]? {
+            guard let ref = rows[row].ref, let to = SiteOutlineDrop.target(rows, moving: rows[row], to: gap) else { return nil }
+            var after = start
+            guard after.move(ref, to: to.place, at: to.index) else { return nil }
+            return after.outline("p", catalogue: catalogue).compactMap(\.ref?.blockId)
+        }
+        for gap in 2...6 { XCTAssertEqual(dropping(7, at: gap), ["hub", "terms", "links"], "over the cards of a block is after it (\(gap))") }
+        for gap in 0...1 { XCTAssertEqual(dropping(7, at: gap), ["terms", "hub", "links"], "over the page's header is first (\(gap))") }
+        XCTAssertEqual(dropping(1, at: 9), ["links", "terms", "hub"], "with its cards")
+        for gap in 1...6 { XCTAssertNil(dropping(1, at: gap), "over its own cards it stays (\(gap))") }
+        XCTAssertNil(SiteOutlineDrop.target(rows, moving: rows[3], to: 7), "a card is no block")
+    }
+
+    func testACardGoesAmongTheCardsOfItsBlock() async throws {
+        let rows = try profile.outline("p", catalogue: await SiteBlockCatalogue.bundled())
+        func to(_ row: Int, _ gap: Int) -> Int? { SiteOutlineDrop.place(rows, moving: rows[row], to: gap) }
+        XCTAssertEqual((0...9).map { to(3, $0) }, [nil, nil, 0, nil, nil, 2, 3, nil, nil, nil])
+        XCTAssertEqual((0...9).map { to(5, $0) }, [nil, nil, 0, 1, 2, nil, nil, nil, nil, nil])
+        XCTAssertNil(to(1, 9), "a block goes by its own rule")
+    }
+
+    @MainActor
+    func testACardIsMovedAndWhatWasPickedStaysPicked() throws {
+        let site = try profile, editor = SiteEditor(site: site, server: FakeServer(live: site), saveDelay: .seconds(600)), hub = SiteBlockRef(pageId: "p", blockId: "hub")
+        func names() -> [String] { (0..<4).map { SiteItem(SitePart(path: ["props", "items", .index($0)]), in: editor.document.block(hub))?.title ?? "" } }
+        editor.selection = hub
+        editor.selectedPart = SitePart(path: ["props", "items", 1, "card", "layout"], kind: "plain")
+        editor.moveItem(of: hub, from: 0, to: 3, called: "Jobs")
+        XCTAssertEqual(names(), ["Settings", "Card design", "Sign out", "Jobs"])
+        XCTAssertEqual(editor.selectedPart, SitePart(path: ["props", "items", 0, "card", "layout"], kind: "plain"))
+        editor.moveItem(of: hub, from: 0, to: 2, called: "Settings")
+        XCTAssertEqual(names(), ["Card design", "Sign out", "Settings", "Jobs"])
+        XCTAssertEqual(editor.selectedPart?.path.prefix(3), ["props", "items", 2])
+        editor.moveItem(of: hub, from: 1, to: 9, called: "Nowhere")
+        XCTAssertEqual(names(), ["Card design", "Sign out", "Settings", "Jobs"])
+        editor.undo(); editor.undo()
+        XCTAssertEqual(names(), ["Jobs", "Settings", "Card design", "Sign out"])
+    }
+
+    /// A form can be one of a page's blocks. Its boxes are on the page like anything else there, and a tap picks them.
+    func testAFormThatIsOnThePageIsInItsOutline() async throws {
+        let site = try SiteDocument(data: Data("""
+        {"mutations":[{"slug":"find","name":"Look a code up","action":{"enabled":true,"inputs":[{"name":"code","label":"Employer code"},{"name":"job","label":"Job","hidden":true},{"name":"note","label":"Note"}],
+           "form":{"sections":[{"title":"The code","items":["code","note"]}]}}}],
+         "pages":[{"id":"p","slug":"add","title":"Add","titleDisplay":"hidden","blocks":{"layout":"list","items":[
+           {"id":"f","slug":"f","type":"recordForm","name":"The form","props":{"mutationSlug":"find"}},
+           {"id":"t","slug":"t","type":"cards","name":"Not on wac","props":{"items":[{"card":{"title":"Tell them"}}]}},
+           {"id":"none","slug":"none","type":"recordForm","name":"Of nothing","props":{}}]}}]}
+        """.utf8)), catalogue = await SiteBlockCatalogue.bundled(), rows = site.outline("p", catalogue: catalogue)
+        XCTAssertEqual(rows.map { String(repeating: " ", count: $0.depth) + $0.title }, ["The form", " Look a code up", "  The code", "   Employer code", "   Note", "Not on wac", " Tell them", "Of nothing"])
+        let form = SiteBlockRef(form: "find", over: "p")
+        func line(_ path: [SiteKey]?) -> String? { rows.line(of: form, path.map { SitePart(path: $0) })?.title }
+        XCTAssertEqual([line(nil), line(["props", "inputs", 0]), line(["props", "inputs", 0, "options", "choices", 2]), line(["props", "sections", 0]), line(["props", "inputs", 1])],
+                       ["Look a code up", "Employer code", "Employer code", "The code", "Look a code up"], "what isn't asked is in the form all the same")
+        // Its parts go about on it, and the page's blocks round it.
+        XCTAssertEqual(SiteOutlineDrop.spot(rows, moving: rows[4], to: 3), .init(list: ["props", "sections", 0, "items"], index: 0))
+        for gap in [0, 6, 7, 8] { XCTAssertNil(SiteOutlineDrop.spot(rows, moving: rows[4], to: gap), "\(gap)") }
+        for gap in 1...5 { XCTAssertEqual(SiteOutlineDrop.target(rows, moving: rows[7], to: gap)?.index, 1, "\(gap)") }
+        XCTAssertNil(SiteOutlineDrop.place(rows, moving: rows[4], to: 3)); XCTAssertNil(SiteOutlineDrop.spot(rows, moving: rows[6], to: 6))
     }
 }

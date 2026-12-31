@@ -83,6 +83,21 @@ struct SitesFixture: View {
                             """#.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: rows) }
                     }
                 }
+                // `--ask`: at the head of the home page, a form that is one of its blocks.
+                if CommandLine.arguments.contains("--ask"), let home = document.page(slug: "home")?.string("id"), let form = try? SiteJSON.decode(Data(#"""
+                    {"id":"m_ask","slug":"ask_us","name":"Ask us","sql":"select 1","action":{"enabled":true,"operation":"insert","inputs":[{"name":"question","label":"Question","type":"string"},{"name":"reply","label":"Reply to","type":"string"}],
+                      "form":{"submitLabel":"Send","sections":[{"title":"Anything at all","items":["question","reply"]}]}}}
+                    """#.utf8)), let block = try? SiteJSON.decode(Data(#"{"id":"ask","slug":"ask","type":"recordForm","name":"Ask","props":{"mutationSlug":"ask_us","submitLabel":"Send"}}"#.utf8)).objectValue {
+                    document.set(["mutations"], to: .array((document.json["mutations"]?.arrayValue ?? []) + [form]))
+                    document.insert(block, in: SitePlace(pageId: home), at: 0)
+                }
+                // `--hub`: at the head of the home page, a block of cards as an account page has it, one of them for some days only.
+                if CommandLine.arguments.contains("--hub"), let home = document.page(slug: "home")?.string("id"), let block = try? SiteJSON.decode(Data(#"""
+                    {"id":"hub","slug":"hub","type":"cards","name":"Hub","props":{"display":"stack","items":[{"card":{"id":"jobs","title":"Jobs","body":"Manage your jobs"}},
+                      {"card":{"id":"settings","title":"Settings","body":"Manage your account"}},{"card":{"id":"winter","title":"Winter","body":"Long gone","until":"2020-01-01"}},{"card":{"id":"papers","title":"Papers","body":"Keep them in one place"}}]}}
+                    """#.utf8)).objectValue { document.insert(block, in: SitePlace(pageId: home), at: 0) }
+                // `--themed`: colours and fonts by name, for the theme editor to have something to list.
+                if CommandLine.arguments.contains("--themed") { DevToolsFixture.nameColours(of: &document) }
                 // `--outlined`: at the head of the home page, two blocks with names, and between them one that holds another.
                 if CommandLine.arguments.contains("--outlined"), let home = document.page(slug: "home")?.string("id") {
                     for block in [#"{"id":"last","slug":"last_words","type":"text","name":"Last","props":{"text":"Words of the last"}}"#, #"""

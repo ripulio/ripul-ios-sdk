@@ -80,7 +80,7 @@ struct CmsCardBreakdowns: View {
             Group {
                 if let placeholder = item.placeholder {
                     Text(placeholder)
-                        .font(.caption)
+                        .font(theme.font(.caption))
                         .foregroundStyle(foreground.opacity(0.55))
                 } else if item.canOpen {
                     Button { open = true } label: { content }

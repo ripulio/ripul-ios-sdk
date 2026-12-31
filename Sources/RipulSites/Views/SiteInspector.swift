@@ -6,11 +6,14 @@ import RipulCmsUI
 struct SiteInspector: View {
     @ObservedObject var workspace: SiteWorkspace
     @State var memories = SiteSettingsMemories()
+    @Environment(\.siteTurnsOver) private var turnsOver
 
     var body: some View {
-        let editor = workspace.editor
+        let editor = workspace.editor, picked = editor.selection.flatMap { editor.document.block($0) }, isOutline = turnsOver && (workspace.showsOutline || picked == nil)
         Group {
-            if let ref = editor.selection, let block = editor.document.block(ref) {
+            if isOutline {
+                SiteOutlineSide(workspace: workspace, canTurn: picked != nil).transition(.opacity)
+            } else if let ref = editor.selection, let block = picked {
                 // The same pages for whatever is picked next, with other rows on them.
                 SiteSettings(ref: ref, block: block, item: editor.item, workspace: workspace, memory: memories.of(ref, editor.item?.part))
             } else {
@@ -24,6 +27,37 @@ struct SiteInspector: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SiteShade.ground)
+        .animation(.snappy, value: isOutline)
+    }
+}
+
+/// The other side of settings that stand beside the page: what is on it, to pick from. Under a heading like theirs, whose button to
+/// turn it over is where theirs is.
+///
+/// Peter, 30 December 2026, of an open Duo: "I would like the outline to appear where the property inspector is now … plucking an
+/// item from the tree selects it and toggle back".
+private struct SiteOutlineSide: View {
+    @ObservedObject var workspace: SiteWorkspace
+    /// Something is picked, and has settings to go back to.
+    let canTurn: Bool
+
+    var body: some View {
+        let form = workspace.openForm
+        VStack(spacing: 0) {
+            SitesPage(slug: "site_settings_head", rows: ["host:site_settings_head": [[
+                "sf": .string("list.bullet.indent"), "material": .string("format_list_bulleted"), "title": .string(form == nil ? "On This Page" : "On This Form"), "name": .string(""), "canName": SiteSettingsRows.yes(false),
+                "kindWords": .string(form.map(workspace.title(of:)) ?? workspace.page(workspace.active?.pageId)?.title ?? ""), "holder": .string(""), "holderId": .string(""), "holders": .array([]), "hasMenu": .string(""), "actions": .array([]),
+                "turn": .string(canTurn ? "on" : ""), "canAdd": SiteSettingsRows.yes(form == nil), "keepsPlace": SiteSettingsRows.yes(form != nil && canTurn),
+            ]]], within: SiteSettings.headRoom(turnsOver: true)) { name, _ in
+                switch name {
+                case "settings.turn": workspace.showsOutline = false
+                case "settings.add": workspace.adds = SiteAddition(place: nil, index: nil)
+                default: break
+                }
+            }
+            // A page draws on past what holds it, for a bar to be over: here that was the strip under the desk.
+            workspace.tool?.list(workspace).goesUnderItsName().clipped()
+        }
     }
 }
 
@@ -40,6 +74,11 @@ struct SiteSettings: View {
     /// The groups a person turned over, whichever way they start.
     @StoredDefault("ripul.sites.closedGroups") private var closed = ""
     @Environment(\.siteHomeBar) private var homeBar
+    @Environment(\.siteTurnsOver) private var turnsOver
+
+    /// Round their name. Where they are put away by a button there is room for that at its end; where they never are, what can be
+    /// done with the thing goes there, over the edge of the cards under it.
+    static func headRoom(turnsOver: Bool) -> EdgeInsets { EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: turnsOver ? 7 : 12 + SitePanelRoom.close) }
 
     private var editor: SiteEditor { workspace.editor }
     private var type: SiteBlockCatalogue.BlockType? { workspace.catalogue[block.string("type") ?? ""] }
@@ -59,7 +98,7 @@ struct SiteSettings: View {
     var body: some View {
         let rows = rows(), sight = sight(in: rows)
         VStack(spacing: 0) {
-            SitesPage(slug: "site_settings_head", rows: ["host:site_settings_head": [head]], within: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12 + SitePanelRoom.close), act: act)
+            SitesPage(slug: "site_settings_head", rows: ["host:site_settings_head": [head]], within: Self.headRoom(turnsOver: turnsOver), act: act)
             ScrollView {
                 // One of many words is brought into sight.
                 SitesPage(slug: "site_settings", rows: ["host:site_settings_state": [state], "host:site_settings": rows.map(\.cells)],
@@ -75,10 +114,7 @@ struct SiteSettings: View {
             .onChange(of: touched) { if touched != memory.choosing?.path { memory.choosing = nil } }
             .onChange(of: workspace.touched) { if memory.choosing != nil { memory.choosing?.row = 0 } }
             .accessibilityIdentifier("Sites.inspector")
-            // They go under the name, and not up against it.
-            .overlay(alignment: .top) {
-                LinearGradient(colors: [SiteShade.ground, SiteShade.ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 10).allowsHitTesting(false)
-            }
+            .goesUnderItsName()
         }
     }
 
@@ -153,6 +189,8 @@ struct SiteSettings: View {
                 .object(["id": .string(action.id), "label": .string(action.name), "sf": .string(action.sf), "material": .string(action.material), "isRed": .bool(action.id == "delete"), "isOff": .bool(action.isOff)])
             }),
             "holders": .array(holders.count > 1 ? holders.enumerated().map { .object(["id": .string("\($0)"), "label": .string($1.title)]) } : []),
+            // To the outline, on the other side. It stays in one place whether or not there is something beside it.
+            "turn": .string(turnsOver ? "off" : ""), "keepsPlace": SiteSettingsRows.yes(turnsOver && actions.isEmpty),
         ]
     }
 
@@ -207,6 +245,7 @@ struct SiteSettings: View {
         func word(_ key: String) -> String { said.string(key) ?? "" }
         switch name {
         case "settings.do": memory.rows[word("key")]?.act(word("what"), word("to"))
+        case "settings.turn": workspace.showsOutline = true
         case "settings.act": actions.first { $0.id == word("id") }?.act()
         case "settings.holder": if let index = Int(word("id")), holders.indices.contains(index) { holders[index].pick() }
         case "settings.name": if word("to") != block.string("name") ?? "" { editor.set(ref, ["name"], to: word("to").isEmpty ? nil : .string(word("to")), name: "Rename") }

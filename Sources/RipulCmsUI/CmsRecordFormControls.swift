@@ -59,6 +59,7 @@ struct CmsKeptLinesField: View {
     let theme: CmsPortalTheme
     /// The text as the record came.
     let before: String
+    var isOnFill = false
     @Binding var text: String
 
     var body: some View {
@@ -67,7 +68,7 @@ struct CmsKeptLinesField: View {
             ForEach(kept.indices, id: \.self) { index in
                 Text(kept[index]).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
-            CmsGrowingField(input: input, theme: theme, text: kept.isEmpty ? $text :
+            CmsGrowingField(input: input, theme: theme, isOnFill: isOnFill, text: kept.isEmpty ? $text :
                 Binding(get: { CmsKeptLines.own(text, without: kept) }, set: { text = CmsKeptLines.text(kept, own: $0) }))
         }
         .padding(.vertical, kept.isEmpty ? 0 : 11)
@@ -98,11 +99,14 @@ struct CmsFormLockNote: View {
 struct CmsGrowingField: View {
     let input: CmsActionInputDef
     let theme: CmsPortalTheme
+    /// In a box of a colour, on which the system's own words for an empty field can hardly be read.
+    var isOnFill = false
     @Binding var text: String
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(input.placeholder ?? input.displayLabel, text: $text, prompt: theme.formPrompt(input.placeholder ?? input.displayLabel), axis: .vertical)
+        let words = input.placeholder ?? input.displayLabel
+        TextField(words, text: $text, prompt: isOnFill ? Text(verbatim: words).foregroundStyle(theme.formHint(theme.textSecondary)) : theme.formPrompt(words), axis: .vertical)
             .foregroundStyle(theme.textPrimary)
             .lineLimit(1...8)
             .focused($focused)
@@ -795,7 +799,11 @@ struct CmsLabeledTextField: View {
     var hideLabel: Bool = false
     var helpAction: CmsInputHelpAction? = nil
     @State private var showingHelp = false
+    @FocusState private var typing: Bool
     @Environment(\.openURL) private var openURL
+
+    /// A number and its unit read as one, so the unit follows what is typed rather than standing at the line's end.
+    private var hugsUnit: Bool { underlined && suffix != nil }
 
     private var tertiaryInk: Color { theme.textSecondary.opacity(0.75) }
     private var chipTint: Color { suggestionTint ?? theme.primary }
@@ -890,7 +898,11 @@ struct CmsLabeledTextField: View {
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                if let prefix { Text(prefix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent)) }
+                if let prefix {
+                    Text(prefix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent))
+                        // On a line of its own it is written as money is: £15.00.
+                        .padding(.trailing, underlined && !alone ? -7 : 0)
+                }
                 TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder))
                     .font(fieldFont)
                     .foregroundStyle(underlined ? theme.formValue(theme.accent) : theme.textPrimary)
@@ -902,6 +914,8 @@ struct CmsLabeledTextField: View {
                     #endif
                     .autocorrectionDisabled(monospace || isInteger || isFloat || format != nil)
                     .disabled(disabled)
+                    .focused($typing)
+                    .fixedSize(horizontal: hugsUnit, vertical: false)
                 if let suffix { Text(suffix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent)) }
             }
             if presetMenu && !alone { presets }
@@ -920,8 +934,12 @@ struct CmsLabeledTextField: View {
             if hideLabel && helpAction != nil {
                 helpButton
             }
+            if hugsUnit { Spacer(minLength: 0) }
         }
         .frame(minHeight: alone ? nil : presetTarget)
+        .contentShape(Rectangle())
+        // The rest of the line is the field's too.
+        .onTapGesture { if hugsUnit && !disabled { typing = true } }
         .padding(.horizontal, underlined ? 0 : 11)
         .padding(.vertical, underlined ? 3 : (presetTarget == nil ? 9 : 6))
         .background(underlined ? Color.clear : theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

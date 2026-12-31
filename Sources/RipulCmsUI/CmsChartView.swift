@@ -156,7 +156,7 @@ package struct CmsChartView: View {
         HStack(alignment: .top, spacing: 6) {
             if let yAxisLabel, !yAxisLabel.isEmpty {
                 Text(yAxisLabel)
-                    .font(.caption2)
+                    .font(theme.font(.caption2))
                     .foregroundStyle(theme.textSecondary)
                     .rotationEffect(.degrees(-90))
                     .fixedSize()
@@ -166,7 +166,7 @@ package struct CmsChartView: View {
             VStack(alignment: .trailing, spacing: 0) {
                 ForEach(Array(yTicks.enumerated()), id: \.offset) { idx, tick in
                     Text(CmsChartData.formatTick(tick))
-                        .font(.caption2.monospacedDigit())
+                        .font(theme.font(.caption2).monospacedDigit())
                         .foregroundStyle(theme.textSecondary)
                     if idx < yTicks.count - 1 { Spacer(minLength: 0) }
                 }
@@ -276,7 +276,7 @@ package struct CmsChartView: View {
                     ForEach(labelIndices, id: \.self) { idx in
                         if idx < points.count {
                             Text(points[idx].label)
-                                .font(.caption2)
+                                .font(theme.font(.caption2))
                                 .foregroundStyle(theme.textSecondary)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity)
@@ -286,7 +286,7 @@ package struct CmsChartView: View {
 
                 if let xAxisLabel, !xAxisLabel.isEmpty {
                     Text(xAxisLabel)
-                        .font(.caption2)
+                        .font(theme.font(.caption2))
                         .foregroundStyle(theme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
@@ -300,7 +300,7 @@ package struct CmsChartView: View {
         let slices = CmsChartData.pieSlices(xColumn: xColumn, yColumn: yCol, rows: rows)
         if slices.isEmpty {
             Text("No positive values to chart")
-                .font(.caption)
+                .font(theme.font(.caption))
                 .foregroundStyle(theme.textSecondary)
                 .frame(maxWidth: .infinity, minHeight: height * 0.5)
         } else {
@@ -350,7 +350,7 @@ package struct CmsChartView: View {
                         .fill(entry.1)
                         .frame(width: 8, height: 8)
                     Text(entry.0)
-                        .font(.caption2)
+                        .font(theme.font(.caption2))
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -435,12 +435,12 @@ struct CmsChartBlockView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let title, !title.isEmpty {
                 Text(title)
-                    .font(.headline)
+                    .font(runtime.theme.font(.headline, weight: .semibold))
                     .foregroundStyle(runtime.theme.textPrimary)
             }
             if querySlug.isEmpty || xColumn.isEmpty || yColumns.isEmpty {
                 Text("Pick a query, axis column, and series.")
-                    .font(.callout)
+                    .font(runtime.theme.font(.callout))
                     .foregroundStyle(runtime.theme.textSecondary)
             } else {
                 switch runtime.state(for: querySlug) {
@@ -449,7 +449,7 @@ struct CmsChartBlockView: View {
                         .frame(maxWidth: .infinity, minHeight: 120)
                 case .waiting(let reason):
                     Text(reason)
-                        .font(.callout)
+                        .font(runtime.theme.font(.callout))
                         .foregroundStyle(runtime.theme.textSecondary)
                 case .error(let msg):
                     CmsQueryErrorView(message: msg, querySlug: querySlug)

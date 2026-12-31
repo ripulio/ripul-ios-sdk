@@ -19,11 +19,15 @@ import Foundation
 ///               (the Mac host is often unattended — giving up leaves it
 ///               dead). Otherwise it stops, because the user is present and
 ///               can tap Retry.
+/// A persistent ladder's attempt 2 only clears the site's saved files: a bad copy
+/// of one is what a reload can't get past, and a host has more to lose to a purge.
 /// A short FLOOR between heals prevents a tight loop; the ESCALATION WINDOW
 /// resets the ladder so a later, unrelated incident starts cheap again.
 struct HealLadder: Equatable {
     enum Rung: Equatable {
         case reload
+        /// Attempt 2 on a persistent ladder: reload without the site's saved files.
+        case clearSavedFiles
         case purge
         /// Attempt 4 and beyond on a persistent ladder: still purging.
         case persistentPurge
@@ -44,6 +48,9 @@ struct HealLadder: Equatable {
     static let maxFloor: TimeInterval = 300
     /// Heals within this window escalate; a heal after it resets the ladder.
     static let escalationWindow: TimeInterval = 90
+    /// The same for a persistent ladder, from when the next heal is allowed. Its
+    /// page can answer and break again, so only quiet for this long ends it.
+    static let persistentEscalationWindow: TimeInterval = 300
 
     /// Keep going past the third attempt. True on macOS.
     let persistent: Bool
@@ -77,23 +84,35 @@ struct HealLadder: Equatable {
         if let last = lastHealAt {
             let since = now.timeIntervalSince(last)
             if since < floor { return .tooSoon(since: since, floor: floor) }
-            if since > Self.escalationWindow { attempts = 0 }
+            if since > (persistent ? floor + Self.persistentEscalationWindow : Self.escalationWindow) { attempts = 0 }
         }
         lastHealAt = now
         attempts += 1
         let rung: Rung
         switch attempts {
         case 1: rung = .reload
-        case 2, 3: rung = .purge
+        case 2: rung = persistent ? .clearSavedFiles : .purge
+        case 3: rung = .purge
         default: rung = persistent ? .persistentPurge : .exhausted
         }
-        return .heal(attempt: attempts, rung: rung, floor: floor)
+        return .heal(attempt: attempts, rung: rung, floor: self.floor(for: attempts))
     }
 
     /// The page came back, or the user stepped in: the next incident starts
     /// at the first rung. The floor since the last heal still applies.
     mutating func reset() {
         attempts = 0
+    }
+
+    /// The page answered after a heal. On a phone that is the end of it.
+    ///
+    /// Not on a Mac. On 30 December 2026 the Mac Studio's page answered here 15 s
+    /// after every heal and broke again a minute later, for over an hour and a
+    /// half: each of 75 heals started at the first rung, and the second would have
+    /// mended it. So a persistent ladder keeps its place, and only
+    /// `persistentEscalationWindow` without a heal takes it back to the start.
+    mutating func pageAnswered() {
+        if !persistent { reset() }
     }
 }
 

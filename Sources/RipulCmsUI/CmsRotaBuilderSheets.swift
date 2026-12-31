@@ -91,13 +91,13 @@ struct CmsRotaPlanSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.name.isEmpty ? (s.kind == "calendar" ? "Calendar" : "Booking system") : s.name)
                     Text(s.kind == "calendar" ? "Calendar · saved" : "Booking system · asked for")
-                        .font(.system(size: 12.5)).foregroundColor(theme.textSecondary)
+                        .font(theme.font(exactly: 12.5, weight: .regular)).foregroundColor(theme.textSecondary)
                 }
                 .swipeActions { Button("Remove", role: .destructive) { model.removeSource(s.id) } }
             }
             ForEach(Array(plan.sources.enumerated()), id: \.offset) { _, s in
                 Label("\(s.name) (\(s.kind == "file" ? "read" : s.kind))", systemImage: s.kind == "file" ? "doc" : "text.bubble")
-                    .font(.system(size: 14)).foregroundColor(theme.textSecondary)
+                    .font(theme.font(exactly: 14, weight: .regular)).foregroundColor(theme.textSecondary)
             }
         } header: { Text("1 · What's on") } footer: {
             Text("\(model.copy.assistantFirst) reads what you give it and suggests the shifts you need this \(model.word).")
@@ -111,7 +111,7 @@ struct CmsRotaPlanSheet: View {
             if let s = plan.suggestion, !s.cells.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Suggested from \(s.from.joined(separator: " and "))\(s.note.isEmpty ? "" : ": \(s.note)")", systemImage: "sparkles")
-                        .font(.system(size: 14))
+                        .font(theme.font(exactly: 14, weight: .regular))
                     Button("Looks good") { update { $0 = Rota.acceptSuggestion($0) } }.buttonStyle(.bordered)
                 }
             }
@@ -124,7 +124,7 @@ struct CmsRotaPlanSheet: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(s.name.isEmpty ? "Shift" : s.name).font(.system(size: 15, weight: .medium))
+                            Text(s.name.isEmpty ? "Shift" : s.name).font(theme.font(exactly: 15, weight: .medium))
                             Text(Rota.timeRange(s.start, s.end)).foregroundColor(theme.textSecondary)
                             if s.suggested { Image(systemName: "sparkles").foregroundColor(theme.primary).font(.system(size: 12)) }
                         }
@@ -166,7 +166,7 @@ struct CmsRotaPlanSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(Rota.dayLabelShort(d.date)) · \(d.label.isEmpty ? "Special day" : d.label)")
                         Text(d.extra == 0 ? "No change" : "\(d.extra > 0 ? "+" : "")\(d.extra) \(abs(d.extra) == 1 ? "person" : "people")\(plan.shifts.first { $0.id == d.shiftId }.map { " on \($0.name)" } ?? " on every shift")")
-                            .font(.system(size: 12.5)).foregroundColor(theme.textSecondary)
+                            .font(theme.font(exactly: 12.5, weight: .regular)).foregroundColor(theme.textSecondary)
                     }
                 }
             }
@@ -425,7 +425,7 @@ struct CmsRotaShiftEditor: View {
                         }
                     }
                     if let p = person, let r = model.blockedReason(p, for: s) {
-                        Label("\(p.name) \(r).", systemImage: "exclamationmark.triangle").font(.system(size: 13.5)).foregroundColor(theme.warning)
+                        Label("\(p.name) \(r).", systemImage: "exclamationmark.triangle").font(theme.font(exactly: 13.5, weight: .regular)).foregroundColor(theme.warning)
                     }
                     RipulPicker("Day", selection: $s.date) {
                         ForEach(dates.contains(s.date) ? dates : [s.date] + dates, id: \.self) { d in Text(Rota.dayLabelShort(d)).tag(d) }
@@ -458,13 +458,13 @@ struct CmsRotaShiftEditor: View {
                     Text("\(Rota.formatHours(hours)) paid\(person.map { $0.rate > 0 ? ", \(Rota.formatMoney(hours * $0.rate))" : "" } ?? "").")
                 }
                 if let why = model.why[s.id], !why.isEmpty {
-                    Section("Why") { Text(why).font(.system(size: 14)) }
+                    Section("Why") { Text(why).font(theme.font(exactly: 14, weight: .regular)) }
                 }
                 if !warn.isEmpty {
                     Section("To check") {
                         ForEach(warn) { w in
                             Label(w.text, systemImage: w.severity == "error" ? "exclamationmark.octagon" : "exclamationmark.triangle")
-                                .foregroundColor(w.severity == "error" ? theme.error : theme.warning).font(.system(size: 14))
+                                .foregroundColor(w.severity == "error" ? theme.error : theme.warning).font(theme.font(exactly: 14, weight: .regular))
                         }
                     }
                 }

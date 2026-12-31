@@ -51,7 +51,13 @@ struct CmsModalBlockView: View {
         // In-flow but invisible — the block IS its presentation.
         Color.clear
             .frame(width: 0, height: 0)
-            .onAppear { sync(hasSelection) }
+            .onAppear {
+                runtime.registerWatchedSelectionQuery(watchSlug)
+                sync(hasSelection)
+            }
+            .onDisappear {
+                runtime.unregisterWatchedSelectionQuery(watchSlug)
+            }
             .onChange(of: hasSelection) { has in sync(has) }
             .cmsSheet(isPresented: $sheetPresented, onDismiss: clearSelection) {
                 sheetBody

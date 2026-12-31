@@ -749,6 +749,8 @@ public struct UnifiedSessionRow: View, Equatable {
         // `RunningIndicatorSymbol`), so the time centres over the rightmost
         // icon's drawn centre and stays put as tool and running icons come and
         // go to its left.
+        let activeSimulator = session.activeSimulator ?? startedChatsPutAway.lazy.compactMap(\.activeSimulator).first
+
         VStack(alignment: .sessionRowTrailingAnchor, spacing: lineSpacing) {
             Group {
                 if isArchiving {
@@ -760,6 +762,9 @@ public struct UnifiedSessionRow: View, Equatable {
                         RenderServerSpinner(size: Self.busySpinnerSize)
                             .uiKitIdentifier("UnifiedSessionRow.archivingSpinner")
                     }
+                    .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
+                        dimensions[.trailing] - Self.busySpinnerSize / 2
+                    }
                     .uiKitIdentifier("UnifiedSessionRow.archivingIndicator")
                 } else if isDeleting {
                     HStack(spacing: 6) {
@@ -770,23 +775,39 @@ public struct UnifiedSessionRow: View, Equatable {
                         RenderServerSpinner(size: Self.busySpinnerSize)
                             .uiKitIdentifier("UnifiedSessionRow.deletingSpinner")
                     }
+                    .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
+                        dimensions[.trailing] - Self.busySpinnerSize / 2
+                    }
                     .uiKitIdentifier("UnifiedSessionRow.deletingIndicator")
                 } else {
                     // Keep the time text in layout while opening (invisible) so
                     // the trailing slot's width is unchanged when the spinner
                     // replaces it — otherwise the whole row reflows around the
-                    // narrower spinner as it appears. The spinner is centred
-                    // where the time was, on the trailing anchor.
-                    TrailingTimeOrOpeningSpinner(
-                        sessionStore: sessionStore,
-                        navigationStore: navigationStore,
-                        listVisibility: listVisibility,
-                        session: session,
-                        startedChatsPutAway: startedChatsPutAway,
-                        cachedLastActive: cachedLastActive,
-                        pendingAttentionCreatedAt: pendingAttentionCreatedAt,
-                        isOpening: isOpening
-                    )
+                    // narrower spinner as it appears. The spinner (and time)
+                    // stays centred on the trailing anchor even when an active
+                    // simulator icon sits immediately to its left.
+                    HStack(spacing: 4) {
+                        if let activeSimulator {
+                            Image(systemName: activeSimulator.sfSymbol)
+                                .font(.ripulIcon(.caption2))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityLabel(activeSimulator.accessibilityLabel)
+                                .uiKitIdentifier("UnifiedSessionRow.simulatorIndicator")
+                        }
+                        TrailingTimeOrOpeningSpinner(
+                            sessionStore: sessionStore,
+                            navigationStore: navigationStore,
+                            listVisibility: listVisibility,
+                            session: session,
+                            startedChatsPutAway: startedChatsPutAway,
+                            cachedLastActive: cachedLastActive,
+                            pendingAttentionCreatedAt: pendingAttentionCreatedAt,
+                            isOpening: isOpening
+                        )
+                        .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
+                            dimensions[HorizontalAlignment.center]
+                        }
+                    }
                 }
             }
             .singleLineSlot(
@@ -795,13 +816,6 @@ public struct UnifiedSessionRow: View, Equatable {
                 alignment: .trailing
             )
             .alignmentGuide(.sessionRowTitleLine) { $0[VerticalAlignment.center] }
-            // Archiving and removing put their spinner where the time was, on
-            // the trailing anchor; the words before it hang out to the leading side.
-            .alignmentGuide(.sessionRowTrailingAnchor) { dimensions in
-                isArchiving || isDeleting
-                    ? dimensions[.trailing] - Self.busySpinnerSize / 2
-                    : dimensions[HorizontalAlignment.center]
-            }
 
             RunningIndicatorSlot(
                 sessionStore: sessionStore,

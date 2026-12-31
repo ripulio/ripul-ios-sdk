@@ -153,14 +153,14 @@ struct CmsRotaTeamBlockView: View {
         let onBrand = runtime.theme.primaryContrast
 
         VStack(alignment: .leading, spacing: 14) {
-            if !text("heading").isEmpty { Text(text("heading")).font(.system(size: 22, weight: .heavy)) }
-            if !text("intro").isEmpty { Text(text("intro")).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary) }
+            if !text("heading").isEmpty { Text(text("heading")).font(runtime.theme.font(exactly: 22, weight: .heavy)) }
+            if !text("intro").isEmpty { Text(text("intro")).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
             HStack {
                 ForEach([("\(people.count)", "active"), ("\(people.filter(\.isSet).count)", "preferences set"),
                          ("\(offCodes.count)", "off this week"), ("\(requested.count)", "requests to decide")], id: \.1) { f in
                     VStack(spacing: 1) {
-                        Text(f.0).font(.system(size: 20, weight: .heavy))
-                        Text(f.1.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.5).multilineTextAlignment(.center).opacity(0.85)
+                        Text(f.0).font(runtime.theme.font(exactly: 20, weight: .heavy))
+                        Text(f.1.uppercased()).font(runtime.theme.font(exactly: 9, weight: .bold)).tracking(0.5).multilineTextAlignment(.center).opacity(0.85)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -186,7 +186,7 @@ struct CmsRotaTeamBlockView: View {
             if rows("teamQuerySlug") == nil {
                 ProgressView().frame(maxWidth: .infinity).padding(20)
             } else if shown.isEmpty {
-                Text("No one here.").font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary)
+                Text("No one here.").font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
             ForEach(shown) { p in
                 Button { open = p } label: { card(p, week: weeks[p.code], off: offCodes.contains(p.code)) }
@@ -212,17 +212,17 @@ struct CmsRotaTeamBlockView: View {
             CmsInitialsAvatar(name: p.name, headshot: p.headshot, size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(p.name).font(.system(size: 15.5, weight: .bold))
+                    Text(p.name).font(runtime.theme.font(exactly: 15.5, weight: .bold))
                     if off {
-                        Text("Off this week").font(.system(size: 11, weight: .bold)).foregroundColor(runtime.theme.warning)
+                        Text("Off this week").font(runtime.theme.font(exactly: 11, weight: .bold)).foregroundColor(runtime.theme.warning)
                             .padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(runtime.theme.warning.opacity(0.14)))
                     }
                 }
-                if !p.jobTitle.isEmpty { Text(p.jobTitle).font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary) }
+                if !p.jobTitle.isEmpty { Text(p.jobTitle).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
                 if chips.isEmpty {
-                    Text(p.isSet ? "Preferences set" : "No preferences yet").font(.system(size: 12.5)).foregroundColor(runtime.theme.textSecondary)
+                    Text(p.isSet ? "Preferences set" : "No preferences yet").font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                 } else {
-                    Text(chips.joined(separator: " · ")).font(.system(size: 12.5)).foregroundColor(runtime.theme.primary)
+                    Text(chips.joined(separator: " · ")).font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(runtime.theme.primary)
                 }
             }
             Spacer(minLength: 0)
@@ -396,9 +396,9 @@ private struct CmsRotaPersonEditor: View {
                 Section("Time off") {
                     ForEach(timeOff) { t in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(CmsRotaTeamBlockView.rangeLabel(t.from, t.to)) · \(kindLabel(t.kind))").font(.system(size: 15, weight: .semibold))
+                            Text("\(CmsRotaTeamBlockView.rangeLabel(t.from, t.to)) · \(kindLabel(t.kind))").font(runtime.theme.font(exactly: 15, weight: .semibold))
                             Text([t.status.capitalized, t.part == "all_day" ? "" : (t.part == "am" ? "Morning" : "Afternoon"), t.note].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary)
+                                .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                             if t.status == "requested" {
                                 HStack {
                                     Button("Approve") { Task { await decide(t, "approved") } }.buttonStyle(.borderedProminent)

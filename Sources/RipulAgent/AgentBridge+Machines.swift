@@ -394,6 +394,10 @@ extension AgentBridge {
     /// when something else made the list refresh.
     public static let remoteSessionsChangedNotification = Notification.Name("ripulRemoteSessionsChanged")
 
+    /// Posted (object: the bridge) when a Mac's active simulator leases change;
+    /// userInfo carries `roomId` and `simulatorsByChat` (`[chatKey: {platform, family, name?}]`).
+    public static let remoteSimulatorsChangedNotification = Notification.Name("ripulRemoteSimulatorsChanged")
+
     /// Outcome of scanning one Mac's remote sessions over the relay bridge.
     public struct RemoteSessionsScanAnswer: Sendable, Equatable {
         public let sessions: [RemoteSessionInfo]
@@ -716,7 +720,8 @@ extension AgentBridge {
                 startedBy: SessionStartedBy(wire: item["startedBy"]),
                 customTitle: item["customTitle"] as? String,
                 customTitleRenamedAt: item["customTitleRenamedAt"] as? Double,
-                aiTitle: item["aiTitle"] as? String
+                aiTitle: item["aiTitle"] as? String,
+                activeSimulator: SessionActiveSimulator(wire: item["activeSimulator"])
             )
         }
     }

@@ -161,6 +161,10 @@ final class SitePhraseTests: XCTestCase {
         XCTAssertEqual(item(#"{"card":{"id":"a","title":"{name}",\#(swipe)}}"#).title, "{name}", "which the page fills in")
         XCTAssertEqual(item(#"{"card":{"id":"a","title":"Shift timing",\#(swipe)}}"#).title, "Shift timing")
         XCTAssertEqual(item(#"{"card":{"id":"a",\#(swipe)}}"#).title, "Card 1")
+        // With nothing else on it, what its buttons say is all there is to call it by. Not where they go, and not with words of its own.
+        let buttons = #""buttons":[{"label":"Privacy policy","open":{"web":"{url}","title":"{name}"}},{"label":"Terms","run":"terms"}]"#
+        XCTAssertEqual(item(#"{"card":{"id":"a",\#(buttons)}}"#).title, "Privacy policy, Terms")
+        XCTAssertEqual(item(#"{"card":{"id":"a","body":"Read these",\#(buttons)}}"#).title, "Read these")
         XCTAssertEqual(item(#"{"card":{"id":"a","eyebrow":"Hours","title":"Shift timing"}}"#).title, "Shift timing", "not its small heading")
         XCTAssertEqual(item(#"{"card":{"id":"a","eyebrow":"Hours","body":"How long"}}"#).title, "Hours")
     }

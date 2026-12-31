@@ -16,21 +16,25 @@ struct CmsDurationTileFace: View {
     let theme: CmsPortalTheme
     let tint: Color
     let minimumHeight: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 2) {
-            Image(systemName: input.icon ?? "timer").font(.title3)
+            Image(systemName: input.icon ?? "timer").font(.system(size: 16, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
                 .accessibilityHidden(true)
-            Text(text).font(theme.lettered(.formAction, theme.font(.subheadline, weight: .medium)))
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.85)
-            if let detail {
-                Text(detail).font(theme.font(.caption)).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(spacing: 1) {
+                Text(text).font(theme.lettered(.formAction, theme.font(.subheadline, weight: .semibold)))
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.center).minimumScaleFactor(0.7)
+                if let detail {
+                    Text(detail).font(theme.font(.caption)).lineLimit(1).minimumScaleFactor(0.8).opacity(0.75)
+                }
             }
         }
         .foregroundStyle(tint)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
         .frame(maxWidth: .infinity, minHeight: minimumHeight)
-        .contentShape(Rectangle())
+        .contentShape(theme.tileShape)
     }
 }
 

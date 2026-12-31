@@ -35,11 +35,7 @@ struct SiteItemList {
             let own = items[index].objectValue ?? [:], isDoing = !Set(own.keys).isDisjoint(with: ["run", "open", "mutationSlug"]) && ["label", "title", "name", "text"].allSatisfy { own[$0] == nil }
             return (isDoing ? context.summary.of(items[index]) : nil) ?? SiteBlockCatalogue.Field.itemTitle(items[index], at: index, name: field.itemName)
         }
-        // A list goes by the cards it draws, as they are called on the phone, and by its own name while there are none.
-        return part.query.map { query in
-            let name = context.workspace.title(ofQuery: query)
-            return context.onPage.names(of: part) ?? name.prefix(1).uppercased() + name.dropFirst()
-        } ?? context.workspace.title(of: part, in: context.ref)
+        return context.workspace.name(of: part, in: context.ref, context.onPage)
     }
 
     func isOpen(_ index: Int) -> Bool { !arePicked && context.isOpen(place(index)) }

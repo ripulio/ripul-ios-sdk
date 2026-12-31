@@ -30,7 +30,7 @@ struct CmsTextBlockView: View {
             Text(content)
                 .modifier(CmsSiteTextModifier(style: style, fallbackSize: heading?.size ?? (element == "caption" ? 12 : 17),
                                               relativeTo: heading?.style ?? (element == "caption" ? .caption : .body),
-                                              colour: runtime.textColor(style.color), siteFamily: runtime.theme.fontFamily))
+                                              colour: runtime.textColor(style.color), theme: runtime.theme))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: align)
                 .accessibilityAddTraits(heading != nil ? .isHeader : [])
@@ -41,11 +41,9 @@ struct CmsTextBlockView: View {
             // heading's text style.
             let theme = runtime.theme
             let weight = theme.headingWeight ?? heading.weight
-            let font = theme.headingFontFamily
-                .map { Font.custom($0, size: heading.size, relativeTo: heading.style) }
-                ?? Font.system(heading.style)
+            let font = theme.headingFont(size: heading.size, weight: weight, relativeTo: heading.style) ?? Font.system(heading.style).weight(weight)
             Text(content)
-                .font(font.weight(weight))
+                .font(font)
                 .tracking(CGFloat(theme.headingLetterSpacing ?? 0) * heading.size)
                 .foregroundColor(typographyColor)
                 .multilineTextAlignment(textAlign)
@@ -134,13 +132,12 @@ struct CmsMarkdownBlockView: View {
                                                  linkColour: block.props.string("linkColor"), viewport: viewportWidth) {
                 // The site's text styles, as the web's MarkdownBlock lays them over its renderer.
                 Markdown(source)
-                    .markdownTheme(site.theme(colour: { runtime.color($0) }, fallback: runtime.theme.textPrimary, link: runtime.theme.part(.link),
-                                              family: runtime.theme.fontFamily, headingFamily: runtime.theme.headingFontFamily))
+                    .markdownTheme(site.theme(colour: { runtime.color($0) }, fallback: runtime.theme.textPrimary, link: runtime.theme.part(.link), fonts: runtime.theme))
                     .multilineTextAlignment(site.alignment)
                     .frame(maxWidth: .infinity, alignment: site.frameAlignment)
             } else {
                 Markdown(source)
-                    .modifier(CmsSiteMarkdownFamily(family: runtime.theme.fontFamily))
+                    .modifier(CmsSiteMarkdownFamily(face: runtime.theme.bodyFace))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -185,8 +182,7 @@ struct CmsImageBlockView: View {
                 let style = captionStyle
                 Text(caption)
                     .modifier(CmsSiteTextModifier(style: style, fallbackSize: 12, relativeTo: .caption,
-                                                  colour: runtime.color(style.color) ?? runtime.theme.textSecondary,
-                                                  siteFamily: runtime.theme.fontFamily))
+                                                  colour: runtime.color(style.color) ?? runtime.theme.textSecondary, theme: runtime.theme))
                     .frame(maxWidth: .infinity, alignment: style.align == "center" ? .center : style.align == "right" ? .trailing : .leading)
                     .padding(.top, 8)
             }
@@ -393,7 +389,7 @@ struct CmsSectionBlockView: View {
             }
             if !folded, !blockHidden, let footer {
                 Text(footer)
-                    .font(.ripul(.footnote))
+                    .font(runtime.theme.words(.footnote))
                     .foregroundStyle(.ripul(.textSecondary))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, isGroupedHeading ? 16 : 4)

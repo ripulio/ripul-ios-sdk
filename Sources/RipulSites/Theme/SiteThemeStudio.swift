@@ -2,6 +2,7 @@
 import Combine
 import Observation
 import SwiftUI
+import RipulCmsCore
 import RipulCmsUI
 
 /// The theme editor's own state: what is picked, how far a change to it reaches, and the changes made.
@@ -9,9 +10,9 @@ import RipulCmsUI
 /// Every change goes through `SiteEditor`, so it shares the site's one draft and one undo.
 @MainActor @Observable
 final class SiteThemeStudio {
-    /// Something picked: one of the things the theme colours, or one of its colours.
+    /// Something picked: one of the things the theme colours, one of its colours, or one of its fonts.
     enum Pick: Hashable, Sendable {
-        case item(String), colour(String)
+        case item(String), colour(String), font(String)
     }
 
     /// What a change is made to: the thing picked alone, or the colour it has, wherever that is used.
@@ -24,6 +25,12 @@ final class SiteThemeStudio {
     private(set) var listed = SiteThemeMap(theme: nil)
     /// The row of what is picked, by the name it has there.
     private(set) var pickedRow: Pick?
+    /// The theme's fonts, and what each is on every device.
+    private(set) var fonts = SiteThemeFonts(theme: nil)
+    /// Whose version of the theme the phone in hand shows.
+    private(set) var platform = CmsThemePlatform.ios
+    /// Which of the theme's fonts another is being chosen for, by its name, and where.
+    private(set) var choosing: (name: String, platform: CmsThemePlatform)?
     /// Where the site names each. Nil until it has been read.
     private(set) var uses: SiteThemeUses?
     private(set) var isDark = false
@@ -47,6 +54,8 @@ final class SiteThemeStudio {
     private(set) var missed: Missed?
     struct Missed: Equatable { let block: SiteBlockRef? }
     private(set) var reach = Reach.item { didSet { if reach != oldValue { aim = nil; onShow() } } }
+    /// The panel is about something: one of the theme's things, or one that was tapped and isn't.
+    var hasPicked: Bool { pickedRow != nil || missed != nil }
     /// The thing picked as it was then, which both choices are about whatever has been done to it since. Nil for a colour.
     private(set) var scope: SiteThemeReach?
     /// The colour picked in the list, as it was then.
@@ -57,7 +66,7 @@ final class SiteThemeStudio {
     private(set) var seen: Seen?
 
     /// What is up over the panel.
-    enum Sheet: String, Identifiable { case versions, changes; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case versions, changes, fonts; var id: String { rawValue } }
     var sheet: Sheet?
 
     /// A tag beside each thing on the phones says what its colour is called. It stays as it was left.
@@ -103,6 +112,10 @@ final class SiteThemeStudio {
     @ObservationIgnored private var trying: Task<Void, Never>?
     @ObservationIgnored private var wanted: (turn: Int, theme: CmsJSON?) = (0, nil)
     @ObservationIgnored private var isEditing = false
+    /// What an author said of a font for a platform, and the usual font it was said beside, by `brand@android`.
+    @ObservationIgnored private var beside: [String: (said: CmsFontThere, usual: String)] = [:]
+    /// A phone that shows another platform's version while that is looked at, and whose it showed before.
+    @ObservationIgnored private var lent: (phone: SitePhone, platform: CmsThemePlatform)?
     /// The items that had the picked colour directly, to find it by when an undo gives it another value.
     @ObservationIgnored private var holders: [String] = []
 
@@ -126,14 +139,21 @@ final class SiteThemeStudio {
     func sleep() {
         settle()
         hold(false)
+        seeAsBefore()
         watching = []
         reading?.cancel()
         comparing?.cancel()
         (lit, under, isAdjusting) = (nil, nil, false)
     }
 
-    /// Light or dark, as the phone in hand is drawn.
+    /// Light or dark, and whose version of the theme, as the phone in hand is drawn.
     func seeMode() {
+        if let lent, lent.phone !== workspace?.active { seeAsBefore() }
+        if let phone = workspace?.active, phone.platform != platform {
+            // Chosen on the phone itself, and to stay.
+            platform = phone.platform
+            lent = nil
+        }
         let dark = workspace?.active?.places.runtime?.theme.isDark ?? false
         guard dark != isDark else { return }
         isDark = dark
@@ -151,6 +171,8 @@ final class SiteThemeStudio {
             if !isEditing { (aim, mixed) = (nil, nil); _ = onMix(nil) }  // an undo, or someone else's change
             let letters = map.letters
             map = SiteThemeMap(theme: theme, dark: isDark)
+            fonts = SiteThemeFonts(theme: theme)
+            remember(fonts)
             keepPick()
             if !isEditing { keepScope(theme) }
             list()
@@ -168,6 +190,7 @@ final class SiteThemeStudio {
     private func keepPick() {
         switch pick {
         case .item(let id) where map.item(id) == nil: pick = nil
+        case .font(let name) where fonts.font(name) == nil: pick = nil
         case .colour(let id) where map.colour(id) == nil: pick = holders.lazy.compactMap { [map] in map.colour(of: $0) }.first.map { Pick.colour($0.id) }
         default: break
         }
@@ -215,6 +238,8 @@ final class SiteThemeStudio {
         let theme = Self.theme(of: site)
         guard editor.draft == nil, !editor.canUndo, live != theme || before != theme else { return }
         (live, before) = (theme, theme)
+        beside = [:]
+        remember(SiteThemeFonts(theme: theme))
         compareSoon()
     }
 
@@ -230,6 +255,9 @@ final class SiteThemeStudio {
             if start == nil || draft?.isBehind == true { now = (try? await editor.live()) ?? start }
             guard let now, let self, editor.draft?.id == draft?.id else { return }
             (live, before) = (Self.theme(of: now), Self.theme(of: start ?? now))
+            beside = [:]
+            remember(SiteThemeFonts(theme: before))
+            remember(fonts)
             compareSoon()
         }
     }
@@ -251,7 +279,8 @@ final class SiteThemeStudio {
                 case .colour(let name, _, _): return name
                 case .link(let item, _, _), .lettering(let item, _, _): return item.id
                 case .added(let name, let item), .removed(let name, let item): return item?.id ?? name
-                case .other: return nil
+                case .font, .fontOn: return change.id
+                case .designed, .other: return nil
                 }
             })
         }
@@ -261,6 +290,7 @@ final class SiteThemeStudio {
 
     func take(_ pick: Pick?, behind: [String] = []) {
         settle()
+        if case .font = pick {} else { seeAsBefore() }
         self.pick = pick
         self.behind = behind
         (missed, aim, lit, holders, seen) = (nil, nil, nil, [], nil)
@@ -279,6 +309,8 @@ final class SiteThemeStudio {
     }
 
     func light(_ pick: Pick?) {
+        // A font is in all the words there are.
+        if case .font = pick { return }
         guard lit != pick else { return }
         lit = pick
         onShow()
@@ -304,7 +336,7 @@ final class SiteThemeStudio {
     func ids(of pick: Pick?) -> Set<String> {
         switch pick {
         case .item(let id), .colour(let id): return Set(map.changes(with: id).map(\.id))
-        case nil: return []
+        case .font, nil: return []
         }
     }
 
@@ -312,6 +344,7 @@ final class SiteThemeStudio {
         switch pick {
         case .item(let id): return map.item(id)?.title ?? id
         case .colour(let id): return map.colour(id)?.title ?? id
+        case .font(let name): return SiteThemeFonts.title(name)
         }
     }
 
@@ -319,6 +352,7 @@ final class SiteThemeStudio {
         switch pick {
         case .item(let id): return map.css(of: id)
         case .colour(let id): return map.colour(id)?.css
+        case .font: return nil
         }
     }
 
@@ -327,7 +361,7 @@ final class SiteThemeStudio {
         switch pick {
         case .item(let id): return map.colour(of: id)
         case .colour(let id): return map.colour(id)
-        case nil: return nil
+        case .font, nil: return nil
         }
     }
 
@@ -356,7 +390,7 @@ final class SiteThemeStudio {
             colour.map { colour in colour.name.map(Aim.named) ?? .items(colour.followers.map(\.item.id)) }
         }
         switch pick {
-        case nil: return nil
+        case .font, nil: return nil
         case .colour(let id): return whole(map.colour(id))
         case .item(let id):
             guard let item = map.item(id) else { return nil }
@@ -457,8 +491,7 @@ final class SiteThemeStudio {
                 @MainActor func wear(_ phone: SitePhone) {
                     worn[phone.id] = turn
                     guard let runtime = phone.places.runtime else { return }
-                    runtime.themeConfig = config
-                    runtime.rebuildTheme()
+                    runtime.useTheme(config)
                 }
                 let active = workspace.active?.id, late = workspace.phones.filter { worn[$0.id] != turn }
                 if late.isEmpty { break }
@@ -546,7 +579,7 @@ final class SiteThemeStudio {
     func letter(size: Double? = nil, weight: String? = nil) {
         settle()
         guard let id = lettered, let now = map.item(id) else { return }
-        let next = CmsLettering(size: size ?? now.lettering?.size, weight: weight ?? now.lettering?.weight)
+        let next = CmsLettering(size: size ?? now.lettering?.size, weight: weight ?? now.lettering?.weight, font: now.lettering?.font)
         edit("Change the \(size == nil ? "Weight" : "Size") of \(now.title)", field: "\(size == nil ? "weight" : "size")/\(id)") { $0.letter(id, next) }
     }
 
@@ -554,8 +587,106 @@ final class SiteThemeStudio {
     func unletter() {
         settle()
         guard let id = lettered else { return }
-        edit("Reset the Size of \(title(of: .item(id)))") { $0.letter(id, CmsLettering()) }
+        let font = map.item(id)?.lettering?.font
+        edit("Reset the Size of \(title(of: .item(id)))") { $0.letter(id, CmsLettering(font: font)) }
     }
+
+    // MARK: - Fonts
+
+    /// The one of the theme's fonts that is picked.
+    var font: SiteThemeFonts.Font? {
+        guard case .font(let name) = pick else { return nil }
+        return fonts.font(name)
+    }
+    /// The font what is said of the name for a platform was chosen beside, where that is another by now.
+    func madeFor(_ name: String, on platform: CmsThemePlatform) -> String? {
+        guard let was = beside["\(name)@\(platform.rawValue)"], was.said == fonts.read.written(name, on: platform), let usual = fonts.usual(name), !CmsThemeFonts.same(was.usual, usual) else { return nil }
+        return was.usual
+    }
+
+    private func remember(_ fonts: SiteThemeFonts) {
+        for font in fonts.all { for platform in CmsThemePlatform.allCases {
+            let key = "\(font.name)@\(platform.rawValue)"
+            guard let said = fonts.read.written(font.name, on: platform), let usual = font.usual else { continue }
+            if beside[key]?.said != said { beside[key] = (said, usual) }
+        } }
+    }
+
+    /// The fonts the site has files of its own for.
+    var ownFonts: [String] { editor.document.ownFonts }
+    func files(of font: String) -> [String: String]? { fonts.read.hasOwnFiles(of: font) ? fonts.read.files(of: font) : nil }
+
+    /// Have the phone in hand show the theme as another platform has it, for as long as fonts are looked at.
+    func see(_ platform: CmsThemePlatform) {
+        guard let phone = workspace?.active, phone.platform != platform else { return }
+        if lent?.phone !== phone { seeAsBefore(); lent = (phone, phone.platform) }
+        self.platform = platform
+        phone.platform = platform
+    }
+
+    private func seeAsBefore() {
+        guard let lent else { return }
+        self.lent = nil
+        lent.phone.platform = lent.platform
+        platform = workspace?.active?.platform ?? .ios
+    }
+
+    /// Bring up the fonts there are, for one of the theme's on a platform.
+    func choose(for name: String, on platform: CmsThemePlatform) {
+        see(platform)
+        choosing = (name, platform)
+        sheet = .fonts
+    }
+
+    /// Have the name be another font there: the usual one where the site is designed, or what it is on that platform alone.
+    func use(font family: String) {
+        guard let (name, platform) = choosing else { return }
+        settle()
+        let title = SiteThemeFonts.title(name)
+        if platform == fonts.read.home {
+            edit("Change \(title)") { $0.useFont(family, for: name) }
+        } else {
+            // Where some have the usual font they keep it, until somebody says it is for everybody.
+            let isForOthers = fonts.isOnSome(name, on: platform) && fonts.read.found(name, on: platform).isForOthers, usual = fonts.usual(name)
+            let names = isForOthers && usual.map { !CmsThemeFonts.same($0, family) } == true ? [usual!, family] : [family]
+            edit("Change \(title) on \(SiteThemeFonts.inside(platform))") { $0.say(CmsFontThere(names: names), of: name, on: platform) }
+        }
+    }
+
+    /// Have it be whatever another of the theme's fonts is.
+    func follow(font other: String) {
+        guard let name = choosing?.name ?? font?.name else { return }
+        settle()
+        edit("Have \(SiteThemeFonts.title(name)) Follow \(SiteThemeFonts.title(other))") { $0.followFont(name, other) }
+    }
+
+    /// Draw it larger or smaller there, against how large the usual font is.
+    func size(_ size: Double, on platform: CmsThemePlatform) {
+        guard let name = font?.name, CmsFontThere.sizes.contains(size) else { return }
+        let names = there(name, platform)
+        edit("Change the Size of \(SiteThemeFonts.title(name)) on \(SiteThemeFonts.inside(platform))", field: "font/\(platform.rawValue)/\(name)") { $0.say(CmsFontThere(names: names, size: size), of: name, on: platform) }
+    }
+
+    /// Have it for everybody on the web, or only where a device lacks the usual font.
+    func forAll(_ isForAll: Bool, on platform: CmsThemePlatform) {
+        guard let name = font?.name, let usual = fonts.usual(name), let family = fonts.read.found(name, on: platform).family else { return }
+        let size = fonts.read.found(name, on: platform).size
+        edit(isForAll ? "Use \(family) for Everybody" : "Use \(usual) Where It Is") { $0.say(CmsFontThere(names: isForAll ? [family] : [usual, family], size: size == 1 ? nil : size), of: name, on: platform) }
+    }
+
+    /// The fonts it is there now, to say them with something else.
+    private func there(_ name: String, _ platform: CmsThemePlatform) -> [String] {
+        let found = fonts.read.found(name, on: platform)
+        return fonts.read.written(name, on: platform).flatMap { $0.names.isEmpty ? nil : $0.names } ?? (found.isForOthers ? [fonts.usual(name), found.family] : [found.family]).compactMap(\.self)
+    }
+
+    /// Have the one that is chosen for it again.
+    func forget(on platform: CmsThemePlatform) {
+        guard let name = font?.name else { return }
+        edit("Reset \(SiteThemeFonts.title(name)) on \(SiteThemeFonts.inside(platform))") { $0.say(nil, of: name, on: platform) }
+    }
+
+    func design(on platform: CmsThemePlatform) { edit("Design on \(SiteThemeFonts.inside(platform))") { $0.design(on: platform) } }
 
     func leaveToCMS() {
         settle()
@@ -581,6 +712,8 @@ final class SiteThemeStudio {
             let theme = change.undone(live: before, draft: site.themeJSON)
             guard theme != site.themeJSON else { return false }
             site.set(["theme"], to: theme)
+            // A name made on a page is on that page too.
+            if case .added(let name, let item?) = change.what, item.kind == .own { site.replaceOwn(name, with: item.link) }
             return true
         }
     }
@@ -706,7 +839,7 @@ final class SiteThemeStudio {
         case .link(let item, _, _): return (was.css(of: item.id), map.css(of: item.id))
         case .added(let name, let item): return (nil, item.map { map.css(of: $0.id) } ?? map.colour(name)?.css)
         case .removed(let name, let item): return (item.map { was.css(of: $0.id) } ?? was.colour(name)?.css, nil)
-        case .lettering, .other: return (nil, nil)
+        case .lettering, .font, .fontOn, .designed, .other: return (nil, nil)
         }
     }
 
@@ -715,12 +848,28 @@ final class SiteThemeStudio {
 
     /// One change alone, on the live theme, before and after. Nil when no open phone shows it.
     func pictures(of change: SiteThemeChange) async -> BeforeAndAfter? {
+        if change.isOfFonts { return await picturesOfFonts(change) }
         guard let live, let seen = find(Set(change.changes), change.mode), let first = seen.pieces.filter({ $0.frame.height < 200 }).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) ?? seen.pieces.first,
               let before = await Self.config(live), let after = await Self.config(change.alone(live: live, draft: editor.document.themeJSON)) else { return nil }
         let pictures = SiteThemeCamera.pictures(of: seen.phone, wearing: [before, after])
         guard pictures.count == 2 else { return nil }
         let size = seen.phone.size, height = min(size.height, size.width * 0.6)
         let part = CGRect(x: 0, y: min(max(first.frame.midY - height / 2, 0), size.height - height), width: size.width, height: height)
+        let cut = pictures.map { picture -> UIImage in
+            let pixels = part.applying(CGAffineTransform(scaleX: picture.scale, y: picture.scale)).integral
+            return picture.cgImage?.cropping(to: pixels).map { UIImage(cgImage: $0, scale: picture.scale, orientation: .up) } ?? picture
+        }
+        return BeforeAndAfter(before: cut[0], after: cut[1])
+    }
+
+    /// A font is in all of a page's words: the top of the one in hand, as the platform it is changed for has it.
+    private func picturesOfFonts(_ change: SiteThemeChange) async -> BeforeAndAfter? {
+        guard let live, let phone = workspace?.active, let before = await Self.config(live), let after = await Self.config(change.alone(live: live, draft: editor.document.themeJSON)) else { return nil }
+        let platform = change.platform ?? phone.platform
+        for config in [before, after] { await config.fontsAreHere(on: platform) }
+        let pictures = SiteThemeCamera.pictures(of: phone, wearing: [before, after], as: platform)
+        guard pictures.count == 2 else { return nil }
+        let size = phone.size, height = min(size.height, size.width * 0.72), part = CGRect(x: 0, y: min(max(0, phone.setup.insets.top - 6), size.height - height), width: size.width, height: height)
         let cut = pictures.map { picture -> UIImage in
             let pixels = part.applying(CGAffineTransform(scaleX: picture.scale, y: picture.scale)).integral
             return picture.cgImage?.cropping(to: pixels).map { UIImage(cgImage: $0, scale: picture.scale, orientation: .up) } ?? picture

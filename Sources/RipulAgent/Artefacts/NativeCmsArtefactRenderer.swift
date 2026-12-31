@@ -65,16 +65,14 @@
     var sizeChanged: (() -> Void)?
 
     func openArtefact() {
-      guard let snapshot else {
+      guard let snapshot, !snapshot.artefactId.isEmpty else {
         event?(["action": "open"])
         return
       }
-      let encoded = snapshot.artefactId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? snapshot.artefactId
-      if let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)"),
-         RipulSecureConnection.open(url) {
-        return
-      }
-      event?(["action": "open"])
+      NotificationCenter.default.post(
+        name: .ripulOpenAppURL,
+        object: RipulArtefactLink(artefactId: snapshot.artefactId).openArtefactURL
+      )
     }
   }
 

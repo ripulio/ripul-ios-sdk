@@ -762,6 +762,12 @@ public final class RipulSessionListModel {
         ) { [weak self] note in
             MainActor.assumeIsolated { self?.remoteSessionsChanged(note.userInfo ?? [:]) }
         })
+        lifecycleObservers.append(NotificationCenter.default.addObserver( // perf-ok: event-driven push observer for host simulator lease updates
+            forName: AgentBridge.remoteSimulatorsChangedNotification,
+            object: bridge, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated { self?.remoteSimulatorsChanged(note.userInfo ?? [:]) }
+        })
         lifecycleObservers.append(NotificationCenter.default.addObserver(
             forName: .ripulHostAccountsChanged, object: bridge, queue: .main
         ) { [weak self] note in
@@ -857,6 +863,21 @@ public final class RipulSessionListModel {
         scheduleDirtyMachines()
     }
 
+    private func remoteSimulatorsChanged(_ event: [AnyHashable: Any]) {
+        guard let roomId = event["roomId"] as? String,
+              let machine = machines.first(where: { $0.roomId == roomId }),
+              var rows = remoteSessionsByMachineId[machine.machineId] else {
+            return
+        }
+        let rawMap = event["simulatorsByChat"] as? [String: Any] ?? [:]
+        guard SessionActiveSimulator.apply(wireMap: rawMap, to: &rows) else { return }
+        remoteSessionsByMachineId[machine.machineId] = rows
+        ChatSlideProbe.afterSlide("sessionModel.remoteSimulatorsRebuild") { [weak self] in
+            self?.reflowRemoteSessions()
+            self?.rebuildUnifiedSessions()
+        }
+    }
+
     private static func patching(_ row: RemoteSessionInfo, patch: [String: Any]) -> RemoteSessionInfo {
         var custom = row.customTitle
         var renamedAt = row.customTitleRenamedAt
@@ -879,6 +900,7 @@ public final class RipulSessionListModel {
             hostChatId: row.hostChatId, machineId: row.machineId)
         next.teamVisibility = row.teamVisibility; next.creatorUserId = row.creatorUserId; next.startedBy = row.startedBy
         next.customTitle = custom; next.customTitleRenamedAt = renamedAt; next.aiTitle = auto
+        next.activeSimulator = row.activeSimulator
         return next
     }
 

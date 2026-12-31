@@ -100,7 +100,7 @@ struct CmsStepProgressBlockView: View {
         let label = current < steps.count ? steps[current].label : ""
         return VStack(alignment: .leading, spacing: 6) {
             Text("Step \(current + 1) of \(steps.count)\(label.isEmpty ? "" : " · \(label)")")
-                .font(.caption.weight(.bold))
+                .font(runtime.theme.font(.caption, weight: .bold))
                 .foregroundColor(runtime.theme.textSecondary)
             ProgressView(value: steps.isEmpty ? 0 : Double(current + 1), total: Double(max(steps.count, 1)))
                 .progressViewStyle(.linear)
@@ -145,7 +145,7 @@ struct CmsStepProgressBlockView: View {
                     runtime.navigate(toPage: step.pageSlug)
                 } label: {
                     Text("\(numbered ? "\(index + 1). " : "")\(step.label)")
-                        .font(.caption.weight(.bold))
+                        .font(runtime.theme.font(.caption, weight: .bold))
                         .lineLimit(1)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)

@@ -164,6 +164,10 @@ struct CmsMastheadBars: ViewModifier {
 /// title big and its subtitle muted, leading or centred, at least the style's
 /// height, with the style's padding at the sides and under the text.
 struct CmsMastheadBand: View {
+    #if os(iOS)
+    @Environment(\.cmsTopChrome) private var topChrome
+    @Environment(\.layoutDirection) private var direction
+    #endif
     let style: CmsMasthead.Style
     let theme: CmsPortalTheme
     let title: String?
@@ -216,6 +220,9 @@ struct CmsMastheadBand: View {
     }
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// The arrow's button is 44 points wide, and its picture 16 of them, in the middle.
+    static let arrowInset: CGFloat = 14
+
     private var joined: Bool {
         #if os(iOS)
         leadingBack != nil
@@ -224,10 +231,46 @@ struct CmsMastheadBand: View {
         #endif
     }
 
+    /// What is above the app's own arrow with the title beside it, and what the clock takes of that row's ends. The row stands the
+    /// style's padding under the status bar, as it does over what follows. An iPhone Duo held open has the clock in a corner, and
+    /// keeps a strip of 82 points clear for it: iOS puts its own bar in the strip, beside the clock, and so does this. Under the
+    /// strip, the header was as much taller (Peter, 31 December 2026).
+    private var ownRow: (top: CGFloat, leading: CGFloat, trailing: CGFloat) {
+        #if os(iOS)
+        guard isAtTop, let status = topChrome.statusBar else { return (topInset, 0, 0) }
+        // A shut iPhone Duo has its clock down the side and nothing over a page, yet counts two points of a status bar.
+        guard topChrome.top < topChrome.safeTop else { return (status, 0, 0) }
+        let sides = topChrome.horizontal(for: direction)
+        return (status, sides.leading, sides.trailing)
+        #else
+        return (topInset, 0, 0)
+        #endif
+    }
+
+    #if os(iOS)
+    /// The band starts at the top of the window: what is kept clear over a page there is the window's own, with the system's bar in it or
+    /// not, and on a sheet it is less. Told from that and not from where the band is seen: that is known a frame after it is first drawn,
+    /// and a page kept the height its header had in that frame (31 December 2026).
+    private var isAtTop: Bool { topInset >= topChrome.safeTop - 1 }
+    #endif
+
+    /// Where the title stands when the style says how far from the top of the screen: never under the status bar's own words, nor at
+    /// the largest text sizes, which need the room.
+    private var fixedTop: CGFloat? {
+        #if os(iOS)
+        guard let from = style.contentTop, sharesNavigationRow, style.centred, !typeSize.isAccessibilitySize,
+              isAtTop, let status = topChrome.statusBar else { return nil }
+        return max(CGFloat(from), status + 8)
+        #else
+        return nil
+        #endif
+    }
+
     @ViewBuilder private var leadingRow: some View {
         #if os(iOS)
         if let leadingBack {
-            HStack(spacing: 6) {
+            // The arrow's picture starts at the style's padding, and the title 42 points on from there.
+            HStack(spacing: 12) {
                 leadingBack.foregroundStyle(theme.color(role: style.text))
                 titleRow
             }
@@ -249,14 +292,16 @@ struct CmsMastheadBand: View {
         if useBar && style.barTitleLeading {
             // Keep the full width of the band. Centre both lines as one unit in
             // the same 44pt control row as Back. Newer bars leave space below it.
-            let bar = CmsMasthead.backRowInset
+            let bar = CmsMasthead.backRowInset, own = joined ? ownRow : nil
             VStack(spacing: 8) {
-                leadingRow
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: 44, alignment: .center)
-                    .padding(.leading, joined ? 18 : 68)
-                    .padding(.trailing, max(trailingInset, style.padding) + (trailingInBar ? 48 : 0))
+                CmsLendingRow(height: 44, lent: own == nil ? 0 : max(0, style.padding - 10)) {
+                    leadingRow
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: 44, alignment: .center)
+                }
+                    .padding(.leading, own.map { max(0, style.padding - Self.arrowInset) + $0.leading } ?? 68)
+                    .padding(.trailing, max(trailingInset, style.padding) + (trailingInBar ? 48 : 0) + (own?.trailing ?? 0))
                 bodySlot?.padding(.horizontal, style.padding)
             }
                 .toolbar {
@@ -265,8 +310,8 @@ struct CmsMastheadBand: View {
                         ToolbarItem(placement: .primaryAction) { trailingSlot.fixedSize(horizontal: true, vertical: false) }
                     }
                 }
-                .padding(.top, joined ? topInset + 8 : max(0, topInset - bar))
-                .padding(.bottom, style.padding + extraBottom + (bar - 44) + 8)
+                .padding(.top, own.map { $0.top + style.padding } ?? max(0, topInset - bar))
+                .padding(.bottom, style.padding + extraBottom + (own == nil ? (bar - 44) + 8 : 0))
                 .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
         } else if useBar {
@@ -295,8 +340,8 @@ struct CmsMastheadBand: View {
                 bodySlot
             }
                 .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.centred ? .center : .leading)
-                .padding(.horizontal, shared > 0 ? max(64, style.padding) : style.padding)
-                .padding(.top, topInset - shared + (style.centred ? 0 : style.padding))
+                .padding(.horizontal, shared > 0 || fixedTop != nil ? max(64, style.padding) : style.padding)
+                .padding(.top, fixedTop ?? topInset - shared + (style.centred ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
                 .background(CmsMastheadFill(style: style, theme: theme).cmsToScreenSides(bleeds))
                 .cmsInspectorID("Cms.masthead")
@@ -315,13 +360,14 @@ struct CmsMastheadBand: View {
         let text = theme.color(role: style.text)
         let titleText = Self.fill(title)
         let subtitleText = Self.fill(subtitle)
-        let maxBarSize = subtitleText.isEmpty ? 30.0 : 24.0
-        return VStack(alignment: style.centred ? .center : .leading, spacing: useBar ? 1 : 4) {
+        // The system's bar has room for so much. A row of the app's own has the style's sizes, less where there are two lines on it.
+        let maxBarSize = subtitleText.isEmpty ? (joined ? style.titleSize : 30) : joined ? 26 : 24
+        return VStack(alignment: style.centred ? .center : .leading, spacing: useBar ? 1 : fixedTop == nil ? 4 : 0) {
             if !titleText.isEmpty {
                 Text(titleText)
                     // Large already: it grows with the text size as the system's own large titles do, not as body text.
-                    .font(theme.font(size: useBar ? min(maxBarSize, style.titleSize) : style.titleSize,
-                                     weight: Self.weight(style.titleWeight), relativeTo: .largeTitle))
+                    .font(theme.titleFont(size: useBar ? min(maxBarSize, style.titleSize) : style.titleSize,
+                                          weight: Self.weight(style.titleWeight), relativeTo: .largeTitle))
                     .foregroundStyle(text)
                     .multilineTextAlignment(style.centred ? .center : .leading)
                     // At accessibility sizes the title moves below the bar, so
@@ -333,7 +379,7 @@ struct CmsMastheadBand: View {
             }
             if !subtitleText.isEmpty {
                 Text(subtitleText)
-                    .font(theme.font(size: useBar ? min(14, style.subtitleSize) : style.subtitleSize, weight: .regular))
+                    .font(theme.font(size: useBar ? min(joined ? 15 : 14, style.subtitleSize) : style.subtitleSize, weight: .regular))
                     .foregroundStyle(text.opacity(style.subtitleOpacity))
                     .multilineTextAlignment(style.centred ? .center : .leading)
                     .lineLimit(useBar ? 1 : nil)
@@ -613,8 +659,7 @@ private struct CmsRoundingSettingView: View {
         .padding(.vertical, 20)
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.paper).shadow(color: .black.opacity(0.08), radius: 10, y: 5) }
         // The account's own choice may come after the page has.
         .onReceive(runtime.queriesDidChange) { if $0 == kept?.query, saving == nil { show() } }
         .cmsInspectorID("Cms.deviceSetting.rounding")
@@ -752,14 +797,43 @@ public struct CmsFormPresentationSetting: View {
 }
 
 /// A masthead style's fill: a palette role, or the theme's brand gradient.
+/// A row of one height, whose words may be taller by as much as the space under it lends them: a title and the line under it fit
+/// where a title by itself does, so a site's pages have headers of one height.
+private struct CmsLendingRow: Layout {
+    let height: CGFloat
+    let lent: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let size = subviews.first?.sizeThatFits(proposal) else { return .zero }
+        return CGSize(width: size.width, height: max(height, size.height - lent))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
 struct CmsMastheadFill: View {
     let style: CmsMasthead.Style
     let theme: CmsPortalTheme
 
     var body: some View {
-        if let role = style.fill { theme.color(role: role) } else { theme.gradient }
+        if let role = style.fill {
+            if let run = theme.run(role.rawValue) { Rectangle().fill(CmsPortalTheme.fill(theme.color(role: role), to: run)) } else { theme.color(role: role) }
+        } else if theme.gradientCorners {
+            // scroll-ok: one behind a page, whose size a gradient from corner to corner is worked out from; it doesn't scroll
+            GeometryReader { Rectangle().fill(theme.gradient(across: $0.size)) }
+        } else { theme.gradient }
     }
 }
+
+#if os(iOS)
+extension EnvironmentValues {
+    /// Where a bar of the app's own stands at the top of its window, and what of it the clock takes. `CmsAppView` reads it once for
+    /// all its pages, so that one that slides in has it from its first frame.
+    @Entry var cmsTopChrome = WindowTopChromeClearance()
+}
+#endif
 
 private struct CmsScrollsOverKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
@@ -851,7 +925,7 @@ struct CmsMastheadChrome: ViewModifier {
                     }
                     .ignoresSafeArea(edges: .top)
                 }
-                .background((pageFill ?? theme.color(role: .background)).ignoresSafeArea())
+                .background((pageFill ?? theme.groupedGround).ignoresSafeArea())
             }
             // What scrolls up goes under the band's colour at the status and
             // navigation bars, never under the bars uncovered.
@@ -912,7 +986,8 @@ private struct CmsHostMasthead: ViewModifier {
                                         title: title, subtitle: subtitle,
                                         under: how.under, rounded: how.rounded,
                                         cutInset: cards ? 16 : CmsMastheadChrome.formInset,
-                                        cutRadius: cards ? (listStyle?.cornerRadius ?? 10) : CmsMastheadChrome.formRadius))
+                                        cutRadius: cards ? (listStyle?.cornerRadius ?? 10) : CmsMastheadChrome.formRadius,
+                                        pageFill: cards ? listStyle?.pageBackground : nil))
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif

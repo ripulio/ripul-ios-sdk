@@ -30,6 +30,8 @@ protocol SiteTool: AnyObject {
     func appeared(_ phone: SitePhone, in workspace: SiteWorkspace)
     /// Something on a phone's page came, went, or was laid out again.
     func moved(_ phone: SitePhone, in workspace: SiteWorkspace)
+    /// Something is picked, for its panel to be about. While nothing is, a panel with two sides (`siteTurnsOver`) has the list.
+    func hasPicked(_ workspace: SiteWorkspace) -> Bool
     /// The iPhone's panel was closed by the person.
     func closedPanel(_ workspace: SiteWorkspace)
     /// Its panel has a larger size of its own, where things explain themselves. Pulled up, it goes to that one.
@@ -75,10 +77,13 @@ final class SiteBlocksTool: SiteTool {
     func panel(_ workspace: SiteWorkspace) -> AnyView { AnyView(SiteInspector(workspace: workspace)) }
 
     func ended(_ workspace: SiteWorkspace) { workspace.editor.selection = nil }
+    func hasPicked(_ workspace: SiteWorkspace) -> Bool { workspace.editor.selection != nil }
     func closedPanel(_ workspace: SiteWorkspace) { workspace.editor.selection = nil }
 
     func tapped(_ point: CGPoint, on phone: SitePhone, in workspace: SiteWorkspace) {
         workspace.pick(at: point, on: phone)
+        // Its settings are what a tap on something is for, whichever side the panel is on.
+        workspace.showsOutline = false
         if workspace.editor.selection == nil, workspace.editor.document.isEmpty(phone.pageId) { workspace.adds = SiteAddition(place: nil, index: nil) }
     }
 }

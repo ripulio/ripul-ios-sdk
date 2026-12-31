@@ -1479,6 +1479,7 @@ public final class RipulAgentsListCmsAdapter: ObservableObject {
         var activeToolIcon: String
         var activeToolMaterial: String
         var activeToolKey: String
+        var activeSimulator: SessionActiveSimulator?
         var isGroupChat: Bool
         var isTeamShared: Bool
         var isOpening: Bool
@@ -1694,6 +1695,7 @@ public final class RipulAgentsListCmsAdapter: ObservableObject {
         let activeToolIcon = activeTool.map { ToolIconMap.symbol(for: $0.toolNameForIcon) } ?? ""
         let activeToolMaterial = activeTool.map { ToolIconMap.material(for: $0.toolNameForIcon) } ?? ""
         let activeToolKey = activeTool?.toolIconKey ?? ""
+        let activeSimulator = session.activeSimulator ?? putAway.lazy.compactMap(\.activeSimulator).first
 
         let isOpening = inputs.model.openingUnifiedSessionId == session.id
         let isArchiving = inputs.model.archivingUnifiedSessionId == session.id
@@ -1772,6 +1774,7 @@ public final class RipulAgentsListCmsAdapter: ObservableObject {
             activeToolIcon: activeToolIcon,
             activeToolMaterial: activeToolMaterial,
             activeToolKey: activeToolKey,
+            activeSimulator: activeSimulator,
             isGroupChat: groupFlag,
             isTeamShared: isTeamShared,
             isOpening: isOpening,
@@ -1849,6 +1852,15 @@ public final class RipulAgentsListCmsAdapter: ObservableObject {
         }
 
         var trailingIcons: [CmsJSON] = []
+        if let activeSimulator {
+            trailingIcons.append(.object([
+                "icon": .string(activeSimulator.sfSymbol),
+                "material": .string(activeSimulator.materialIcon),
+                "color": .string("accent"),
+                "label": .string(activeSimulator.accessibilityLabel),
+                "placement": .string("beforeText"),
+            ]))
+        }
         if let activeTool {
             trailingIcons.append(.object([
                 "icon": .string(activeToolIcon),

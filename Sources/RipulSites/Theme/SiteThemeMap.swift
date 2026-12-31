@@ -135,8 +135,8 @@ public struct SiteThemeMap: Equatable, Sendable {
     /// How words in an item are lettered, and which name it has each from: itself, or one that it follows.
     public struct Lettering: Equatable, Sendable {
         public struct Said<Value: Equatable & Sendable>: Equatable, Sendable { public let value: Value, from: String }
-        public var size: Said<Double>?, weight: Said<String>?
-        var whole: CmsLettering { CmsLettering(size: size?.value, weight: weight?.value) }
+        public var size: Said<Double>?, weight: Said<String>?, font: Said<String>?
+        var whole: CmsLettering { CmsLettering(size: size?.value, weight: weight?.value, font: font?.value) }
     }
 
     /// What each says of it by itself.
@@ -149,6 +149,7 @@ public struct SiteThemeMap: Equatable, Sendable {
             guard let own = items[id]?.lettering else { continue }
             if found.size == nil { found.size = own.size.map { .init(value: $0, from: id) } }
             if found.weight == nil { found.weight = own.weight.map { .init(value: $0, from: id) } }
+            if found.font == nil { found.font = own.font.map { .init(value: $0, from: id) } }
         }
         return found == Lettering() ? nil : found
     }
@@ -235,9 +236,9 @@ extension CmsThemePart {
     var usual: CmsPaletteRole {
         switch self {
         case .tabBarSelected, .link, .formSelected, .formAction, .formSave, .formCancel: return .primary
-        case .formValue, .formChoice: return .text
+        case .formValue, .formChoice, .formSum: return .text
         case .formDelete, .formError: return .error
-        case .formLabel, .formHeading, .formHint, .formSmallPrint: return .mutedText
+        case .formLabel, .formHeading, .formSection, .formHint, .formSmallPrint: return .mutedText
         case .formLine: return .divider
         }
     }
@@ -272,8 +273,10 @@ enum SiteThemeWords {
         case .formSelected: return ("Ticks and switches", "What is ticked, chosen or switched on")
         case .formValue: return ("Filled-in answers", "What people type or choose on a form")
         case .formHeading: return ("Form headings", "Over several fields")
+        case .formSection: return ("Folding sections", "The name on the chip that folds a part of a form")
         case .formLabel: return ("Field names", "What each field on a form is called")
         case .formChoice: return ("Choices", "What a switch, a tick box or a choice says")
+        case .formSum: return ("Lines of a sum", "What each amount is for, and the amount. The total is a heading")
         case .formAction: return ("Words you tap", "Add another, and what else does something on a form")
         case .formHint: return ("Hints", "What an empty field says, and the line that explains one")
         case .formSmallPrint: return ("Small print", "What a form says about itself, or about a part of it")

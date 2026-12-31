@@ -405,6 +405,21 @@ extension SiteEditor {
         if moved { followItem(by: step) }
     }
 
+    /// One of a block's own list to another place in it, whatever is picked. What is stays picked.
+    func moveItem(of ref: SiteBlockRef, from: Int, to: Int, called title: String) {
+        let list: [SiteKey] = ["props", "items"]
+        guard from != to, let was = document.block(ref).flatMap({ CmsJSON.object($0)[list] })?.arrayValue, was.indices.contains(from), was.indices.contains(to) else { return }
+        let moved = change("Move \(title)") { site in
+            // Made again on a newer copy of the site it has to be the same thing that moves.
+            guard var items = site.block(ref).flatMap({ CmsJSON.object($0)[list] })?.arrayValue, items.indices.contains(from), items.indices.contains(to), items[from] == was[from] else { return false }
+            items.insert(items.remove(at: from), at: to)
+            return site.set(ref, list, to: .array(items))
+        }
+        guard moved, selection == ref, var path = selectedPart?.path, path.count > 2, path.starts(with: list), case .index(let picked) = path[2] else { return }
+        path[2] = .index(picked == from ? to : from < picked && picked <= to ? picked - 1 : to <= picked && picked < from ? picked + 1 : picked)
+        selectedPart?.path = path
+    }
+
     func duplicateItem(called title: String) {
         guard let item else { return }
         let copy = SiteDocument.freshItem(item.json)  // made once: made again on a newer copy it must be the same card

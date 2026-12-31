@@ -88,7 +88,7 @@ struct CmsNotificationCentreBlockView: View {
                 .overlay(alignment: .topTrailing) {
                     if count > 0 {
                         Text(count > 9 ? "9+" : "\(count)")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(runtime.theme.font(exactly: 11, weight: .bold))
                             .foregroundColor(.white) // theme-exempt: count on the error badge, as the web's MUI Badge
                             .padding(.horizontal, 5)
                             .frame(minWidth: 18, minHeight: 18)
@@ -169,15 +169,15 @@ struct CmsNotificationCentreBlockView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(message[titleColumn]?.displayString ?? "")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(runtime.theme.font(exactly: 15, weight: .semibold))
                     Spacer(minLength: 8)
                     Text(Self.when(message[dateColumn]))
-                        .font(.system(size: 12))
+                        .font(runtime.theme.font(exactly: 12, weight: .regular))
                         .foregroundColor(runtime.theme.textSecondary)
                 }
                 if !body.isEmpty {
                     Text(body)
-                        .font(.system(size: 14))
+                        .font(runtime.theme.font(exactly: 14, weight: .regular))
                         .foregroundColor(runtime.theme.textSecondary)
                 }
                 if let linkPage {
@@ -185,7 +185,7 @@ struct CmsNotificationCentreBlockView: View {
                         open = false
                         runtime.navigate(toPage: link)
                     }
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(runtime.theme.font(exactly: 14, weight: .semibold))
                     .buttonStyle(.borderless)
                 }
             }

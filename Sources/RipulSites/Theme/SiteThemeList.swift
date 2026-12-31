@@ -2,15 +2,16 @@
 import SwiftUI
 import RipulCmsUI
 
-/// Every colour the site has, and under each what follows it: Ripul's `site_theme_list` page. Point at one to see where it
-/// is on the phones.
+/// The site's fonts, and every colour it has with what follows it under each: Ripul's `site_theme_list` page. Point at one to see
+/// where it is on the phones. A Mac has it beside the desk and an iPhone in a sheet, or on the other side of a panel that has two.
 struct SiteThemeList: View {
     let studio: SiteThemeStudio
-    /// Something was picked: on an iPhone this list is a sheet, and what was picked is in the next one.
-    let picked: () -> Void
+    /// Told what is wanted next, and not watched.
+    let workspace: SiteWorkspace
     @State private var words = ""
     @State private var raisesPanel = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.siteTurnsOver) private var isInPanel
 
     #if targetEnvironment(macCatalyst)
     private static let isMac = true
@@ -21,10 +22,12 @@ struct SiteThemeList: View {
     var body: some View {
         let rows = SiteThemeRows(studio), shown = rows.shown(finding: words)
         SitesPage(slug: "site_theme_list", rows: ["host:site_theme_list": rows.list(finding: words), "host:site_theme_list_state": [rows.listState(finding: words)]],
-                  slots: ["theme.under": { [studio] row in AnyView(SiteThemeUnder(studio: studio, id: row.string("id") ?? "")) }],
-                  isSheet: !Self.isMac, shows: shown?.row ?? "", turn: shown?.turn ?? "", act: act)
-            .siteList("Colours", finding: .init(hint: "Find a colour, or what uses it", name: "Sites.theme.find", words: $words))
-            .onDisappear { if raisesPanel { picked() } }
+                  slots: ["theme.under": { [studio] row in AnyView(SiteThemeUnder(studio: studio, id: row.string("id") ?? "")) },
+                          "theme.aa": { [studio] row in AnyView(SiteFontTile(studio: studio, font: row.string("font") ?? "", size: 20)) }],
+                  isSheet: !Self.isMac && !isInPanel, shows: shown?.row ?? "", turn: shown?.turn ?? "", act: act)
+            .siteList("Fonts and Colours", finding: .init(hint: "Find a font or a colour", name: "Sites.theme.find", words: $words))
+            // What was picked is in the panel, which comes up once this sheet is away.
+            .onDisappear { if raisesPanel { workspace.showsPanel = true } }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("Sites.theme.list")
     }
@@ -36,9 +39,9 @@ struct SiteThemeList: View {
         case "theme.light": studio.point(at: id, said.string("on") == "true")
         case "theme.take":
             studio.take(SiteThemeRows.pick(id))
+            if let platform = SiteThemeRows.platform(id) { studio.see(platform) }
             #if !targetEnvironment(macCatalyst)
-            raisesPanel = true
-            dismiss()
+            if isInPanel { (workspace.showsPanel, workspace.showsOutline) = (true, false) } else { raisesPanel = true; dismiss() }
             #endif
         default: break
         }

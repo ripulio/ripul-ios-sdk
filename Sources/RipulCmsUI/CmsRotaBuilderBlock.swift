@@ -37,7 +37,7 @@ struct CmsRotaBuilderBlockView: View {
             actions(m)
             banner(m)
             if m.account.isEmpty {
-                card { Text("Choose a company to plan its rota.").font(.system(size: 14)).foregroundColor(t.textSecondary) }
+                card { Text("Choose a company to plan its rota.").font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(t.textSecondary) }
             } else {
                 planCard(m)
                 figures(m)
@@ -71,14 +71,14 @@ struct CmsRotaBuilderBlockView: View {
     private func header(_ m: CmsRotaBuilderModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(m.text("title", "Rota")).font(.system(size: 22, weight: .bold)).foregroundColor(t.textPrimary)
+                Text(m.text("title", "Rota")).font(runtime.theme.font(exactly: 22, weight: .bold)).foregroundColor(t.textPrimary)
                 Spacer()
                 statusChip(m.status)
             }
             HStack(spacing: 6) {
                 Button { m.anchor = Rota.movePeriod(m.period, by: -1).start } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32) }
                     .accessibilityLabel("Previous \(m.word)")
-                Text(m.period.label).font(.system(size: 16, weight: .semibold)).foregroundColor(t.textPrimary)
+                Text(m.period.label).font(runtime.theme.font(exactly: 16, weight: .semibold)).foregroundColor(t.textPrimary)
                     .lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                 Button { m.anchor = Rota.movePeriod(m.period, by: 1).start } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32) }
                     .accessibilityLabel("Next \(m.word)")
@@ -99,7 +99,7 @@ struct CmsRotaBuilderBlockView: View {
                             ForEach(m.sites, id: \.id) { s in Text(s.name).tag(s.id) }
                         }
                     } label: {
-                        Label(m.sites.first { $0.id == m.siteId }?.name ?? "All sites", systemImage: "mappin.and.ellipse").font(.system(size: 14))
+                        Label(m.sites.first { $0.id == m.siteId }?.name ?? "All sites", systemImage: "mappin.and.ellipse").font(runtime.theme.font(exactly: 14, weight: .regular))
                     }
                 }
             }
@@ -112,7 +112,7 @@ struct CmsRotaBuilderBlockView: View {
         case "draft": ("Draft", t.warning, t.warningSoft)
         default: ("Not built", t.textSecondary, t.surfaceMuted)
         }
-        return Text(text).font(.system(size: 12, weight: .bold)).foregroundColor(fg)
+        return Text(text).font(runtime.theme.font(exactly: 12, weight: .bold)).foregroundColor(fg)
             .padding(.horizontal, 9).padding(.vertical, 3).background(Capsule().fill(bg))
     }
 
@@ -166,7 +166,7 @@ struct CmsRotaBuilderBlockView: View {
     @ViewBuilder
     private func banner(_ m: CmsRotaBuilderModel) -> some View {
         if !m.busyText.isEmpty {
-            HStack(spacing: 8) { ProgressView(); Text(m.busyText).font(.system(size: 14)) }
+            HStack(spacing: 8) { ProgressView(); Text(m.busyText).font(runtime.theme.font(exactly: 14, weight: .regular)) }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 .background(RoundedRectangle(cornerRadius: 12).fill(t.primarySoft))
         } else if let n = m.notice {
@@ -177,14 +177,14 @@ struct CmsRotaBuilderBlockView: View {
             default: (t.info, t.primarySoft)
             }
             HStack(alignment: .top) {
-                Text(n.text).font(.system(size: 14)).foregroundColor(t.textPrimary)
+                Text(n.text).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(t.textPrimary)
                 Spacer()
                 Button { m.notice = nil } label: { Image(systemName: "xmark").foregroundColor(fg) }.accessibilityLabel("Dismiss")
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(bg))
         } else if !m.error.isEmpty {
             HStack {
-                Text(m.error).font(.system(size: 14)).foregroundColor(t.error)
+                Text(m.error).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(t.error)
                 Spacer()
                 Button("Try again") { Task { await m.reload() } }.controlSize(.small)
             }
@@ -192,13 +192,13 @@ struct CmsRotaBuilderBlockView: View {
         } else if let r = m.reading, r.key == m.planKey {
             HStack(spacing: 8) {
                 ProgressView()
-                Text("\(model.copy.assistantFirst) is reading \(r.name). Its suggestion shows in the plan when it's done.").font(.system(size: 14))
+                Text("\(model.copy.assistantFirst) is reading \(r.name). Its suggestion shows in the plan when it's done.").font(runtime.theme.font(exactly: 14, weight: .regular))
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(t.primarySoft))
         } else if m.status == "published", !m.lastPublished.at.isEmpty {
             let at = Impact.date(m.lastPublished.at).map { $0.formatted(CmsCalendar.style.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "en_GB"))) } ?? ""
             Text("Published \(at)\(m.lastPublished.by.isEmpty ? "" : " by \(m.lastPublished.by)").")
-                .font(.system(size: 13)).foregroundColor(t.textSecondary)
+                .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary)
         }
     }
 
@@ -209,14 +209,14 @@ struct CmsRotaBuilderBlockView: View {
         return Button { planOpen = true } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("Plan for \(m.period.label)", systemImage: "list.bullet.clipboard").font(.system(size: 15, weight: .semibold))
+                    Label("Plan for \(m.period.label)", systemImage: "list.bullet.clipboard").font(runtime.theme.font(exactly: 15, weight: .semibold))
                         .foregroundColor(t.textPrimary)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(t.textSecondary)
                 }
                 if p.shifts.isEmpty {
                     Text("Say what's on and the shifts you need, or just Build: it starts from what was worked.")
-                        .font(.system(size: 13.5)).foregroundColor(t.textSecondary).multilineTextAlignment(.leading)
+                        .font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(t.textSecondary).multilineTextAlignment(.leading)
                 } else {
                     HStack {
                         Spacer()
@@ -226,8 +226,8 @@ struct CmsRotaBuilderBlockView: View {
                     ForEach(p.shifts) { s in
                         HStack(spacing: 8) {
                             Circle().fill(tone(Rota.shiftKind(s.start, s.end, name: s.name))).frame(width: 8, height: 8)
-                            Text(s.name.isEmpty ? Rota.timeRange(s.start, s.end) : s.name).font(.system(size: 14, weight: .medium)).foregroundColor(t.textPrimary)
-                            Text(Rota.timeRange(s.start, s.end, compact: true)).font(.system(size: 13)).foregroundColor(t.textSecondary)
+                            Text(s.name.isEmpty ? Rota.timeRange(s.start, s.end) : s.name).font(runtime.theme.font(exactly: 14, weight: .medium)).foregroundColor(t.textPrimary)
+                            Text(Rota.timeRange(s.start, s.end, compact: true)).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary)
                             Spacer()
                             Text(Rota.weekdays.map { String(s.people[$0] ?? 0) }.joined(separator: " "))
                                 .font(.system(size: 12.5, design: .monospaced)).foregroundColor(t.textSecondary)
@@ -235,18 +235,18 @@ struct CmsRotaBuilderBlockView: View {
                     }
                     if !p.special.isEmpty {
                         Text(p.special.map { "\(Rota.dayLabelShort($0.date)): \($0.label)" }.joined(separator: " · "))
-                            .font(.system(size: 13)).foregroundColor(t.primary).multilineTextAlignment(.leading)
+                            .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.primary).multilineTextAlignment(.leading)
                     }
                 }
                 if let s = p.suggestion, !s.cells.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles").foregroundColor(t.primary)
-                        Text("Suggested from \(s.from.joined(separator: " and "))\(s.note.isEmpty ? "" : ": \(s.note)")").font(.system(size: 13))
+                        Text("Suggested from \(s.from.joined(separator: " and "))\(s.note.isEmpty ? "" : ": \(s.note)")").font(runtime.theme.font(exactly: 13, weight: .regular))
                             .foregroundColor(t.textPrimary).multilineTextAlignment(.leading)
                     }
                 }
                 let origin = m.planOrigin
-                if !origin.isEmpty { Text(origin).font(.system(size: 12.5)).foregroundColor(t.textSecondary).multilineTextAlignment(.leading) }
+                if !origin.isEmpty { Text(origin).font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(t.textSecondary).multilineTextAlignment(.leading) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -269,9 +269,9 @@ struct CmsRotaBuilderBlockView: View {
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
             ForEach(tiles, id: \.0) { tile in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(tile.0).font(.system(size: 12, weight: .medium)).foregroundColor(t.textSecondary)
-                    Text(tile.1).font(.system(size: 20, weight: .bold)).foregroundColor(tile.3 ? t.warning : t.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
-                    Text(tile.2.isEmpty ? " " : tile.2).font(.system(size: 12)).foregroundColor(tile.3 ? t.warning : t.textSecondary).lineLimit(1)
+                    Text(tile.0).font(runtime.theme.font(exactly: 12, weight: .medium)).foregroundColor(t.textSecondary)
+                    Text(tile.1).font(runtime.theme.font(exactly: 20, weight: .bold)).foregroundColor(tile.3 ? t.warning : t.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(tile.2.isEmpty ? " " : tile.2).font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(tile.3 ? t.warning : t.textSecondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -297,7 +297,7 @@ struct CmsRotaBuilderBlockView: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: x.severity == "error" ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                                     .foregroundColor(x.severity == "error" ? t.error : t.warning)
-                                Text(x.text).font(.system(size: 13.5)).foregroundColor(t.textPrimary).multilineTextAlignment(.leading)
+                                Text(x.text).font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(t.textPrimary).multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
                             }
                         }
@@ -308,7 +308,7 @@ struct CmsRotaBuilderBlockView: View {
             } label: {
                 Label("\(w.count) thing\(w.count == 1 ? "" : "s") to check\(errors > 0 ? " · \(errors) break\(errors == 1 ? "s" : "") a rule" : "")",
                       systemImage: errors > 0 ? "exclamationmark.octagon" : "exclamationmark.triangle")
-                    .font(.system(size: 14, weight: .semibold)).foregroundColor(errors > 0 ? t.error : t.warning)
+                    .font(runtime.theme.font(exactly: 14, weight: .semibold)).foregroundColor(errors > 0 ? t.error : t.warning)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(errors > 0 ? t.errorSoft : t.warningSoft))
@@ -333,8 +333,8 @@ struct CmsRotaBuilderBlockView: View {
                             let special = busy.contains { d >= $0.from && d <= $0.to && !$0.label.isEmpty }
                             Button { day = d } label: {
                                 VStack(spacing: 2) {
-                                    Text(String(Rota.weekdayLabel[Rota.weekdayOf(d)]!.prefix(3))).font(.system(size: 11, weight: .semibold))
-                                    Text(String(Int(d.suffix(2)) ?? 0)).font(.system(size: 17, weight: .bold))
+                                    Text(String(Rota.weekdayLabel[Rota.weekdayOf(d)]!.prefix(3))).font(runtime.theme.font(exactly: 11, weight: .semibold))
+                                    Text(String(Int(d.suffix(2)) ?? 0)).font(runtime.theme.font(exactly: 17, weight: .bold))
                                     HStack(spacing: 3) {
                                         Circle().fill(n.isEmpty ? Color.clear : (open > 0 ? t.warning : t.success)).frame(width: 5, height: 5)
                                         if special { Image(systemName: "star.fill").font(.system(size: 6)) }
@@ -376,16 +376,16 @@ struct CmsRotaBuilderBlockView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Rota.parse(date).formatted(CmsCalendar.style.weekday(.wide).day().month(.wide).locale(Locale(identifier: "en_GB"))))
-                    .font(.system(size: 17, weight: .semibold)).foregroundColor(t.textPrimary)
+                    .font(runtime.theme.font(exactly: 17, weight: .semibold)).foregroundColor(t.textPrimary)
                 Spacer()
-                if !list.isEmpty { Text("\(list.count) · \(Rota.formatHours(hours))").font(.system(size: 13)).foregroundColor(t.textSecondary) }
+                if !list.isEmpty { Text("\(list.count) · \(Rota.formatHours(hours))").font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary) }
             }
             ForEach(labels, id: \.self) { l in
-                Label(l, systemImage: "star.fill").font(.system(size: 13, weight: .medium)).foregroundColor(t.primary)
+                Label(l, systemImage: "star.fill").font(runtime.theme.font(exactly: 13, weight: .medium)).foregroundColor(t.primary)
             }
             if list.isEmpty {
                 card {
-                    Text(m.loadedFor == m.rangeKey ? "No shifts on this day." : "Loading…").font(.system(size: 14)).foregroundColor(t.textSecondary)
+                    Text(m.loadedFor == m.rangeKey ? "No shifts on this day." : "Loading…").font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(t.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -394,8 +394,8 @@ struct CmsRotaBuilderBlockView: View {
                     let first = g.shifts[0]
                     HStack {
                         Circle().fill(tone(Rota.shiftKind(first.start, first.end, name: g.name))).frame(width: 9, height: 9)
-                        Text(g.name).font(.system(size: 14, weight: .semibold)).foregroundColor(t.textPrimary)
-                        Text(Rota.timeRange(first.start, first.end)).font(.system(size: 13)).foregroundColor(t.textSecondary)
+                        Text(g.name).font(runtime.theme.font(exactly: 14, weight: .semibold)).foregroundColor(t.textPrimary)
+                        Text(Rota.timeRange(first.start, first.end)).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary)
                         Spacer()
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
@@ -410,7 +410,7 @@ struct CmsRotaBuilderBlockView: View {
             Button { m.edit = .init(shift: nil, code: "", date: date) } label: { Label("Add a shift", systemImage: "plus") }
                 .buttonStyle(.bordered)
             if !off.isEmpty {
-                Text("Off: " + off.map(\.name).joined(separator: ", ")).font(.system(size: 13)).foregroundColor(t.textSecondary)
+                Text("Off: " + off.map(\.name).joined(separator: ", ")).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary)
             }
         }
     }
@@ -426,18 +426,18 @@ struct CmsRotaBuilderBlockView: View {
                     CmsInitialsAvatar(name: m.nameOf(s.code), size: 30)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(s.code.isEmpty ? "Open shift" : m.nameOf(s.code)).font(.system(size: 14.5, weight: .medium))
+                    Text(s.code.isEmpty ? "Open shift" : m.nameOf(s.code)).font(runtime.theme.font(exactly: 14.5, weight: .medium))
                         .foregroundColor(s.code.isEmpty ? t.warning : t.textPrimary)
                     Text([showDate ? Rota.dayLabelShort(s.date) : "", showDate ? (m.typeOf(s.typeId)?.name ?? "") : "",
                           Rota.timeRange(s.start, s.end), s.note].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: 12.5)).foregroundColor(t.textSecondary).lineLimit(1)
+                        .font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(t.textSecondary).lineLimit(1)
                 }
                 Spacer()
                 if let w = warn.first {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(w.severity == "error" ? t.error : t.warning)
                         .accessibilityLabel(w.text)
                 }
-                Text(Rota.formatHours(s.hours)).font(.system(size: 13, weight: .medium)).foregroundColor(t.textSecondary)
+                Text(Rota.formatHours(s.hours)).font(runtime.theme.font(exactly: 13, weight: .medium)).foregroundColor(t.textSecondary)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .contentShape(Rectangle())
@@ -472,7 +472,7 @@ struct CmsRotaBuilderBlockView: View {
                 personCard(m, name: p.name, code: p.code, shifts: all.filter { $0.code == p.code }, target: target)
             }
             if m.shown.isEmpty {
-                card { Text("No one on the team yet. Add them on Employees.").font(.system(size: 14)).foregroundColor(t.textSecondary) }
+                card { Text("No one on the team yet. Add them on Employees.").font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(t.textSecondary) }
             }
         }
     }
@@ -500,15 +500,15 @@ struct CmsRotaBuilderBlockView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(name).font(.system(size: 15, weight: .semibold)).foregroundColor(t.textPrimary)
+                        Text(name).font(runtime.theme.font(exactly: 15, weight: .semibold)).foregroundColor(t.textPrimary)
                         Spacer()
                         Text("\(Rota.formatHours(hours))\(target.map { " of \(Rota.formatHours($0))" } ?? "")")
-                            .font(.system(size: 13, weight: .medium)).foregroundColor(over ? t.warning : t.textSecondary)
+                            .font(runtime.theme.font(exactly: 13, weight: .medium)).foregroundColor(over ? t.warning : t.textSecondary)
                     }
                     if let target, target > 0 {
                         ProgressView(value: min(hours, target), total: target).tint(over ? t.warning : t.primary)
                     } else {
-                        Text("\(shifts.count) shift\(shifts.count == 1 ? "" : "s")").font(.system(size: 12.5)).foregroundColor(t.textSecondary)
+                        Text("\(shifts.count) shift\(shifts.count == 1 ? "" : "s")").font(runtime.theme.font(exactly: 12.5, weight: .regular)).foregroundColor(t.textSecondary)
                     }
                 }
             }

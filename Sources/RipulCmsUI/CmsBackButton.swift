@@ -146,10 +146,10 @@ struct CmsNavigationBack: ViewModifier {
                 .toolbar {
                     if let arrow, !joined {
                         if #available(iOS 26, *) {
-                            ToolbarItem(placement: .topBarLeading) { button(arrow) }
+                            ToolbarItem(placement: .topBarLeading) { button(arrow).modifier(place) }
                                 .sharedBackgroundVisibility(.hidden)
                         } else {
-                            ToolbarItem(placement: .topBarLeading) { button(arrow) }
+                            ToolbarItem(placement: .topBarLeading) { button(arrow).modifier(place) }
                         }
                     } else if let confirm, arrow == nil {
                         ToolbarItem(placement: .cancellationAction) {
@@ -169,6 +169,9 @@ struct CmsNavigationBack: ViewModifier {
             content
         }
     }
+
+    /// The app's own arrow is as far from the side on every page, whether the system's bar holds it or the page's own band does.
+    private var place: CmsArrowPlace { CmsArrowPlace(edge: own == nil ? nil : CGFloat(CmsMasthead.style(site, named: nil).padding)) }
 
     private func button(_ arrow: Image) -> some View {
         Button {
@@ -193,6 +196,21 @@ struct CmsNavigationBack: ViewModifier {
         .accessibilityLabel("Back")
         .disabled(busy)
         .cmsInspectorID("Cms.masthead.backArrow")
+    }
+}
+
+/// The system's bar keeps its items a margin of its own from the side, wider where a phone has the clock in a corner. This takes the
+/// arrow's picture to `edge` from there, by as much of the margin as is over.
+private struct CmsArrowPlace: ViewModifier {
+    let edge: CGFloat?
+    @State private var side: CGFloat?
+    @Environment(\.layoutDirection) private var direction
+
+    func body(content: Content) -> some View {
+        let over = edge.flatMap { edge in side.map { min(max($0 + CmsMastheadBand.arrowInset - edge, 0), 16) } } ?? 0
+        content
+            .offset(x: direction == .leftToRight ? -over : 0)
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { side = $0 }
     }
 }
 

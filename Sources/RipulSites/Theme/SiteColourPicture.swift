@@ -55,10 +55,24 @@ struct SiteColourPicture: Equatable, Sendable {
     /// The tallest a line of words is.
     private static let line: CGFloat = 34
 
+    /// The words of a line as one piece. Small ones were read as one; the larger they are, the further apart they stand.
+    private static func lines(_ pieces: [Piece]) -> [Piece] {
+        var lines: [Piece] = []
+        for piece in pieces.sorted(by: { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }) {
+            let at = lines.lastIndex { before in
+                let height = min(before.frame.height, piece.frame.height), gap = piece.frame.minX - before.frame.maxX
+                return before.item == piece.item && !before.isRound && !piece.isRound && height >= 14 && max(before.frame.height, piece.frame.height) <= 60 && gap >= 0 && gap < 0.55 * height
+                    && min(before.frame.maxY, piece.frame.maxY) - max(before.frame.minY, piece.frame.minY) > 0.6 * height
+            }
+            if let at { lines[at] = Piece(item: piece.item, frame: lines[at].frame.union(piece.frame), isSure: lines[at].isSure || piece.isSure) } else { lines.append(piece) }
+        }
+        return lines
+    }
+
     /// The lines of a paragraph as one piece. Those of a large title stand further apart.
     private static func joined(_ pieces: [Piece]) -> [Piece] {
         var joined: [Piece] = [], last: [CGFloat] = []
-        for piece in pieces.sorted(by: { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }) {
+        for piece in lines(pieces).sorted(by: { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }) {
             let at = joined.indices.last { index in
                 let above = joined[index], gap = piece.frame.minY - above.frame.maxY
                 return above.item == piece.item && !above.isRound && !piece.isRound && piece.frame.height <= line && gap > -4 && gap < max(9, 0.7 * min(last[index], piece.frame.height))

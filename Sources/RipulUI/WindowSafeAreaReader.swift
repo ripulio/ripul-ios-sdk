@@ -257,12 +257,16 @@ public struct WindowTopChromeClearance: Equatable, Sendable {
     public var right: CGFloat
     /// The window's rectangular top safe inset, for callers that still need it.
     public var safeTop: CGFloat
+    /// The status bar's own height, which can be a few points less than the
+    /// inset, and is 2 beside a camera in a corner. Nil until a window says.
+    public var statusBar: CGFloat?
 
-    public init(top: CGFloat = 0, left: CGFloat = 0, right: CGFloat = 0, safeTop: CGFloat = 0) {
+    public init(top: CGFloat = 0, left: CGFloat = 0, right: CGFloat = 0, safeTop: CGFloat = 0, statusBar: CGFloat? = nil) {
         self.top = top
         self.left = left
         self.right = right
         self.safeTop = safeTop
+        self.statusBar = statusBar
     }
 
     /// Window-space sides mapped onto the layout direction's leading/trailing.
@@ -310,8 +314,10 @@ public enum WindowTopChromeLayout {
             occlusions: occlusions(in: window)
         )
         let barTop = probeOverride == nil ? systemBarTop(in: window) : systemBarTopOverride?(window) ?? nil
-        return resolve(bounds: window.bounds, safeInsets: window.safeAreaInsets,
-                       statusBarFrame: probe.statusBarFrame, occlusions: probe.occlusions, systemBarTop: barTop)
+        var clearance = resolve(bounds: window.bounds, safeInsets: window.safeAreaInsets,
+                                statusBarFrame: probe.statusBarFrame, occlusions: probe.occlusions, systemBarTop: barTop)
+        clearance.statusBar = probe.statusBarFrame.isNull ? nil : probe.statusBarFrame.height
+        return clearance
     }
 
     /// Where iOS puts a bar as tall as our row on the window's top edge

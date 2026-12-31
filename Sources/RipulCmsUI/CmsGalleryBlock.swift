@@ -44,7 +44,7 @@ struct CmsGalleryBlockView: View {
                                 .foregroundStyle(runtime.theme.textSecondary)
                         } else {
                             Text("No media items.")
-                                .font(.ripul(.caption))
+                                .font(runtime.theme.words(.caption))
                                 .foregroundStyle(.ripul(.textSecondary))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 32)

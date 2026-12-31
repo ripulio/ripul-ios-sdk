@@ -209,4 +209,73 @@ final class NativeChatImageAssessmentTests: XCTestCase {
         XCTAssertEqual(p4.x, 0.25, accuracy: 0.001)
         XCTAssertEqual(p4.y, 0.5, accuracy: 0.001)
     }
+
+    // MARK: - Composer Pending Image Markup
+
+    func testComposerImageMarkupReplacesInPlaceWithFreshIdAndPreservedName() throws {
+        let baseCG = makeSolidCGImage(width: 400, height: 300, r: 30, g: 40, b: 50)
+        let baseImage = NativeChatImageToolsEngine.platformImage(from: baseCG)
+        let original = try XCTUnwrap(PhotoAttachmentHelper.makeAttachment(from: baseImage, name: "screengrab.png"))
+        let siblingBefore = try XCTUnwrap(PhotoAttachmentHelper.makeAttachment(from: baseImage, name: "first.jpg"))
+        let siblingAfter = NativeImageAttachment(
+            id: "file_after",
+            mediaType: "application/pdf",
+            data: Data("pdf".utf8).base64EncodedString(),
+            thumbnail: FileAttachmentHelper.thumbnail(for: "application/pdf", name: "spec.pdf"),
+            name: "spec.pdf"
+        )
+
+        // Empty markup skips lossy re-encoding.
+        XCTAssertNil(NativeComposerImageMarkup.renderedAttachment(for: original, elements: []))
+
+        // Non-image documents cannot be marked up.
+        let elements: [NativeChatMarkupElement] = [
+            NativeChatMarkupElement(tool: .arrow, ink: .red, points: [CGPoint(x: 0.15, y: 0.5), CGPoint(x: 0.85, y: 0.5)]),
+            NativeChatMarkupElement(tool: .pin, ink: .amber, points: [CGPoint(x: 0.5, y: 0.25)], pinNumber: 1),
+        ]
+        XCTAssertNil(NativeComposerImageMarkup.renderedAttachment(for: siblingAfter, elements: elements))
+
+        // Saving annotations renders a new attachment with a fresh id and preserved filename.
+        let markedUp = try XCTUnwrap(NativeComposerImageMarkup.renderedAttachment(for: original, elements: elements))
+        XCTAssertNotEqual(markedUp.id, original.id)
+        XCTAssertEqual(markedUp.name, "screengrab.png")
+        XCTAssertEqual(markedUp.mediaType, "image/jpeg")
+
+        // Verify the encoded JPEG payload contains visible annotation pixels.
+        let encodedData = try XCTUnwrap(Data(base64Encoded: markedUp.data))
+        let decodedImage = try XCTUnwrap(NativeChatImagePreloader.PlatformImage(data: encodedData))
+        let decodedCG = try XCTUnwrap(NativeChatImageToolsEngine.uprightCGImage(from: decodedImage))
+        XCTAssertEqual(decodedCG.width, 400)
+        XCTAssertEqual(decodedCG.height, 300)
+        let diff = try XCTUnwrap(NativeChatImageToolsEngine.computePixelDiff(imageA: baseCG, imageB: decodedCG, gain: 3.0))
+        XCTAssertGreaterThan(diff.changedPercent, 1.0)
+
+        // In-place replacement preserves exact array order.
+        let list = [siblingBefore, original, siblingAfter]
+        let replaced = NativeComposerImageMarkup.replacing(id: original.id, in: list, with: markedUp)
+        XCTAssertEqual(replaced.map(\.id), [siblingBefore.id, markedUp.id, siblingAfter.id])
+
+        // Missing target leaves the array unchanged.
+        let untouched = NativeComposerImageMarkup.replacing(id: "missing_id", in: list, with: markedUp)
+        XCTAssertEqual(untouched.map(\.id), list.map(\.id))
+    }
+
+    func testComposerFullResolutionImagePrefersBase64PayloadOverDownscaledThumbnail() throws {
+        let fullCG = makeSolidCGImage(width: 320, height: 240, r: 80, g: 120, b: 160)
+        let smallCG = makeSolidCGImage(width: 56, height: 56, r: 80, g: 120, b: 160)
+        let fullAttachment = try XCTUnwrap(PhotoAttachmentHelper.makeAttachment(from: NativeChatImageToolsEngine.platformImage(from: fullCG)))
+        let smallThumbnail = NativeChatImageToolsEngine.platformImage(from: smallCG)
+        let withSmallThumb = NativeImageAttachment(
+            id: fullAttachment.id,
+            mediaType: fullAttachment.mediaType,
+            data: fullAttachment.data,
+            thumbnail: smallThumbnail,
+            name: "full.jpg"
+        )
+
+        let resolved = NativeComposerImageMarkup.fullResolutionImage(for: withSmallThumb)
+        let resolvedCG = try XCTUnwrap(NativeChatImageToolsEngine.uprightCGImage(from: resolved))
+        XCTAssertEqual(resolvedCG.width, 320)
+        XCTAssertEqual(resolvedCG.height, 240)
+    }
 }

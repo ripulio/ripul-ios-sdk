@@ -19,6 +19,7 @@ public struct CmsSiteSnapshot {
     public var columnViews: [CmsColumnView]
     public var cardViews: [CmsCardView]
     public var mutations: [CmsMutationDef]
+    public var tables: [CmsTableDef] = []
     public var functions: [CmsFunctionDef]
     /// The site's Home Screen widgets, as it declares them (CmsWidgetSync).
     package var widgets: [CmsJSON]
@@ -38,6 +39,7 @@ public struct CmsSiteSnapshot {
 
     package init(pages: [CmsPage], queries: [CmsQueryDef], views: [CmsViewDef], theme: CmsPortalThemeConfig?, shellPageId: String?,
                  landingPageId: String?, columnViews: [CmsColumnView], cardViews: [CmsCardView], mutations: [CmsMutationDef],
+                 tables: [CmsTableDef] = [],
                  functions: [CmsFunctionDef], widgets: [CmsJSON], components: [CmsJSON] = [], apiOperations: [CmsJSON]? = nil,
                  recordEditSessions: [CmsJSON]? = nil, portalConfig: CmsPortalConfig?, updatedAt: String?, digest: String) {
         self.pages = pages
@@ -49,6 +51,7 @@ public struct CmsSiteSnapshot {
         self.columnViews = columnViews
         self.cardViews = cardViews
         self.mutations = mutations
+        self.tables = tables
         self.functions = functions
         self.widgets = widgets
         self.components = components
@@ -70,6 +73,7 @@ public struct CmsSiteSnapshot {
             var columnViews: [CmsColumnView]?
             var cardViews: [CmsCardView]?
             var mutations: [CmsMutationDef]?
+            var tables: [CmsTableDef]?
             var functions: [CmsFunctionDef]?
             var widgets: [CmsJSON]?
             var components: [CmsJSON]?
@@ -94,6 +98,7 @@ public struct CmsSiteSnapshot {
         var columnViews: [CmsColumnView]?
         var cardViews: [CmsCardView]?
         var mutations: [CmsMutationDef]?
+        var tables: [CmsTableDef]?
         var functions: [CmsFunctionDef]?
         var widgets: [CmsJSON]?
         var components: [CmsJSON]?
@@ -127,6 +132,7 @@ public struct CmsSiteSnapshot {
                 columnViews: cms.columnViews ?? [],
                 cardViews: cms.cardViews ?? [],
                 mutations: cms.mutations ?? [],
+                tables: cms.tables ?? [],
                 functions: cms.functions ?? [],
                 widgets: cms.widgets ?? [],
                 components: cms.components ?? [],
@@ -150,6 +156,7 @@ public struct CmsSiteSnapshot {
                 columnViews: admin.columnViews ?? [],
                 cardViews: admin.cardViews ?? [],
                 mutations: admin.mutations ?? [],
+                tables: admin.tables ?? [],
                 functions: admin.functions ?? [],
                 widgets: admin.widgets ?? [],
                 components: admin.components ?? [],

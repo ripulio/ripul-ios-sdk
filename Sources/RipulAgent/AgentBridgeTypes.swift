@@ -420,6 +420,104 @@ public struct SessionStartedBy: Equatable, Hashable, Codable, Sendable {
     }
 }
 
+/// Active simulator lease held by a chat on its host Mac (iOS simulator or Android emulator).
+public struct SessionActiveSimulator: Codable, Equatable, Hashable, Sendable {
+    /// `"ios"` or `"android"`.
+    public let platform: String
+    /// Device family hint: `"iphone"`, `"ipad"`, `"watch"`, `"tv"`, `"vision"`, or `"android"`.
+    public let family: String?
+    /// Human-readable simulator/emulator name when known (e.g. `"iPhone 17 Pro"`).
+    public let name: String?
+
+    public init(platform: String, family: String? = nil, name: String? = nil) {
+        self.platform = platform
+        self.family = family
+        self.name = name
+    }
+
+    init?(wire: Any?) {
+        guard let fields = wire as? [String: Any] else { return nil }
+        let rawPlatform = (fields["platform"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawFamily = (fields["family"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawName = (fields["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rawPlatform == "ios" || rawPlatform == "android" || (rawName != nil && !rawName!.isEmpty) else { return nil }
+        let platform = rawPlatform == "android" ? "android" : "ios"
+        self.init(
+            platform: platform,
+            family: rawFamily?.isEmpty == false ? rawFamily : nil,
+            name: rawName?.isEmpty == false ? rawName : nil
+        )
+    }
+
+    public var sfSymbol: String {
+        if platform == "android" || family == "android" { return "candybarphone" }
+        switch family {
+        case "ipad": return "ipad"
+        case "watch": return "applewatch"
+        case "tv": return "appletv"
+        case "vision": return "visionpro"
+        default: return "iphone"
+        }
+    }
+
+    public var materialIcon: String {
+        if platform == "android" || family == "android" { return "phone_android" }
+        switch family {
+        case "ipad": return "tablet"
+        case "watch": return "watch"
+        case "tv": return "tv"
+        case "vision": return "devices"
+        default: return "smartphone"
+        }
+    }
+
+    public var accessibilityLabel: String {
+        if let name, !name.isEmpty {
+            return "Using \(name) simulator"
+        }
+        return platform == "android" ? "Using Android emulator" : "Using iOS simulator"
+    }
+
+    /// Patch `activeSimulator` across a machine's `RemoteSessionInfo` list from a
+    /// `simulatorsByChat` wire dictionary. Returns true when at least one row changed.
+    @discardableResult
+    public static func apply(wireMap rawMap: [String: Any], to rows: inout [RemoteSessionInfo]) -> Bool {
+        var byKey: [String: SessionActiveSimulator] = [:]
+        for (rawKey, rawVal) in rawMap {
+            guard let sim = SessionActiveSimulator(wire: rawVal) else { continue }
+            let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let stripped = UnifiedSession.canonicalKey(UnifiedSession.stripProviderPrefix(trimmed))
+            byKey[stripped.lowercased()] = sim
+            byKey[UnifiedSession.canonicalChatIdentity(for: trimmed).lowercased()] = sim
+        }
+
+        var changed = false
+        for index in rows.indices {
+            let row = rows[index]
+            let candidates = [row.hostChatId, row.sourceChatId, row.id].compactMap { $0 }
+            var matched: SessionActiveSimulator?
+            for candidate in candidates {
+                let stripped = UnifiedSession.canonicalKey(UnifiedSession.stripProviderPrefix(candidate)).lowercased()
+                if let hit = byKey[stripped] {
+                    matched = hit
+                    break
+                }
+                let canon = UnifiedSession.canonicalChatIdentity(for: candidate).lowercased()
+                if let hit = byKey[canon] {
+                    matched = hit
+                    break
+                }
+            }
+            if row.activeSimulator != matched {
+                rows[index].activeSimulator = matched
+                changed = true
+            }
+        }
+        return changed
+    }
+}
+
 public struct RemoteSessionInfo: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let sourceChatId: String
@@ -455,6 +553,16 @@ public struct RemoteSessionInfo: Identifiable, Equatable, Codable, Sendable {
     public var customTitle: String? = nil
     public var customTitleRenamedAt: Double? = nil
     public var aiTitle: String? = nil
+    /// Non-nil when this chat currently holds an active simulator/emulator lease on its host.
+    /// Live host state only — omitted from Codable so cold-start caches never show stale icons.
+    public var activeSimulator: SessionActiveSimulator? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, sourceChatId, displayName, createdAt, lastModified, isRunning
+        case projectName, cwd, gitBranch, messageCount, provider, providerLabel
+        case model, hostChatId, machineId, teamVisibility, creatorUserId
+        case startedBy, customTitle, customTitleRenamedAt, aiTitle
+    }
 }
 
 /// A single grep hit across the remote host's tracked files.

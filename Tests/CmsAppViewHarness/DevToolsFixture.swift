@@ -41,11 +41,12 @@ struct DevToolsFixture: View {
     }
 
     /// Colours by name, for the theme editor to have something to follow.
-    private static func nameColours(of site: inout SiteDocument) {
+    static func nameColours(of site: inout SiteDocument) {
         guard let theme = try? SiteJSON.decode(Data(#"""
               {"primitives":{"plum":"#6F2D80","ink":"#2B2140","leaf":"#1E7A46","white":"#FFFFFF","mist":"#EFEAF4"},
                "palette":{"primary":"plum","text":"ink","mutedText":"text","background":"mist","paper":"white","accent":"leaf"},
-               "semantic":{"inviteNote":{"light":"mutedText","size":15,"weight":"medium"}},"components":{"tabBar.selected":"accent"}}
+               "semantic":{"inviteNote":{"light":"mutedText","size":15,"weight":"medium"},"inviteTitle":{"light":"accent","size":20,"weight":"bold"}},"components":{"tabBar.selected":"accent"},
+               "typography":{"fontFamily":"Avenir Next, sans-serif"}}
               """#.utf8)) else { return }
         site.set(["theme"], to: theme)
         // A text with a name of its own, as WAC Next's have.

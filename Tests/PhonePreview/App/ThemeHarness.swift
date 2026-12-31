@@ -94,7 +94,20 @@ struct ThemeHarness: View {
             switch step[0] {
             case "wait": try? await Task.sleep(for: .seconds(numbers[0]))
             case "tool": workspace.use(last == "none" ? nil : last)
-            case "pick": studio?.take(step[1] == "item" ? .item(last) : .colour(last))
+            case "pick": studio?.take(step[1] == "item" ? .item(last) : step[1] == "font" ? .font(last.replacingOccurrences(of: "_", with: " ")) : .colour(last))
+            // Fonts: `pick font brand; see android; choose android; font Lato; fontsize android 104; everybody web on; forget android; follow brand; designed web`
+            case "follow": studio?.follow(font: last)
+            case "see": if let platform = CmsThemePlatform(rawValue: last) { studio?.see(platform) }
+            case "choose": if let font = studio?.font, let platform = CmsThemePlatform(rawValue: last) { studio?.choose(for: font.name, on: platform) }
+            case "font": studio?.use(font: last.replacingOccurrences(of: "_", with: " ")); studio?.sheet = nil
+            case "fontsize": if let platform = CmsThemePlatform(rawValue: step[1]), let size = numbers.first { studio?.size(size / 100, on: platform) }
+            case "everybody": if let platform = CmsThemePlatform(rawValue: step[1]) { studio?.forAll(last == "on", on: platform) }
+            case "forget": if let platform = CmsThemePlatform(rawValue: last) { studio?.forget(on: platform) }
+            case "designed": if let platform = CmsThemePlatform(rawValue: last) { studio?.design(on: platform) }
+            case "fonts":
+                guard let fonts = studio?.fonts else { break }
+                for font in fonts.all { for platform in CmsThemePlatform.allCases { say("   \(SiteThemeFonts.title(font.name)) on \(platform): \(SiteThemeFonts.family(fonts.read.found(font.name, on: platform), on: platform)), \(fonts.why(font.name, on: platform, madeFor: studio?.madeFor(font.name, on: platform)))") } }
+                say("   the phone shows \(workspace.active?.platform.rawValue ?? "none"), drawn in \(workspace.active?.places.runtime?.theme.drawnFont ?? "the system's")")
             case "light": studio?.light(step.count < 3 ? nil : step[1] == "item" ? .item(last) : .colour(last))
             case "tap":
                 // On a Mac the phone is a window of its own; on an iPhone a view, drawn smaller.
@@ -188,6 +201,7 @@ struct ThemeHarness: View {
             switch pick {
             case .item(let id): return "\(map.css(of: id) ?? "-") (\(map.path(from: id).joined(separator: " > ")))"
             case .colour(let id): return map.colour(id)?.css ?? "no \(id)"
+            case .font(let name): return site.themeFonts.usual(name) ?? "no \(name)"
             }
         }
         say("   on the server: live \(await css(editor.siteId))" + (editor.draft == nil ? ", no draft" : ", draft \(await css(editor.draft!.id))") + "; here \(studio?.css(of: pick) ?? "-")")
@@ -327,8 +341,8 @@ struct ThemeHarness: View {
         }
         let runtimes = workspace.phones.compactMap(\.places.runtime)
         await time("the theme read, off the main thread") { _ = await config($0) }
-        await time("the theme put on every phone") { step in let next = await config(step); for runtime in runtimes { runtime.themeConfig = next; runtime.rebuildTheme() } }
-        await time("the theme put on one phone") { step in let next = await config(step); runtimes.first?.themeConfig = next; runtimes.first?.rebuildTheme() }
+        await time("the theme put on every phone") { step in let next = await config(step); for runtime in runtimes { runtime.useTheme(next) } }
+        await time("the theme put on one phone") { step in let next = await config(step); runtimes.first?.useTheme(next) }
         await time("the whole site put on every phone") { step in
             var colour = SiteColour(rgba)
             colour.hue = (colour.hue + Double(step) * 6 + 3).truncatingRemainder(dividingBy: 360)
@@ -343,7 +357,7 @@ struct ThemeHarness: View {
         guard let studio else { return "no studio" }
         let pick = studio.pick.map { "\($0) \(studio.title(of: $0)) \(studio.css(of: $0) ?? "-")" } ?? "nothing"
         let seen = studio.pick.flatMap { studio.find(studio.ids(of: $0), .both) }
-        return "picked \(pick); behind \(studio.behind); reach \(studio.reach); \(studio.pick.map { pick -> String in switch pick { case .item(let id), .colour(let id): return SiteThemeRows(studio).reach(of: id) } } ?? "")"
+        return "picked \(pick); behind \(studio.behind); reach \(studio.reach); \(studio.pick.map { pick -> String in switch pick { case .item(let id), .colour(let id), .font(let id): return SiteThemeRows(studio).reach(of: id) } } ?? "")"
             + "\n   seen \(seen?.pieces.count ?? 0) times on \(seen.flatMap { workspace.page($0.phone.pageId)?.title } ?? "no phone"); under \(studio.under ?? "-"); missed \(studio.missed != nil); dark \(studio.isDark)"
             + "\n   changes \(studio.changes.map(\.sentence)); draft \(workspace.editor.saveState); undo \(workspace.editor.undoName ?? "-")"
     }

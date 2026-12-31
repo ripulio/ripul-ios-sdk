@@ -49,6 +49,8 @@ public enum CmsMasthead {
         /// A title next to Back, or a centred metric sharing the row with Back.
         var barTitleLeading = false
         var navigationOverlap: Double = 0
+        /// How far the title stands from the top of the screen, whatever the phone's status bar. Nil: under the status bar.
+        var contentTop: Double?
         var lightStatusBar = false
 
         var leadingTitle: Bool { titleInBar && barTitleLeading }
@@ -101,6 +103,7 @@ public enum CmsMasthead {
         s.barTitleLeading = o.bool("barTitleLeading") == true
         s.lightStatusBar = o.bool("lightStatusBar") == true
         if let v = num("navigationOverlap", 0, 44) { s.navigationOverlap = v }
+        s.contentTop = num("contentTop", 0, 200)
         if let v = o.string("scroll"), v == "over" || v == "under" { s.scroll = v }
         if let v = o.string("cut"), v == "rounded" || v == "straight" { s.cut = v }
         return s
@@ -196,7 +199,7 @@ public enum CmsMasthead {
         return place(blocks) ?? blocks
     }
 
-    static func isUnset(_ setting: CmsJSON?) -> Bool {
+    package static func isUnset(_ setting: CmsJSON?) -> Bool {
         setting == nil || setting == .null || setting == .string("")
     }
 

@@ -90,7 +90,7 @@ struct CmsTagChipField: View {
     /// The site's own colour for a field's name, and for an empty field's words.
     var labelInk: Color? = nil
     var hintInk: Color? = nil
-    var fontFamily: String? = nil
+    var face: CmsFontFace? = nil
     var disabled: Bool = false
 
     @State private var draft = ""
@@ -102,8 +102,8 @@ struct CmsTagChipField: View {
     private var atLimit: Bool { maxItems.map { tags.count >= $0 } ?? false }
 
     private func uiFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        guard let fontFamily else { return .system(size: size, weight: weight) }
-        return Font.custom(fontFamily, size: size).weight(weight)
+        guard let face else { return .system(size: size, weight: weight) }
+        return face.font(weight) { .custom($0, size: size * face.scale) }
     }
 
     private func valueFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {

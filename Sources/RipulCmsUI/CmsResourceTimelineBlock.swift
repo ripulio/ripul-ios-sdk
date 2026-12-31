@@ -112,13 +112,13 @@ struct CmsResourceTimelineBlockView: View {
             Text(scale == "week"
                  ? CmsFileWeeks.weekLabel(axisStart, now: Date())
                  : axisStart.formatted(CmsCalendar.style.month(.wide).year().locale(Locale(identifier: "en_GB"))))
-                .font(.system(size: 15, weight: .bold))
+                .font(runtime.theme.font(exactly: 15, weight: .bold))
 
             if case .error(let message) = runtime.state(for: querySlug) {
                 CmsQueryErrorView(message: message, querySlug: querySlug)
             } else if case .ok = runtime.state(for: querySlug) {
                 if rows.isEmpty {
-                    Text("Nothing in this \(scale).").font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary).padding(.vertical, 20)
+                    Text("Nothing in this \(scale).").font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary).padding(.vertical, 20)
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         // Pinned names.
@@ -127,7 +127,7 @@ struct CmsResourceTimelineBlockView: View {
                             ForEach(rows, id: \.resource) { row in
                                 let h = CGFloat(row.collapsed ? 1 : row.lanes.count) * itemHeight
                                 HStack(spacing: 4) {
-                                    Text(row.resource).font(.system(size: 12.5, weight: .semibold)).lineLimit(2)
+                                    Text(row.resource).font(runtime.theme.font(exactly: 12.5, weight: .semibold)).lineLimit(2)
                                     if row.collapsible {
                                         Image(systemName: row.collapsed ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .bold))
                                     }
@@ -148,8 +148,8 @@ struct CmsResourceTimelineBlockView: View {
                                         let d = cal.date(byAdding: .day, value: i, to: axisStart)!
                                         let today = cal.isDateInToday(d)
                                         VStack(spacing: 0) {
-                                            Text(d.formatted(CmsCalendar.style.weekday(.narrow))).font(.system(size: 10))
-                                            Text("\(cal.component(.day, from: d))").font(.system(size: 12, weight: today ? .heavy : .semibold))
+                                            Text(d.formatted(CmsCalendar.style.weekday(.narrow))).font(runtime.theme.font(exactly: 10, weight: .regular))
+                                            Text("\(cal.component(.day, from: d))").font(runtime.theme.font(exactly: 12, weight: today ? .heavy : .semibold))
                                         }
                                         .foregroundColor(today ? runtime.theme.primary : runtime.theme.textSecondary)
                                         .frame(width: dayWidth, height: 30)
@@ -181,7 +181,7 @@ struct CmsResourceTimelineBlockView: View {
                                                     let left = max(0, x(it.start)), right = min(width, x(it.end))
                                                     Button { openItem = it } label: {
                                                         Text(it.label)
-                                                            .font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+                                                            .font(runtime.theme.font(exactly: 10.5, weight: .semibold)).lineLimit(1)
                                                             .foregroundColor(.white) // theme-exempt: text on a resource's own colour
                                                             .padding(.horizontal, 4)
                                                             .frame(width: max(right - left, 6), height: itemHeight - 6, alignment: .leading)

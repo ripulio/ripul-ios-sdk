@@ -259,12 +259,12 @@ struct CmsSiteTextModifier: ViewModifier {
     let fallbackSize: CGFloat
     let relativeTo: Font.TextStyle
     let colour: Color
-    /// The site's own typeface, for a style that names none, as the web's theme gives it.
-    let siteFamily: String?
+    /// The site's, whose own typeface is for a style that names none, as on the web.
+    let theme: CmsPortalTheme
     @ScaledMetric private var size: CGFloat
 
-    init(style: CmsSiteText, fallbackSize: CGFloat, relativeTo: Font.TextStyle, colour: Color, siteFamily: String? = nil) {
-        self.siteFamily = style.family == nil ? siteFamily : nil
+    init(style: CmsSiteText, fallbackSize: CGFloat, relativeTo: Font.TextStyle, colour: Color, theme: CmsPortalTheme) {
+        self.theme = theme
         self.style = style
         self.fallbackSize = fallbackSize
         self.relativeTo = relativeTo
@@ -274,11 +274,10 @@ struct CmsSiteTextModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let weight = style.weight.map(CmsTypography.weight(css:)) ?? .regular
-        let family = CmsSiteText.installedFamily(stack: style.family)
-        var font = family.map { Font.custom($0, fixedSize: size) } ?? .system(size: size)
-        font = siteFamily.map { Font.custom(CmsPortalTheme.faceName(family: $0, weight: weight), fixedSize: size) } ?? font.weight(weight)
+        let site = style.family == nil ? theme.bodyFace : nil, own = theme.face(style.family)
+        var font = site?.font(exactly: size, weight: weight) ?? own.map { face in face.font(weight) { .custom($0, fixedSize: size * face.scale) } } ?? .system(size: size).weight(weight)
         if style.italic { font = font.italic() }
-        if siteFamily == nil, family == nil, style.family == nil, style.size == nil {
+        if site == nil, style.family == nil, style.size == nil {
             // Neither family nor size from the site: the text style itself, as
             // before site text styles, whose lines are taller than a bare size's
             // (17 pt body is 22 pt a line, not 20).
@@ -312,26 +311,26 @@ struct CmsSiteFont: ViewModifier {
     func body(content: Content) -> some View {
         let style = runtime.themeConfig?.typography?.styles?[variant]
         let size = CmsCssLength.points(style?.fontSize, viewport: viewportWidth) ?? fallback
-        let family = CmsSiteText.installedFamily(stack: style?.fontFamily) ?? runtime.theme.fontFamily
+        let face = runtime.theme.face(style?.fontFamily) ?? runtime.theme.bodyFace
         let w = CmsTypography.weight(css: weight ?? style?.fontWeight ?? 400)
-        return content.modifier(Scaled(family: family, size: size, weight: w, italic: style?.fontStyle == "italic", relativeTo: relativeTo))
+        return content.modifier(Scaled(face: face, size: size, weight: w, italic: style?.fontStyle == "italic", relativeTo: relativeTo))
     }
 
     private struct Scaled: ViewModifier {
-        let family: String?
+        let face: CmsFontFace?
         let weight: Font.Weight
         let italic: Bool
         @ScaledMetric private var size: CGFloat
 
-        init(family: String?, size: CGFloat, weight: Font.Weight, italic: Bool, relativeTo: Font.TextStyle) {
-            self.family = family
+        init(face: CmsFontFace?, size: CGFloat, weight: Font.Weight, italic: Bool, relativeTo: Font.TextStyle) {
+            self.face = face
             self.weight = weight
             self.italic = italic
             _size = ScaledMetric(wrappedValue: size, relativeTo: relativeTo)
         }
 
         func body(content: Content) -> some View {
-            var font = family.map { Font.custom(CmsPortalTheme.faceName(family: $0, weight: weight), fixedSize: size) } ?? .system(size: size, weight: weight)
+            var font = face?.font(exactly: size, weight: weight) ?? .system(size: size, weight: weight)
             if italic { font = font.italic() }
             return content.font(font)
         }

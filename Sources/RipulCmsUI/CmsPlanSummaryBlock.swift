@@ -95,7 +95,7 @@ struct CmsPlanSummaryBlockView: View {
     private func message(_ text: String, retry: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "creditcard").foregroundColor(runtime.theme.primary)
-            Text(text).font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(runtime.theme.font(exactly: 15, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
             if retry { Button("Try again") { Task { await fetch() } }.buttonStyle(.borderless) }
         }
         .padding(16)
@@ -170,10 +170,10 @@ struct CmsPlanSummaryBlockView: View {
         return AnyView(VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 if let product = p.string("productName"), !product.isEmpty {
-                    Text(product.uppercased()).font(.system(size: 12, weight: .bold)).tracking(1).opacity(0.85)
+                    Text(product.uppercased()).font(runtime.theme.font(exactly: 12, weight: .bold)).tracking(1).opacity(0.85)
                 }
-                Text(hero).font(.system(size: 22, weight: .heavy))
-                if let subline { Text(subline).font(.system(size: 15)).opacity(0.9) }
+                Text(hero).font(runtime.theme.font(exactly: 22, weight: .heavy))
+                if let subline { Text(subline).font(runtime.theme.font(exactly: 15, weight: .regular)).opacity(0.9) }
             }
             .foregroundColor(runtime.theme.primaryContrast)
             .padding(20)
@@ -182,21 +182,21 @@ struct CmsPlanSummaryBlockView: View {
             .cmsInspectorID("Cms.planSummary.hero")
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Your plan").font(.system(size: 13, weight: .bold)).foregroundColor(runtime.theme.textSecondary)
+                Text("Your plan").font(runtime.theme.font(exactly: 13, weight: .bold)).foregroundColor(runtime.theme.textSecondary)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(unitAmount.map { Self.money($0, currency) } ?? "—")
-                        .font(.system(size: 44, weight: .heavy)).foregroundColor(runtime.theme.primary)
-                    if !perLine.isEmpty { Text(perLine).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary) }
+                        .font(runtime.theme.font(exactly: 44, weight: .heavy)).foregroundColor(runtime.theme.primary)
+                    if !perLine.isEmpty { Text(perLine).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary) }
                 }
                 if let estimateLine {
-                    Text(estimateLine).font(.system(size: 14, weight: .semibold))
+                    Text(estimateLine).font(runtime.theme.font(exactly: 14, weight: .semibold))
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: runtime.theme.inputRadius).fill(runtime.theme.tint))
                 }
                 ForEach(features, id: \.self) { feature in
                     Label {
-                        Text(feature).font(.system(size: 14))
+                        Text(feature).font(runtime.theme.font(exactly: 14, weight: .regular))
                     } icon: {
                         Image(systemName: "checkmark.circle.fill").foregroundColor(runtime.theme.primary)
                     }
@@ -215,20 +215,20 @@ struct CmsPlanSummaryBlockView: View {
             .cmsInspectorID("Cms.planSummary.plan")
 
             VStack(alignment: .leading, spacing: 0) {
-                Text("Billing").font(.system(size: 13, weight: .bold)).foregroundColor(runtime.theme.textSecondary)
+                Text("Billing").font(runtime.theme.font(exactly: 13, weight: .bold)).foregroundColor(runtime.theme.textSecondary)
                     .padding(.bottom, 6)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider() }
                     HStack(alignment: .firstTextBaseline) {
-                        Text(row.0).font(.system(size: 14)).foregroundColor(runtime.theme.textSecondary)
+                        Text(row.0).font(runtime.theme.font(exactly: 14, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                         Spacer(minLength: 12)
                         if index == 0 {
-                            Text(row.1).font(.system(size: 12, weight: .bold))
+                            Text(row.1).font(runtime.theme.font(exactly: 12, weight: .bold))
                                 .foregroundColor(overdue ? .white : runtime.theme.primary) // theme-exempt: text on the error pill
                                 .padding(.horizontal, 10).padding(.vertical, 3)
                                 .background(Capsule().fill(overdue ? runtime.theme.error : runtime.theme.tint))
                         } else {
-                            Text(row.1).font(.system(size: 14, weight: .semibold)).multilineTextAlignment(.trailing)
+                            Text(row.1).font(runtime.theme.font(exactly: 14, weight: .semibold)).multilineTextAlignment(.trailing)
                         }
                     }
                     .padding(.vertical, 9)
@@ -253,7 +253,7 @@ struct CmsPlanSummaryBlockView: View {
                 .disabled(busy != nil)
                 .padding(.top, 10)
                 if let actionError {
-                    Text(actionError).font(.system(size: 13)).foregroundColor(runtime.theme.error).padding(.top, 6)
+                    Text(actionError).font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.error).padding(.top, 6)
                 }
             }
             .padding(18)

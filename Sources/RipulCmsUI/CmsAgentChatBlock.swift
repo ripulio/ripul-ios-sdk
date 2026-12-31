@@ -38,7 +38,7 @@ package struct CmsAgentChatBlockView: View {
         if runtime.client.keepsNothing {
             // It signs in as the app does, so it would answer as somebody other than the page is shown to.
             Label("The agent's chat isn't shown while the site is looked at as somebody else.", systemImage: "message")
-                .font(.footnote).foregroundColor(.secondary).padding(12)
+                .font(runtime.theme.font(.footnote)).foregroundColor(.secondary).padding(12)
         } else if block.props.bool("fab") == true || runtime.isTabFloating(block) {
             // The web's floating button: the page draws it (CmsFloatingChatHost);
             // the block holds its place in the page only to register it.
@@ -54,7 +54,7 @@ package struct CmsAgentChatBlockView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let title = block.props.string("title"), !title.isEmpty {
                 Text(title)
-                    .font(.headline)
+                    .font(runtime.theme.font(.headline, weight: .semibold))
             }
             if #available(iOS 16.0, macOS 14.0, *) {
                 CmsHostAgentChat(block: block, runtime: runtime)
@@ -69,7 +69,7 @@ package struct CmsAgentChatBlockView: View {
                 )
             } else {
                 Label("Agent chat needs a newer OS", systemImage: "message")
-                    .font(.footnote)
+                    .font(runtime.theme.font(.footnote))
                     .foregroundColor(.secondary)
                     .padding(12)
             }
@@ -112,7 +112,7 @@ package struct CmsFloatingChatHost: View {
                 open = true
             } label: {
                 Label(label, systemImage: "bubble.left.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(runtime.theme.font(exactly: 17, weight: .semibold))
                     .foregroundColor(runtime.theme.primaryContrast)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 14)
@@ -174,7 +174,7 @@ package struct CmsChatAccessory: View {
                     .foregroundStyle(runtime.theme.textPrimary)
                 if placement != .inline, let subtitle = block.props.string("headerSubtitle"), !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.ripul(.footnote))
+                        .font(runtime.theme.words(.footnote))
                         .foregroundStyle(runtime.theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -210,10 +210,10 @@ package struct CmsFloatingChatSheet: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
                         Text(block.props.string("title").flatMap { $0.isEmpty ? nil : $0 } ?? "Chat")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(runtime.theme.font(exactly: 16, weight: .semibold))
                         if let subtitle = block.props.string("headerSubtitle"), !subtitle.isEmpty {
                             Text(subtitle)
-                                .font(.system(size: 12))
+                                .font(runtime.theme.font(exactly: 12, weight: .regular))
                                 .foregroundColor(runtime.theme.textSecondary)
                         }
                     }

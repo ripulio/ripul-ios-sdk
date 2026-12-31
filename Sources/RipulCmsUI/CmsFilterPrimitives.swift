@@ -414,7 +414,7 @@ struct CmsFilterPillsBlockView: View {
                                     setSelected(active ? fallback : item.value)
                                 } label: {
                                     Text(item.label)
-                                        .font(.ripul(.caption, weight: active ? .semibold : .regular))
+                                        .font(runtime.theme.words(.caption, weight: active ? .semibold : .regular))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(active ? runtime.theme.primary.opacity(0.16) : runtime.theme.surfaceMuted, in: Capsule())

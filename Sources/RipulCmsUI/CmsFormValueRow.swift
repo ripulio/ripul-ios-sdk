@@ -48,9 +48,12 @@ struct CmsFormValueRow: View {
                 .frame(minHeight: 44)
         case .toggle:
             Button { toggle.toggle() } label: {
-                Label(toggle ? on ?? "On" : "Off", systemImage: input.icon ?? (toggle ? "checkmark.circle" : "circle"))
-                    .labelStyle(.titleAndIcon)
-                    .frame(minHeight: 44)
+                // The picture is at the row's end, as on the rows beside it.
+                HStack(spacing: 8) {
+                    Text(toggle ? on ?? "On" : "Off")
+                    Image(systemName: input.icon ?? (toggle ? "checkmark.circle" : "circle"))
+                }
+                .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(input.displayLabel)

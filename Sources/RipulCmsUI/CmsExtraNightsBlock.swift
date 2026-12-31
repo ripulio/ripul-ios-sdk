@@ -50,7 +50,7 @@ struct CmsExtraNightsBlockView: View {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
             } else if all.isEmpty, candidates != nil {
                 Text("No upcoming booking has a free night beside it just now.")
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .foregroundStyle(.ripul(.textSecondary))
             } else if !all.isEmpty {
                 list(all, levers: levers, picked: picked)
@@ -80,7 +80,7 @@ struct CmsExtraNightsBlockView: View {
             Button("Cancel", role: .cancel) {}
             Button("Send") { Task { await run(preview: false, picked: picked) } }
         } message: {
-            Text("Each guest is emailed the free nights beside their stay at \(levers.discountPct ?? 0)% off, paid in full by card if they take one. Lodgify is changed only once they pay.")
+            Text("Each guest is emailed the free nights beside their stay at \(levers.discountPct ?? 0)% off, paid in full by card if they take one. Your booking system is updated only once they pay.")
         }
         .cmsInspectorID("Cms.extraNights")
     }
@@ -94,9 +94,9 @@ struct CmsExtraNightsBlockView: View {
                     .frame(maxWidth: 80)
                     .textFieldStyle(.roundedBorder)
             }
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             Text(help)
-                .font(.ripul(.caption))
+                .font(runtime.theme.words(.caption))
                 .foregroundStyle(valid ? .ripul(.textSecondary) : .ripul(.danger))
         }
     }
@@ -108,7 +108,7 @@ struct CmsExtraNightsBlockView: View {
         let shownPicked = shownChoosable.filter { chosen.contains($0.orderId) }
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.ripul(.textSecondary))
-            TextField("Search by guest, email, reference, cottage or month", text: $search)
+            TextField("Search by guest, email, reference, unit or month", text: $search)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityLabel("Search the bookings")
@@ -116,7 +116,7 @@ struct CmsExtraNightsBlockView: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: runtime.theme.cardCorner(10), style: .continuous).fill(Color.ripul(.surface)))
         Toggle("Only those that can be offered now", isOn: $onlyOfferable)
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             .tint(runtime.theme.primary)
         HStack(spacing: 10) {
             let allPicked = !shownChoosable.isEmpty && shownPicked.count == shownChoosable.count
@@ -132,12 +132,12 @@ struct CmsExtraNightsBlockView: View {
             .disabled(shownChoosable.isEmpty)
             .accessibilityLabel("Choose every booking shown that can be offered")
             Text("\(shown.count == all.count ? "\(all.count) booking\(all.count == 1 ? "" : "s") with free nights beside them" : "\(shown.count) of \(all.count) shown") · \(picked.count) chosen")
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
                 .foregroundStyle(.ripul(.textSecondary))
         }
         if shown.isEmpty {
             Text("No booking matches that search.")
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
                 .foregroundStyle(.ripul(.textSecondary))
         }
         ForEach(shown) { row($0, why: levers.heldBack($0)) }
@@ -154,9 +154,9 @@ struct CmsExtraNightsBlockView: View {
                         .font(.ripul(.title3))
                         .foregroundStyle(isChosen ? runtime.theme.primary : Color.ripul(.textTertiary))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("\(c.guest) · \(c.units.joined(separator: " and "))").font(.ripul(.headline))
+                        Text("\(c.guest) · \(c.units.joined(separator: " and "))").font(runtime.theme.words(.headline))
                         Text("\(CmsBookingWording.weekdayDay(c.arrival)) – \(CmsBookingWording.weekdayDay(c.departure)) · \(c.source) · \(c.reference) · \(c.email)")
-                            .font(.ripul(.subheadline))
+                            .font(runtime.theme.words(.subheadline))
                             .foregroundStyle(.ripul(.textSecondary))
                         CmsFlowRow(spacing: 6) {
                             ForEach(c.before.reversed(), id: \.self) {
@@ -167,7 +167,7 @@ struct CmsExtraNightsBlockView: View {
                             }
                         }
                         Text(why ?? history(c))
-                            .font(.ripul(.caption))
+                            .font(runtime.theme.words(.caption))
                             .foregroundStyle(why != nil ? .ripul(.warning) : .ripul(.textSecondary))
                     }
                 }

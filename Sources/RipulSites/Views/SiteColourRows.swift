@@ -8,7 +8,7 @@ struct SiteUnlinked {
 }
 
 extension SiteSettingsRows {
-    private static let toTheme = "!theme", toFixed = "!fixed", toFormer = "!former"
+    private static let toTheme = "!theme", toFixed = "!fixed", toFormer = "!former", toNew = "!new"
 
     /// A colour. One that follows the theme says which name it goes by, and has no picker beside it: a colour picked there took
     /// the name's place, and nothing said that the theme no longer reached it. To be written out here is asked for by name, and
@@ -26,7 +26,11 @@ extension SiteSettingsRows {
         }
         // The site's own names say what a thing is, so they come first; then those every site has.
         let own = named.filter { !Self.isEverySites($0.name) }, every = named.filter { Self.isEverySites($0.name) }
-        let names = [option("", "Default", "", ["isChosen": Self.yes(now == nil)])] + (own + every).map { one in
+        // A new one follows the name this has now, or the theme's colour for text where it has none.
+        let isText = isPiece && context.value(Array(path.dropLast()))?.objectValue?.string("kind") == "text" && field.key == "color"
+        let follows: String? = switch link { case .theme(let name, nil): name; case .unset where isText: "text"; default: nil }
+        let new = follows == nil ? [] : [option(Self.toNew, "New Name…", "plus")]
+        let names = new + [option("", "Default", "", ["isChosen": Self.yes(now == nil), "divider": Self.yes(!new.isEmpty)])] + (own + every).map { one in
             option(one.name, one.label, "", ["colour": .string(CmsHex.of(one.colour)), "isChosen": Self.yes(one.name == now), "divider": Self.yes(one.name == own.first?.name || one.name == every.first?.name)])
         }
         let behind: [String: CmsJSON] = ["behind": .array(names.map(CmsJSON.object))]
@@ -37,7 +41,7 @@ extension SiteSettingsRows {
         if link != .fixed { options.append(option(Self.toFixed, "Fixed Colour, Just Here…", "pin", ["divider": Self.yes(true)])) }
 
         // With none set, a text is in the theme's colour for text.
-        let usual = isPiece && context.value(Array(path.dropLast()))?.objectValue?.string("kind") == "text" && field.key == "color" ? SiteThemeWords.title("text") : "Default"
+        let usual = isText ? SiteThemeWords.title("text") : "Default"
         let shown = link.title ?? now.map { $0.contains("{") ? SiteTemplate($0).plain { SiteValue.label($0, among: []) } : $0 } ?? usual
         func set(_ value: String?, _ name: String) { context.colour(path, to: value.map(CmsJSON.string), name: name) }
         put(line.id, "themeColour", field.label, depth: line.depth, [
@@ -58,6 +62,7 @@ extension SiteSettingsRows {
                 set(css.isEmpty ? "#808080" : css, "Fix \(field.label)")
             // The menu it is in was pressed, and nothing in that.
             case ("set", "names"): break
+            case ("set", Self.toNew): if let follows { context.nameAnew(path, following: follows) }
             case ("set", _): set(to.isEmpty ? nil : to, "Change \(field.label)")
             default: break
             }

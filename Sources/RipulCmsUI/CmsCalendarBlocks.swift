@@ -118,6 +118,8 @@ struct CmsSimpleCalendarBlockView: View {
     }
     /// Behind the whole calendar, its header included.
     private var surfaceFill: Color? { surfaceRole("fill") }
+    /// The site's own gradient there, as its mastheads have.
+    private var hasGradient: Bool { block.props.object("surface")?.bool("gradient") == true }
     /// Day numbers, the month title and the arrows.
     private var surfaceText: Color? { surfaceRole("text") }
     /// Weekday letters, other months' days and the "Pick a date" line.
@@ -185,16 +187,21 @@ struct CmsSimpleCalendarBlockView: View {
         .padding(.top, bleed?.underTop ?? 0)
         // `overlap`: empty surface at the bottom for what follows to cover.
         .padding(.bottom, overlap)
-        .background(
-            // The web passes backgroundColor RAW into sx — theme tokens are
-            // NOT resolved for this prop and render as no background at all,
-            // letting the block frame's fill show through (real portals rely
-            // on this: token bg + coloured frame = transparent block on the
-            // frame colour). Mirror exactly: CSS literals only, else clear.
-            (bleed.map { AnyShape($0.shape(radius: 14)) } ?? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))
-                .fill(surfaceFill ?? CmsCss.color(block.props.string("backgroundColor")) ?? Color.clear)
-                .cmsToScreenSides(bleed != nil)
-        )
+        .background {
+            let shape = bleed.map { AnyShape($0.shape(radius: 14)) } ?? AnyShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            if hasGradient {
+                // scroll-ok: one behind the whole calendar, whose size a gradient from corner to corner is worked out from
+                GeometryReader { shape.fill(runtime.theme.gradient(across: $0.size)) }.cmsToScreenSides(bleed != nil)
+            } else {
+                // The web passes backgroundColor RAW into sx — theme tokens are
+                // NOT resolved for this prop and render as no background at all,
+                // letting the block frame's fill show through (real portals rely
+                // on this: token bg + coloured frame = transparent block on the
+                // frame colour). Mirror exactly: CSS literals only, else clear.
+                shape.fill(surfaceFill ?? CmsCss.color(block.props.string("backgroundColor")) ?? Color.clear)
+                    .cmsToScreenSides(bleed != nil)
+            }
+        }
         .onAppear {
             runtime.ensureLoaded(querySlug)
             if let query = headerQuery { runtime.ensureLoaded(query) }
@@ -1058,7 +1065,7 @@ struct CmsSimpleCalendarBlockView: View {
     /// system's own calendar has it.
     private func dayNames(_ decoration: CmsCalendarDecorations.Day?, look: CmsDayLook, dimmed: Bool) -> some View {
         let narrow = look.narrowNames
-        let font = Font.system(size: narrow ? 9.5 : 11.5)
+        let font = runtime.theme.font(exactly: narrow ? 9.5 : 11.5, weight: .regular)
         return VStack(spacing: look.nameGap) {
             ForEach(Array((decoration?.names ?? []).enumerated()), id: \.offset) { _, name in
                 let colour = name.color.flatMap { runtime.color($0) } ?? selectionColor
@@ -1372,14 +1379,14 @@ struct CmsSimpleCalendarBlockView: View {
                             holdWhileLoading: config.look == .images,
                             rounded: config.imageShape == .rounded,
                             border: border,
-                            letterFamily: runtime.theme.fontFamily
+                            letterFace: runtime.theme.bodyFace
                         )
                     }
                 }
             }
             if config.overflow == .badge, overflow > 0 {
                 Text("+\(overflow)")
-                    .font(.system(size: size * 0.58, weight: .bold))
+                    .font(runtime.theme.font(exactly: size * 0.58, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
                     .foregroundColor(runtime.theme.primary)
@@ -1392,7 +1399,7 @@ struct CmsSimpleCalendarBlockView: View {
                 let font = look?.markerMetrics.map { CGFloat(CmsCalendarDecorations.overflowFont($0)) }
                     ?? max(9, (size * 0.8).rounded())
                 Text(text)
-                    .font(.system(size: font, weight: config.overflow == .plus ? .heavy : .medium))
+                    .font(runtime.theme.font(exactly: font, weight: config.overflow == .plus ? .heavy : .medium))
                     .foregroundColor(overflowColor)
                     .lineLimit(1)
                     .fixedSize()
@@ -1969,7 +1976,7 @@ struct CmsMarkerView: View {
     var rounded = false
     var border: (CGFloat, Color)?
     /// The family a letter on the marker is drawn in: the site's, or the system's without one.
-    var letterFamily: String?
+    var letterFace: CmsFontFace?
     @State private var image: CmsPlatformImage?
     @State private var loading = true
     @State private var localRevision = 0
@@ -1984,8 +1991,7 @@ struct CmsMarkerView: View {
     }
 
     private func letterFont(_ points: CGFloat) -> Font {
-        letterFamily.map { .custom(CmsPortalTheme.faceName(family: $0, weight: .semibold), fixedSize: points) }
-            ?? .system(size: points, weight: .semibold)
+        letterFace?.font(exactly: points, weight: .semibold) ?? .system(size: points, weight: .semibold)
     }
 
     /// The border, outside the marker's size (the web's box-shadow), so it

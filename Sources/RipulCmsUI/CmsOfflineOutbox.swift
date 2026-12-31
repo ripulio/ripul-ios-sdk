@@ -1920,7 +1920,7 @@ public struct CmsOfflineStatusButton: View {
 
                     if badgeCount > 0 {
                         Text(badgeCount > 9 ? "9+" : "\(badgeCount)")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(runtime.theme.font(exactly: 10, weight: .bold))
                             .foregroundStyle(runtime.theme.primaryContrast)
                             .padding(.horizontal, 4)
                             .frame(minWidth: 16, minHeight: 16)
@@ -1979,7 +1979,7 @@ private struct CmsOfflineQueueSheet: View {
                         Text(connectivity.isOnline
                              ? "Connected — queued changes sync automatically."
                              : "Offline — saved on this device until signal returns.")
-                            .font(.ripul(.footnote))
+                            .font(runtime.theme.words(.footnote))
                             .foregroundStyle(runtime.theme.textSecondary)
                     }
                 }
@@ -1987,7 +1987,7 @@ private struct CmsOfflineQueueSheet: View {
                 if outbox.items.isEmpty && outbox.errorLog.isEmpty {
                     Section {
                         Text("All changes are synced.")
-                            .font(.ripul(.subheadline))
+                            .font(runtime.theme.words(.subheadline))
                             .foregroundStyle(runtime.theme.textSecondary)
                     }
                 }
@@ -1998,38 +1998,38 @@ private struct CmsOfflineQueueSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(item.displayName)
-                                        .font(.ripul(.subheadline))
+                                        .font(runtime.theme.words(.subheadline))
                                         .foregroundStyle(runtime.theme.textPrimary)
                                     Spacer()
                                     Text(item.createdAt, style: .time)
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(runtime.theme.textSecondary)
                                 }
                                 if let message = item.status.failureMessage {
                                     Text(message)
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(runtime.theme.error)
                                     HStack(spacing: 12) {
                                         Button("Retry") {
                                             outbox.retryItem(item.id)
                                             Task { await runtime.drainOfflineOutbox() }
                                         }
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         if let logged = outbox.latestError(forQueueItemId: item.id) {
                                             NavigationLink("Advanced") {
                                                 CmsOfflineDiagnosticsView(entry: logged, runtime: runtime)
                                             }
-                                            .font(.ripul(.caption))
+                                            .font(runtime.theme.words(.caption))
                                             .fixedSize()
                                         }
                                         Button("Discard", role: .destructive) {
                                             runtime.discardOfflineOutboxItem(item.id)
                                         }
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                     }
                                 } else {
                                     Text(outbox.isSyncing ? "Syncing…" : "Waiting for connection")
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(runtime.theme.textSecondary)
                                 }
                             }
@@ -2044,17 +2044,17 @@ private struct CmsOfflineQueueSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
                                     Text(entry.displayName)
-                                        .font(.ripul(.subheadline))
+                                        .font(runtime.theme.words(.subheadline))
                                         .foregroundStyle(runtime.theme.textPrimary)
                                     Text(entry.phase.label)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(runtime.theme.font(exactly: 11, weight: .medium))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(Capsule().fill(runtime.theme.surfaceMuted))
                                         .foregroundStyle(runtime.theme.textSecondary)
                                     if entry.resolved {
                                         Text("Resolved")
-                                            .font(.system(size: 11, weight: .medium))
+                                            .font(runtime.theme.font(exactly: 11, weight: .medium))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(Capsule().fill(runtime.theme.primary.opacity(0.14)))
@@ -2062,17 +2062,17 @@ private struct CmsOfflineQueueSheet: View {
                                     }
                                     Spacer()
                                     Text(entry.occurredAt, style: .time)
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(runtime.theme.textSecondary)
                                 }
                                 Text(entry.summary)
-                                    .font(.ripul(.caption))
+                                    .font(runtime.theme.words(.caption))
                                     .foregroundStyle(entry.resolved ? runtime.theme.textSecondary : runtime.theme.error)
                                 NavigationLink {
                                     CmsOfflineDiagnosticsView(entry: entry, runtime: runtime)
                                 } label: {
                                     Label("Advanced", systemImage: "wrench.and.screwdriver")
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(runtime.theme.primary)
                                 }
                                 .cmsInspectorID("Cms.offline.error.advanced")
@@ -2091,7 +2091,7 @@ private struct CmsOfflineQueueSheet: View {
                             Button("Clear") {
                                 outbox.clearErrorLog()
                             }
-                            .font(.ripul(.caption))
+                            .font(runtime.theme.words(.caption))
                             .textCase(nil)
                         }
                     }
@@ -2137,10 +2137,10 @@ private struct CmsOfflineDiagnosticsView: View {
                 diagRow("Attempt", "\(entry.attempt)")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Message")
-                        .font(.ripul(.caption))
+                        .font(runtime.theme.words(.caption))
                         .foregroundStyle(runtime.theme.textSecondary)
                     Text(entry.summary)
-                        .font(.ripul(.subheadline))
+                        .font(runtime.theme.words(.subheadline))
                         .foregroundStyle(runtime.theme.error)
                         .textSelection(.enabled)
                 }
@@ -2162,7 +2162,7 @@ private struct CmsOfflineDiagnosticsView: View {
                 if let raw = diag.rawDetail, !raw.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Detail")
-                            .font(.ripul(.caption))
+                            .font(runtime.theme.words(.caption))
                             .foregroundStyle(runtime.theme.textSecondary)
                         Text(raw)
                             .font(.system(.caption, design: .monospaced))
@@ -2218,7 +2218,7 @@ private struct CmsOfflineDiagnosticsView: View {
     private func diagRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(label)
-                .font(.ripul(.caption))
+                .font(runtime.theme.words(.caption))
                 .foregroundStyle(runtime.theme.textSecondary)
             Spacer(minLength: 8)
             Text(value)

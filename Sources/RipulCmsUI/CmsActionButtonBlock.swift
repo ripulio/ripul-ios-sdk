@@ -688,7 +688,7 @@ struct CmsActionButtonBlockView: View {
                                 .font(.ripulIcon(.caption2))
                         }
                         Text(title)
-                            .font(.ripul(.caption))
+                            .font(runtime.theme.words(.caption))
                             .lineLimit(1)
                     }
                     .foregroundStyle(isStateActive ? Color.accentColor : Color.ripul(.textSecondary))

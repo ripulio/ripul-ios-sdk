@@ -87,18 +87,18 @@ struct CmsWorkspaceCard: View {
             let switchable = rows.count > 1
             let card = HStack(spacing: 10) {
                 Text(initials(for: title))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(runtime.theme.font(exactly: 12, weight: .bold))
                     .foregroundStyle(runtime.theme.primaryContrast)
                     .frame(width: 30, height: 30)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(runtime.theme.gradient))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(runtime.theme.font(exactly: 15, weight: .semibold))
                         .foregroundStyle(runtime.theme.textPrimary)
                         .lineLimit(1)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(size: 12))
+                            .font(runtime.theme.font(exactly: 12, weight: .regular))
                             .foregroundStyle(runtime.theme.textSecondary)
                             .lineLimit(1)
                     }

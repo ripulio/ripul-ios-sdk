@@ -709,6 +709,12 @@ struct CmsCardFace: View {
         return style.tone(name)
     }
 
+    /// What a card is drawn on, with the card's shadow.
+    private func surface(_ fill: some View, isRaised: Bool) -> some View {
+        fill.shadow(color: isRaised ? style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color : .clear,
+                    radius: isRaised ? style.number("surface", "shadow", "radius") : 0, y: isRaised ? style.number("surface", "shadow", "offsetY") : 0)
+    }
+
     var body: some View {
         let tone = self.tone
         let radius = style.number("surface", "cornerRadius")
@@ -808,16 +814,14 @@ struct CmsCardFace: View {
             .padding(.bottom, cardOverlap)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { if !bareSurface { shape.fill(tone?.fill ?? style.color("surface", "fill")) } }
-        .background { if !bareSurface, bleed != nil { Rectangle().fill(tone?.fill ?? style.color("surface", "fill")).cmsToScreenSides() } }
+        // The shadow is the surface's. On all of the card, each word and picture on it cast one too, a grey haze around it.
+        .background { if !bareSurface { surface(shape.fill(tone?.fill ?? style.color("surface", "fill")), isRaised: bleed == nil) } }
+        .background { if !bareSurface, bleed != nil { surface(Rectangle().fill(tone?.fill ?? style.color("surface", "fill")).cmsToScreenSides(), isRaised: true) } }
         .overlay {
             if !bareSurface, style.number("surface", "border", "width") > 0 {
                 shape.stroke(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))
             }
         }
-        .shadow(color: bareSurface ? .clear : style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
-                radius: bareSurface ? 0 : style.number("surface", "shadow", "radius"),
-                y: bareSurface ? 0 : style.number("surface", "shadow", "offsetY"))
         .contentShape(shape)
         .redacted(reason: placeholder ? .placeholder : [])
 
@@ -1186,7 +1190,7 @@ struct CmsCardButtonStyle: ButtonStyle {
             .padding(.vertical, style.number("buttons", "paddingVertical"))
             .background {
                 switch look {
-                case "filled": shape.fill(colour)
+                case "filled": shape.fill(CmsPortalTheme.fill(colour, to: accent == nil ? style.run("buttons", "color") : nil))
                 case "tinted": shape.fill(colour.opacity(0.12))
                 case "outlined": shape.strokeBorder(colour, lineWidth: strokeWidth)
                 default: Color.clear
@@ -1402,14 +1406,16 @@ struct CmsPagedCarousel<Page: View>: View {
                         .accessibilityLabel("Card \(displayIndex + 1) of \(ids.count)")
                     }
                 }
-                .background(shape.fill(style.color("surface", "fill")))
+                .background {
+                    shape.fill(style.color("surface", "fill"))
+                        .shadow(color: style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
+                                radius: style.number("surface", "shadow", "radius"), y: style.number("surface", "shadow", "offsetY"))
+                }
                 .overlay {
                     if style.number("surface", "border", "width") > 0 {
                         shape.stroke(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))
                     }
                 }
-                .shadow(color: style.rgba("surface", "shadow", "color").withAlpha(Double(style.number("surface", "shadow", "opacity"))).color,
-                        radius: style.number("surface", "shadow", "radius"), y: style.number("surface", "shadow", "offsetY"))
             } else {
                 VStack(spacing: 8) {
                     scroll.scrollClipDisabled()

@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import SwiftUI
 import UIKit
+import RipulCmsCore
 import RipulCmsUI
 
 /// A phone on the desk: which page it shows, at what size.
@@ -17,6 +18,9 @@ public final class SitePhone: ObservableObject, Identifiable {
     @Published var worn: ColorScheme?
     /// What its screen is told. Nil follows the app.
     var isDark: Bool? { (worn ?? look?.forcedColorScheme).map { $0 == .dark } }
+    /// Whose version of the theme it shows: its fonts, and what the site says is different there. The iPhone's own unless somebody
+    /// asks to see another's.
+    @Published var platform = CmsThemePlatform.ios
     /// The site in another theme on this phone alone, as raw JSON; nil draws the draft's.
     @Published public var theme: CmsJSON?
     /// Its top left corner on the desk, in points at full size.
@@ -103,6 +107,8 @@ public final class SiteWorkspace: ObservableObject {
     @Published var sheet: SitePanel?
     /// The name of a new page is being asked for (`SiteNewPage`).
     @Published var isNamingPage = false
+    /// A new name in the theme is being asked for (`SiteNewName`).
+    @Published var naming: SiteNaming?
     /// Several phones at once, each smaller, on an iPhone.
     @Published var isWide = false { didSet { if isWide != oldValue { together() } } }
     /// What is done on one of them is done on the others (`SitePhoneSync`).
@@ -126,6 +132,13 @@ public final class SiteWorkspace: ObservableObject {
     @Published var undoes: SiteVersion?
     /// Something that was asked for and didn't happen.
     @Published var problem: String?
+    /// Of a panel with two sides (`siteTurnsOver`), the tool's list is asked for in place of what is picked: the outline, or the
+    /// theme's fonts and colours. With nothing picked it is there by itself.
+    @Published var showsOutline = false
+    /// What is folded away in the outline, by its lines. It comes and goes, and is as it was left.
+    @Published var folded: Set<String> = []
+    /// Something on the page of the phone in hand came, went or was laid out again, or rows came for it: for a list of what is there.
+    let pageDidChange = PassthroughSubject<Void, Never>()
     /// The names colours went by before they were written out here, by where they are (`SiteColourRows.swift`).
     var unlinked: [SiteBlockRef: [[SiteKey]: SiteUnlinked]] = [:]
     /// The site as it was when the draft was made, once somebody wants to know, and which draft that was.
@@ -145,6 +158,7 @@ public final class SiteWorkspace: ObservableObject {
         if let tool { lastTool = tool.id }
         tool?.ended(self)
         showsPanel = false
+        showsOutline = false
         tool = next
         // The app asks who it is before it is used. Whoever takes up a tool has come for the pages.
         if next == nil { showing.ask() } else { showing.skip() }
@@ -285,6 +299,7 @@ public final class SiteWorkspace: ObservableObject {
         let home = pages.first(where: \.isHome) ?? pages.first
         let phone = SitePhone(app: app, pageId: app.places.page ?? home?.id ?? "")
         take(phone)
+        phone.$platform.dropFirst().removeDuplicates().sink { [weak app] in app?.platform = $0 }.store(in: &watching)
         // Nothing of Sites' own draws it: a theme tried on it is the app's to wear.
         phone.$theme.dropFirst().removeDuplicates().sink { [weak self, weak app] json in
             self?.trying?.cancel()

@@ -79,6 +79,8 @@ public struct CmsBookingOrderStatus: Codable, Equatable, Sendable {
     public var paidNowMinor: Int
     public var balanceMinor: Int
     public var balanceDueOn: String?
+    public var pointsUsed: Int?
+    public var pointsDiscountMinor: Int?
     public var guestFirstName: String
     public var guestEmail: String
 
@@ -115,14 +117,95 @@ public struct CmsBookingQuote: Decodable, Equatable, Sendable {
         public var reason: String?
     }
 
+    public struct RewardBucket: Decodable, Equatable, Sendable {
+        public var maxPoints: Int
+        public var pencePerPoint: Double
+
+        public init(maxPoints: Int, pencePerPoint: Double) {
+            self.maxPoints = maxPoints
+            self.pencePerPoint = pencePerPoint
+        }
+    }
+
+    public struct Rewards: Decodable, Equatable, Sendable {
+        public var availablePoints: Int
+        public var minPoints: Int
+        public var maxPointsUsable: Int
+        public var maxDiscountMinor: Int
+        public var appliedPoints: Int
+        public var discountMinor: Int
+        public var buckets: [RewardBucket]
+        public var reason: String?
+
+        public init(
+            availablePoints: Int,
+            minPoints: Int,
+            maxPointsUsable: Int,
+            maxDiscountMinor: Int,
+            appliedPoints: Int = 0,
+            discountMinor: Int = 0,
+            buckets: [RewardBucket] = [],
+            reason: String? = nil
+        ) {
+            self.availablePoints = availablePoints
+            self.minPoints = minPoints
+            self.maxPointsUsable = maxPointsUsable
+            self.maxDiscountMinor = maxDiscountMinor
+            self.appliedPoints = appliedPoints
+            self.discountMinor = discountMinor
+            self.buckets = buckets
+            self.reason = reason
+        }
+
+        /// Instant client preview of the cash discount (minor units) for a chosen point amount,
+        /// mirroring the server's highest-value-first `discountForPoints`.
+        public func discount(for points: Int) -> Int {
+            guard points > 0 else { return 0 }
+            var remaining = points
+            var total = 0
+            for bucket in buckets where remaining > 0 {
+                let take = min(remaining, bucket.maxPoints)
+                total += Int(floor(Double(take) * bucket.pencePerPoint))
+                remaining -= take
+            }
+            return min(total, maxDiscountMinor)
+        }
+    }
+
+    public struct PreviewTotals: Equatable, Sendable {
+        public var grossMinor: Int
+        public var discountMinor: Int
+        public var totalMinor: Int
+        public var dueNowMinor: Int
+        public var balanceMinor: Int
+    }
+
     public var currency: String
     public var stays: [Priced]
     public var available: Bool
+    public var grossTotalMinor: Int?
     public var totalMinor: Int
     public var dueNowMinor: Int
     public var balanceMinor: Int
     public var balanceDueOn: String?
+    public var depositPercent: Int?
+    public var rewardsEnabled: Bool?
+    public var rewards: Rewards?
     public var termsUrl: String?
+    public var unitNounPlural: String?
+
+    /// Live preview totals when the guest selects a custom number of points (0 = no points used).
+    public func previewTotals(usingPoints points: Int) -> PreviewTotals {
+        let gross = grossTotalMinor ?? totalMinor
+        let discount = (points > 0 ? rewards?.discount(for: points) : 0) ?? 0
+        let net = max(0, gross - discount)
+        if balanceDueOn != nil {
+            let pct = depositPercent ?? 20
+            let dueNow = Int((Double(net * pct) / 100.0).rounded())
+            return PreviewTotals(grossMinor: gross, discountMinor: discount, totalMinor: net, dueNowMinor: dueNow, balanceMinor: max(0, net - dueNow))
+        }
+        return PreviewTotals(grossMinor: gross, discountMinor: discount, totalMinor: net, dueNowMinor: net, balanceMinor: 0)
+    }
 
     public struct Refusal: LocalizedError, Equatable {
         public let errorDescription: String?
@@ -138,6 +221,7 @@ public struct CmsBookingQuote: Decodable, Equatable, Sendable {
         arrival: String,
         departure: String,
         units: [Stay],
+        token: String? = nil,
         baseUrl: String = RipulDomain.llmProxyURL,
         send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
     ) async throws -> CmsBookingQuote {
@@ -147,6 +231,9 @@ public struct CmsBookingQuote: Decodable, Equatable, Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         struct Body: Encodable { var arrival: String; var departure: String; var units: [Stay] }
         // main-thread-ok: nonisolated async booking API call (tiny quote payload)
         request.httpBody = try JSONEncoder().encode(Body(arrival: arrival, departure: departure, units: units))
@@ -167,6 +254,8 @@ public struct CmsBookingQuote: Decodable, Equatable, Sendable {
         departure: String,
         units: [Stay],
         guest: CmsBookingGuestDetails,
+        usePoints: Int? = nil,
+        token: String? = nil,
         baseUrl: String = RipulDomain.llmProxyURL,
         send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
     ) async throws -> CmsBookingCheckoutResult {
@@ -176,13 +265,19 @@ public struct CmsBookingQuote: Decodable, Equatable, Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        var body: [String: Any] = [
             "arrival": arrival,
             "departure": departure,
             "units": units.map { ["key": $0.key, "adults": $0.adults, "children": $0.children] },
             "guest": guest.requestPayload(),
             "acceptTerms": true,
         ]
+        if let usePoints, usePoints > 0 {
+            body["usePoints"] = usePoints
+        }
         // main-thread-ok: nonisolated async booking checkout encode (tiny payload)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await send(request)
@@ -278,6 +373,7 @@ public struct CmsGuestBooking: Codable, Equatable, Identifiable, Sendable {
         public var quantity: Int
         public var unitMinor: Int
         public var answer: String?
+        public var addedBy: String?
     }
     public var id: String
     public var reference: String
@@ -295,8 +391,84 @@ public struct CmsGuestBooking: Codable, Equatable, Identifiable, Sendable {
     public var refundedMinor: Int?
     public var addOns: [AddOnLine]
     public var addOnsOpen: Bool
+    public var role: String?
+    public var leadName: String?
+    public var hubEnabled: Bool?
+    public var memberCount: Int?
+    public var showGroupTotals: Bool?
+    public var myShareMinor: Int?
+    public var myPaidMinor: Int?
+    public var myRemainingMinor: Int?
 
     public var isCancelled: Bool { status == "cancelled" || status == "refunded" }
+    public var isInvitedGuest: Bool { role == "guest" }
+}
+
+// MARK: - Booking Hub & Bill Split
+
+public struct CmsBookingHubMember: Decodable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var role: String
+    public var name: String
+    public var email: String?
+    public var status: String
+    public var shareMinor: Int?
+    public var paidMinor: Int?
+    public var remainingMinor: Int?
+    public var pointsUsed: Int?
+    public var inviteUrl: String?
+    public var isMe: Bool?
+}
+
+public struct CmsBookingHub: Decodable, Equatable, Sendable {
+    public struct Stay: Decodable, Equatable, Sendable {
+        public var label: String
+        public var adults: Int
+        public var children: Int
+        public var totalMinor: Int?
+    }
+
+    public var orderId: String
+    public var reference: String
+    public var status: String
+    public var arrival: String
+    public var departure: String
+    public var nights: Int
+    public var stays: [Stay]
+    public var currency: String
+    public var role: String
+    public var leadName: String
+    public var showGroupTotals: Bool
+    public var totalMinor: Int?
+    public var paidMinor: Int?
+    public var balanceMinor: Int?
+    public var balanceDueOn: String?
+    public var assignedSplitsMinor: Int?
+    public var assignableBalanceMinor: Int?
+    public var groupInviteUrl: String?
+    public var members: [CmsBookingHubMember]
+    public var myMemberId: String?
+    public var myShareMinor: Int?
+    public var myPaidMinor: Int?
+    public var myRemainingMinor: Int?
+    public var rewardsEnabled: Bool?
+    public var rewards: CmsBookingQuote.Rewards?
+    public var addOns: [CmsGuestBooking.AddOnLine]
+    public var addOnsOpen: Bool
+
+    public var isLead: Bool { role == "lead" }
+}
+
+public struct CmsBookingHubInviteResult: Decodable, Equatable, Sendable {
+    public var hub: CmsBookingHub
+    public var memberId: String?
+    public var inviteUrl: String?
+}
+
+public struct CmsBookingHubPaymentResult: Decodable, Equatable, Sendable {
+    public var paymentId: String
+    public var status: String
+    public var url: String?
 }
 
 public struct CmsGuestAddOn: Codable, Equatable, Identifiable, Sendable {
@@ -325,6 +497,7 @@ public struct CmsGuestPoints: Codable, Equatable, Sendable {
         public var note: String?
     }
     public var enabled: Bool
+    public var currency: String?
     public var points: Int?
     public var worthMinor: Int?
     public var bestWorthMinor: Int?
@@ -840,14 +1013,14 @@ public struct CmsBookingsClient: Sendable {
         self.send = send
     }
 
-    func request(_ path: String, body: [String: Any]? = nil, signedOutMessage: String) async throws -> Data {
+    func request(_ path: String, method: String? = nil, body: [String: Any]? = nil, signedOutMessage: String) async throws -> Data {
         guard let token = await token() else { throw CmsBookingsError.refused(status: 401, message: signedOutMessage) }
         let site = site.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? site
         guard let url = URL(string: "\(baseUrl)/v1/cms-bookings/\(site)/\(path)") else {
             throw CmsBookingsError.refused(status: 0, message: "Something went wrong; please try again.")
         }
         var request = URLRequest(url: url)
-        request.httpMethod = body == nil ? "GET" : "POST"
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -911,6 +1084,65 @@ public struct CmsBookingsClient: Sendable {
     public func guestPoints() async -> CmsGuestPoints? {
         guard let data = try? await guest("points") else { return nil }
         return try? JSONDecoder().decode(CmsGuestPoints.self, from: data)
+    }
+
+    // Booking Hub & Bill Split (hub.ts).
+
+    private func hub(_ path: String, method: String? = nil, body: [String: Any]? = nil) async throws -> Data {
+        do {
+            return try await request("hub/\(path)", method: method, body: body, signedOutMessage: CmsBookingsError.signedOut.errorDescription!)
+        } catch CmsBookingsError.refused(let status, _) where status == 401 {
+            throw CmsBookingsError.signedOut
+        }
+    }
+
+    public func bookingHub(orderId: String) async throws -> CmsBookingHub {
+        try decode(CmsBookingHub.self, try await hub("orders/\(orderId)"))
+    }
+
+    public func updateBookingHubSettings(orderId: String, showGroupTotals: Bool? = nil, generateGroupLink: Bool = false) async throws -> CmsBookingHub {
+        var body: [String: Any] = [:]
+        if let showGroupTotals { body["showGroupTotals"] = showGroupTotals }
+        if generateGroupLink { body["generateGroupLink"] = true }
+        return try decode(CmsBookingHub.self, try await hub("orders/\(orderId)/settings", method: "PATCH", body: body))
+    }
+
+    public func applyBookingHubEqualSplit(orderId: String) async throws -> CmsBookingHub {
+        try decode(CmsBookingHub.self, try await hub("orders/\(orderId)/equal-split", method: "POST", body: [:]))
+    }
+
+    public func inviteBookingHubMember(orderId: String, name: String, email: String? = nil, shareMinor: Int = 0, sendEmail: Bool = true) async throws -> CmsBookingHubInviteResult {
+        var body: [String: Any] = ["name": name, "shareMinor": shareMinor, "sendEmail": sendEmail]
+        if let email = email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+            body["email"] = email
+        }
+        return try decode(CmsBookingHubInviteResult.self, try await hub("orders/\(orderId)/members", method: "POST", body: body))
+    }
+
+    public func updateBookingHubMember(
+        orderId: String,
+        memberId: String,
+        name: String? = nil,
+        shareMinor: Int? = nil,
+        resendEmail: Bool = false,
+        refreshLink: Bool = false
+    ) async throws -> CmsBookingHubInviteResult {
+        var body: [String: Any] = [:]
+        if let name { body["name"] = name }
+        if let shareMinor { body["shareMinor"] = shareMinor }
+        if resendEmail { body["resendEmail"] = true }
+        if refreshLink { body["refreshLink"] = true }
+        return try decode(CmsBookingHubInviteResult.self, try await hub("orders/\(orderId)/members/\(memberId)", method: "PATCH", body: body))
+    }
+
+    public func removeBookingHubMember(orderId: String, memberId: String) async throws -> CmsBookingHub {
+        try decode(CmsBookingHub.self, try await hub("orders/\(orderId)/members/\(memberId)", method: "DELETE"))
+    }
+
+    public func startBookingHubSplitPayment(orderId: String, usePoints: Int? = nil) async throws -> CmsBookingHubPaymentResult {
+        var body: [String: Any] = ["orderId": orderId]
+        if let usePoints, usePoints > 0 { body["usePoints"] = usePoints }
+        return try decode(CmsBookingHubPaymentResult.self, try await hub("pay", method: "POST", body: body))
     }
 
     // Staff.

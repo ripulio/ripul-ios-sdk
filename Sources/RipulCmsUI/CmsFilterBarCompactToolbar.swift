@@ -316,7 +316,7 @@ struct CmsFilterBarCompactToolbar: View {
             HStack(spacing: 8) {
                 if !titleText.isEmpty {
                     Text(titleText)
-                        .font(.ripul(.subheadline, weight: .semibold))
+                        .font(runtime.theme.words(.subheadline, weight: .semibold))
                         .foregroundStyle(.ripul(.textSecondary))
                         .textCase(.uppercase)
                         .lineLimit(1)
@@ -474,7 +474,7 @@ struct CmsFilterBarCompactToolbar: View {
                                                 .font(.ripulIcon(.caption2))
                                         }
                                         Text(toggle.label)
-                                            .font(.ripul(.caption))
+                                            .font(runtime.theme.words(.caption))
                                     }
                                     .foregroundStyle(isOn ? Color.accentColor : Color.ripul(.textSecondary))
                                     .padding(.horizontal, 10)
@@ -494,7 +494,7 @@ struct CmsFilterBarCompactToolbar: View {
                                 HStack(spacing: 6) {
                                     ProgressView().controlSize(.mini)
                                     Text("Searching…")
-                                        .font(.ripul(.caption))
+                                        .font(runtime.theme.words(.caption))
                                         .foregroundStyle(.ripul(.textSecondary))
                                 }
                                 .uiKitIdentifier("\(testIdPrefix).searchingIndicator")
@@ -525,7 +525,7 @@ struct CmsFilterBarCompactToolbar: View {
                         setValue(spec.column, active ? nil : item.value)
                     } label: {
                         Text(item.label)
-                            .font(.ripul(.caption, weight: active ? .semibold : .regular))
+                            .font(runtime.theme.words(.caption, weight: active ? .semibold : .regular))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(active ? runtime.theme.primary.opacity(0.16) : runtime.theme.surfaceMuted, in: Capsule())

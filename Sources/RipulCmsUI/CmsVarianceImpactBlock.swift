@@ -41,32 +41,32 @@ struct CmsVarianceImpactBlockView: View {
         VStack(alignment: .leading, spacing: 16) {
             let heading = props.string("heading") ?? "Impact dashboard"
             if !heading.isEmpty {
-                Text(heading).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+                Text(heading).font(runtime.theme.font(exactly: 22, weight: .bold)).tracking(-0.4)
             }
             if let intro = props.string("intro"), !intro.isEmpty {
-                Text(intro).font(.system(size: 13.5)).foregroundColor(runtime.theme.textSecondary)
+                Text(intro).font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("ALL TIME" + (since.map { " · SINCE \($0.formatted(CmsCalendar.style.month(.wide).year()).uppercased())" } ?? ""))
-                    .font(.system(size: 11.5, weight: .bold)).tracking(1.2).opacity(0.85)
+                    .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(1.2).opacity(0.85)
                 if loading {
                     ProgressView().tint(onBrand).padding(.vertical, 12)
                 } else if impact.count == 0 {
-                    Text(props.string("emptyStateTitle") ?? "Every variance \(copy.brand) finds will add up here").font(.system(size: 24, weight: .bold))
+                    Text(props.string("emptyStateTitle") ?? "Every variance \(copy.brand) finds will add up here").font(runtime.theme.font(exactly: 24, weight: .bold))
                     Text(props.string("emptyStateBody") ?? "A \(copy.clockOut) or \(copy.clockIn) corrected on the shifts is counted automatically. Anything else ticked off on Reconcile asks whether pay changed, either way, and only a yes is counted.")
-                        .font(.system(size: 13.5)).opacity(0.9)
+                        .font(runtime.theme.font(exactly: 13.5, weight: .regular)).opacity(0.9)
                 } else {
                     Text(impact.amount > 0 ? money(impact.amount) : Impact.hoursLabel(impact.hours))
-                        .font(.system(size: 40, weight: .bold))
-                    Text("of variance found and put right").font(.system(size: 14)).opacity(0.92)
+                        .font(runtime.theme.font(exactly: 40, weight: .bold))
+                    Text("of variance found and put right").font(runtime.theme.font(exactly: 14, weight: .regular)).opacity(0.92)
                     // For an employer the goal is to find them money: that leads.
                     VStack(alignment: .leading, spacing: 8) {
                         pill("\(money(impact.company.amount)) found for your business", side: impact.company)
                         pill("\(money(impact.worker.amount)) put right for your team", side: impact.worker)
                     }
                     .padding(.top, 8)
-                    Text("One record both sides can trust.").font(.system(size: 12.5)).opacity(0.85).padding(.top, 4)
+                    Text("One record both sides can trust.").font(runtime.theme.font(exactly: 12.5, weight: .regular)).opacity(0.85).padding(.top, 4)
                 }
             }
             .foregroundColor(onBrand)
@@ -111,9 +111,9 @@ struct CmsVarianceImpactBlockView: View {
 
     private func pill(_ title: String, side: Impact.Side) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 13, weight: .bold))
+            Text(title).font(runtime.theme.font(exactly: 13, weight: .bold))
             Text("\(count(side.count)) \(side.count == 1 ? "variance" : "variances") · \(Impact.hoursLabel(side.hours))")
-                .font(.system(size: 11.5)).opacity(0.85)
+                .font(runtime.theme.font(exactly: 11.5, weight: .regular)).opacity(0.85)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -128,9 +128,9 @@ struct CmsVarianceImpactBlockView: View {
 
     private func tile(_ label: String, _ value: String, _ sub: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.8).foregroundColor(runtime.theme.textSecondary)
-            Text(value).font(.system(size: 24, weight: .bold)).minimumScaleFactor(0.6).lineLimit(1)
-            Text(sub).font(.system(size: 12)).foregroundColor(runtime.theme.textSecondary)
+            Text(label.uppercased()).font(runtime.theme.font(exactly: 11, weight: .bold)).tracking(0.8).foregroundColor(runtime.theme.textSecondary)
+            Text(value).font(runtime.theme.font(exactly: 24, weight: .bold)).minimumScaleFactor(0.6).lineLimit(1)
+            Text(sub).font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
@@ -140,7 +140,7 @@ struct CmsVarianceImpactBlockView: View {
 
     private func card<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 15, weight: .bold))
+            Text(title).font(runtime.theme.font(exactly: 15, weight: .bold))
             content()
         }
         .padding(18)
@@ -151,7 +151,7 @@ struct CmsVarianceImpactBlockView: View {
     @ViewBuilder
     private func bars(_ list: [Impact.Bar]) -> some View {
         if list.isEmpty {
-            Text("Nothing yet.").font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary)
+            Text("Nothing yet.").font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
         } else {
             let useMoney = list.contains { $0.amount > 0 }
             let maxValue = max(1, list.map { useMoney ? $0.amount : Double($0.count) }.max() ?? 1)
@@ -159,10 +159,10 @@ struct CmsVarianceImpactBlockView: View {
                 ForEach(list, id: \.label) { b in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text(b.label).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(b.label).font(runtime.theme.font(exactly: 13, weight: .semibold)).lineLimit(1)
                             Spacer()
                             Text("\(count(b.count)) · \(useMoney ? money(b.amount) : Impact.hoursLabel(b.hours))")
-                                .font(.system(size: 13)).foregroundColor(runtime.theme.textSecondary)
+                                .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                         }
                         ProgressView(value: max(0.04, (useMoney ? b.amount : Double(b.count)) / maxValue))
                             .tint(runtime.theme.primary)
@@ -188,7 +188,7 @@ struct CmsVarianceImpactBlockView: View {
                         }
                     }
                     Text(m.label)
-                        .font(.system(size: 10)).foregroundColor(runtime.theme.textSecondary)
+                        .font(runtime.theme.font(exactly: 10, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
                         .lineLimit(1).minimumScaleFactor(0.6)
                 }
                 .accessibilityElement(children: .ignore)

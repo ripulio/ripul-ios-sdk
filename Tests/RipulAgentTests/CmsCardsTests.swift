@@ -501,4 +501,47 @@ final class CmsCardsTests: XCTestCase {
         }
         XCTAssertEqual(drawn, [CmsBlockItem(index: 1, look: "late"), CmsBlockItem(index: 2, kind: "sick")])
     }
+
+    // MARK: The rows and carousels every renderer agrees on
+
+    /// `chrome-extension/packages/shared-types/src/cmsCards.cases.json`, which the website is held to as well.
+    func testRowsAndCarouselsByTheSharedTable() throws {
+        let data = try JSONSerialization.data(withJSONObject: RepositoryFixtures.sharedTable("cmsCards.cases.json", from: #filePath))
+        let table = try XCTUnwrap(try JSONDecoder().decode(CmsJSON.self, from: data).objectValue)
+        func places(_ item: CmsJSON, _ rows: [[String: CmsJSON]]) -> [CmsCardsPlace] {
+            CmsCards.places(items: [CmsCardsItem(.object(["rows": item]))].compactMap { $0 }, rows: { _ in rows }, visible: { _ in true }, header: { _, _, _ in nil })
+        }
+        func rows(_ json: CmsJSON?) -> [[String: CmsJSON]] { (json?.arrayValue ?? []).compactMap(\.objectValue) }
+
+        // The first card whose row says yes is the one a carousel opens on.
+        let words = #"{ "query": "q", "key": "id", "card": { "title": "A" } }"#
+        func opens(_ given: [[String: CmsJSON]], _ column: String?) -> Int {
+            let cards = places(json(words), given.enumerated().map { $1.merging(["id": .number(Double($0))]) { $1 } }).flatMap(\.cards)
+            return CmsCardsProps.Carousel.initialCardID(in: cards, column: column).flatMap { id in cards.firstIndex { $0.id == id } } ?? 0
+        }
+        for c in table["saysYes"]?.arrayValue ?? [] {
+            let pair = c.arrayValue ?? []
+            XCTAssertEqual(opens([[:], ["on": pair[0]]], "on") == 1, pair[1] == .bool(true), "\(pair[0])")
+        }
+        for c in rows(table["opensOn"]) {
+            XCTAssertEqual(opens(rows(c["rows"]), c.string("column")), c.double("place").map(Int.init), c.string("name") ?? "")
+        }
+
+        let heights = try XCTUnwrap(table.object("heights")), of = (heights["of"]?.arrayValue ?? []).compactMap { v -> CGFloat? in if case .number(let n) = v { return n }; return nil }
+        let ids = of.indices.map(String.init)
+        for c in heights["at"]?.arrayValue ?? [] {
+            guard let pair = c.arrayValue, case .number(let at) = pair[0], case .number(let tall) = pair[1] else { return XCTFail("not two numbers") }
+            XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: at, ids: ids, heights: Dictionary(uniqueKeysWithValues: zip(ids, of)), fallback: nil), tall, "\(at)")
+        }
+
+        let lists = rows(table["fromAList"])
+        XCTAssertGreaterThan(lists.count, 3)
+        for c in lists {
+            let name = c.string("name") ?? "", got = places(c["item"]!, rows(c["rows"]))
+            XCTAssertEqual(got.flatMap(\.cards).map(\.closeKey), (c["keys"]?.arrayValue ?? []).map(\.displayString), name)
+            let carousels = got.compactMap { place -> [String: CmsJSON]? in if case .group(_, _, _, _, let carousel) = place { return carousel }; return nil }
+            XCTAssertEqual(carousels.first, c.object("carousel"), name)
+            if c.bool("alone") == true, case .card = got.first {} else if c.bool("alone") == true { XCTFail(name) }
+        }
+    }
 }

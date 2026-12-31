@@ -206,11 +206,11 @@ enum SiteForm {
 
 /// One thing on a form, as the outline lists them: the form, its steps, its sections, their boxes, and the sums and links among
 /// those.
-struct SiteFormPart: Equatable, Identifiable {
-    enum Kind: String { case form, step, section, row, box, sum, link, message }
+struct SiteFormPart: Equatable, Identifiable, Sendable {
+    enum Kind: String, Sendable { case form, step, section, row, box, sum, link, message }
 
     /// A list of the form's, and a place in it.
-    struct Spot: Hashable { var list: [SiteKey], index: Int }
+    struct Spot: Hashable, Sendable { var list: [SiteKey], index: Int }
 
     let kind: Kind
     /// Where its settings are. The form's own for the whole of it, and for boxes that stand side by side, which have none.

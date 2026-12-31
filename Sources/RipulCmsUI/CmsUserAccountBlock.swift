@@ -78,7 +78,7 @@ struct CmsUserAccountBlockView: View {
                 avatar
                 if props.string("display") == "avatarName" || !(props.string("label") ?? "").isEmpty {
                     Text(props.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? displayName)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(runtime.theme.font(exactly: 14, weight: .semibold))
                         .lineLimit(1)
                 }
             }
@@ -94,7 +94,7 @@ struct CmsUserAccountBlockView: View {
             if initials.isEmpty {
                 Image(systemName: "person").font(.system(size: 14, weight: .semibold))
             } else {
-                Text(initials).font(.system(size: 13, weight: .bold))
+                Text(initials).font(runtime.theme.font(exactly: 13, weight: .bold))
             }
         }
         .frame(width: 34, height: 34)

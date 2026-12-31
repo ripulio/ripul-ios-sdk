@@ -35,6 +35,9 @@ struct SiteOnPage {
         all.filter { $0.item?.index == item.index && (kind == nil || $0.item?.kind == kind) }
     }
 
+    /// Whether a person sees it, or a card it draws. Not so while that isn't known yet.
+    func isShown(_ item: SiteItem) -> Bool { away == nil && !cards(of: item, nil).isEmpty }
+
     /// What keeps one of the block's cards off the page. Nil when nothing does, or it isn't known yet.
     func absence(of item: SiteItem) -> CmsCardsNow.Absence? { item.path.count == 3 ? now?.away[item.index] : nil }
 
@@ -64,6 +67,26 @@ struct SiteOnPage {
 }
 
 extension SiteWorkspace {
+    /// One of a block's things as the page's outline has it.
+    struct Outlined: Equatable { var title: String, isAway: Bool, isForEachRow: Bool }
+
+    /// All of a block's things for the outline, by their place in its list: by the names its settings have for them, and those that
+    /// aren't on the page now known from the rest. Cards that say the same are told apart by a number, if a person sees several.
+    func outlined(_ ref: SiteBlockRef) -> [Int: Outlined] {
+        guard let block = editor.document.block(ref) else { return [:] }
+        let onPage = SiteOnPage(ref, block, of: editor.document, on: active)
+        var out: [Int: Outlined] = [:], shown: Set<Int> = []
+        for index in (block.object("props")?["items"]?.arrayValue ?? []).indices {
+            guard let item = SiteItem(SitePart(path: ["props", "items", .index(index)]), in: block) else { continue }
+            out[index] = Outlined(title: name(of: item, in: ref, onPage), isAway: onPage.absence(of: item) != nil, isForEachRow: item.query != nil)
+            if onPage.isShown(item) { shown.insert(index) }
+        }
+        for (title, same) in Dictionary(grouping: out.filter { shown.contains($0.key) }, by: \.value.title) where same.count > 1 {
+            for (number, one) in same.map(\.key).sorted().enumerated() { out[one]?.title = "\(title) \(number + 1)" }
+        }
+        return out
+    }
+
     /// Keep what is picked on the phone while it is changed, as it is being changed.
     func hold(on phone: SitePhone) {
         guard tool is SiteBlocksTool, let ref = editor.selection else { return phone.places.hold(nil) }

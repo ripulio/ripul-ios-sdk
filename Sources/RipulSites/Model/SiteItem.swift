@@ -187,11 +187,18 @@ struct SiteItem {
         let all = phrases.filter { $0.isWords && !$0.text.isEmpty && !isIn(Self.unseen.union(["buttons"]), $0) }
         return all.filter { $0.label == "Title" } + all.filter { $0.label != "Title" }
     }
+    /// What its buttons say, for a card with nothing else on it: "Privacy policy, Terms and Conditions".
+    private var buttonWords: String? {
+        let home = path + (cardPath ?? [])
+        let said = phrases.filter { $0.path.starts(with: home + ["buttons"]) && $0.path.last == "label" && $0.path.count == home.count + 3 && SitePhrase.hasWords($0.text) }.map(\.text)
+        return cardPath == nil || said.isEmpty ? nil : said.joined(separator: ", ")
+    }
 
     /// What to call it: the first thing it says. The one card that every row is drawn with is none of theirs.
     var title: String {
         if query != nil { return [part.kind.map(SiteFieldShape.words), "card design"].compactMap(\.self).joined(separator: " ").capitalizedFirst }
         let said = ownWords
+        if said.isEmpty, let buttonWords { return buttonWords }
         let name = SiteBlockCatalogue.Field.itemTitle(json, words: said, at: index, name: cardPath == nil ? nil : "Card")
         // Nothing but what a row fills in: `SiteWorkspace.title(of:in:)` reads it.
         return said.contains { SitePhrase.hasWords($0.text) } ? name : said.first?.text ?? name

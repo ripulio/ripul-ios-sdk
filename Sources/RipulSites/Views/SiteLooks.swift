@@ -47,6 +47,18 @@ extension EnvironmentValues {
     @Entry var siteHomeBar: CGFloat = 0
     /// The keyboard is up, and the settings have little room over it.
     @Entry var siteIsTyping = false
+    /// The settings stand beside the page and never go, as on an open Duo, where nothing else shows what there is to pick. So their
+    /// panel has the tool's list on its other side: the page's outline, or the theme's fonts and colours.
+    @Entry var siteTurnsOver = false
+}
+
+extension View {
+    /// What is scrolled goes under the name of what it is about, and not up against it.
+    func goesUnderItsName() -> some View {
+        overlay(alignment: .top) {
+            LinearGradient(colors: [SiteShade.ground, SiteShade.ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 10).allowsHitTesting(false)
+        }
+    }
 }
 
 /// A line of a list: close together under a pointer, further apart under a finger.

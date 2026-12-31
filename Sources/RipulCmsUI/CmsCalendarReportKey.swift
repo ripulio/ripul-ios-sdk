@@ -117,8 +117,7 @@ struct CmsCalendarReportKeyView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 10))
-        .shadow(color: .black.opacity(0.055), radius: 10, y: 2)
+        .background { RoundedRectangle(cornerRadius: 10).fill(runtime.theme.paper).shadow(color: .black.opacity(0.055), radius: 10, y: 2) }
         .accessibilityElement(children: .combine)
     }
 

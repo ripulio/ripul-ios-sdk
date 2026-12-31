@@ -24,6 +24,7 @@ struct CmsFloatingDateSet: View {
     var body: some View {
         let caption = CmsDateSets.caption(chosen)
         let empty = input.placeholder ?? "Tap to choose"
+        VStack(spacing: 0) {
         Button {
             pending = Set(chosen)
             blocked = false
@@ -83,7 +84,8 @@ struct CmsFloatingDateSet: View {
             .frame(maxWidth: pickerWidth)
             .frame(maxWidth: .infinity)
         }
-        Divider()
+        CmsFormLine(theme: theme)
+        }
     }
 
     private var calendarBody: some View {

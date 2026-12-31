@@ -101,10 +101,14 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formValue = "form.value"
     /// The heading over several fields.
     case formHeading = "form.heading"
+    /// The name of a section that folds, on the chip that folds it.
+    case formSection = "form.section"
     /// A field's name.
     case formLabel = "form.label"
     /// What a switch, a tick box or a choice says.
     case formChoice = "form.choice"
+    /// A line of a sum: what it is for, and how much. Its total is a heading.
+    case formSum = "form.sum"
     /// Words on a form that do something when they are tapped, such as Add another.
     case formAction = "form.action"
     /// What an empty field says, and the line that explains one.
@@ -131,8 +135,10 @@ public struct CmsLettering: Hashable, Sendable {
     public var size: Double?
     /// One of `weights`.
     public var weight: String?
+    /// The name of one of the theme's fonts (`CmsThemeFonts`). Where nothing says, words are in the site's own.
+    public var font: String?
 
-    public init(size: Double? = nil, weight: String? = nil) { self.size = size; self.weight = weight }
+    public init(size: Double? = nil, weight: String? = nil, font: String? = nil) { (self.size, self.weight, self.font) = (size, weight, font) }
 
     public static let weights = ["regular", "medium", "semibold", "bold"]
     /// Outside these a slip would hide words, or fill the screen with one.
@@ -143,21 +149,23 @@ public struct CmsLettering: Hashable, Sendable {
         guard let token = token?.objectValue else { return nil }
         size = token["size"]?.doubleValue.flatMap { Self.sizes.contains($0) ? $0 : nil }
         weight = token["weight"]?.stringValue.flatMap { Self.weights.contains($0) ? $0 : nil }
+        font = token["font"]?.stringValue.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.range(of: "^[a-z][A-Za-z0-9]{0,39}$", options: .regularExpression) == nil ? nil : $0 }
         if isEmpty { return nil }
     }
 
-    public var isEmpty: Bool { size == nil && weight == nil }
+    public var isEmpty: Bool { size == nil && weight == nil && font == nil }
 
     /// A token that says this of it, and keeps the rest of what it says. One that says no more than its link is that link again.
     package func said(by token: CmsJSON?) -> CmsJSON? {
         var o = token?.objectValue ?? token.map { ["light": $0] } ?? [:]
         o["size"] = size.map(CmsJSON.number)
         o["weight"] = weight.map(CmsJSON.string)
+        o["font"] = font.map(CmsJSON.string)
         return o.isEmpty ? nil : o.count == 1 ? o["light"] ?? .object(o) : .object(o)
     }
 
     /// This, and what `other` says where this says nothing.
-    func over(_ other: CmsLettering?) -> CmsLettering { CmsLettering(size: size ?? other?.size, weight: weight ?? other?.weight) }
+    func over(_ other: CmsLettering?) -> CmsLettering { CmsLettering(size: size ?? other?.size, weight: weight ?? other?.weight, font: font ?? other?.font) }
 
     /// The nearest of the CMS's own text sizes, which says how it grows with the phone's.
     public static func style(near size: Double) -> String {
@@ -176,14 +184,18 @@ public struct CmsThemeTokens: Equatable, Sendable {
         public var dark: String?
         /// The same in both modes.
         public var lettering: CmsLettering?
+        /// What a fill of it runs to, from the leading side to the trailing one: another name, the same in both modes.
+        public var to: String?
 
-        public init(light: String?, dark: String? = nil, lettering: CmsLettering? = nil) { self.light = light; self.dark = dark; self.lettering = lettering }
+        public init(light: String?, dark: String? = nil, lettering: CmsLettering? = nil, to: String? = nil) {
+            self.light = light; self.dark = dark; self.lettering = lettering; self.to = to
+        }
 
-        /// A name, or `{ light, dark, about, size, weight }`; nil for anything else.
+        /// A name, or `{ light, dark, to, about, size, weight }`; nil for anything else.
         init?(_ json: CmsJSON) {
             if let name = json.stringValue { self.init(light: name); return }
             guard let o = json.objectValue else { return nil }
-            self.init(light: o["light"]?.stringValue, dark: o["dark"]?.stringValue, lettering: CmsLettering(json))
+            self.init(light: o["light"]?.stringValue, dark: o["dark"]?.stringValue, lettering: CmsLettering(json), to: o["to"]?.stringValue)
         }
 
         func link(dark isDark: Bool) -> String? {
@@ -287,6 +299,23 @@ public struct CmsThemeTokens: Equatable, Sendable {
     public func part(_ part: CmsThemePart, dark: Bool) -> Trace? {
         guard let link = components[part.rawValue]?.link(dark: dark) else { return nil }
         let trace = follow(link, dark: dark)
+        return trace.end == .broken ? nil : trace
+    }
+
+    // MARK: Fills that run
+
+    /// Where a fill of a meaning runs to: what it says itself, else what the next on its way does. Nil where none says.
+    public func run(of name: String, dark: Bool) -> Trace? { run(along: meaning(name, dark: dark).path, from: nil, dark: dark) }
+
+    /// The same of one of the CMS's parts.
+    public func run(of part: CmsThemePart, dark: Bool) -> Trace? {
+        guard let own = components[part.rawValue] else { return nil }
+        return run(along: own.link(dark: dark).map { follow($0, dark: dark).path } ?? [], from: own.to, dark: dark)
+    }
+
+    private func run(along path: [String], from own: String?, dark: Bool) -> Trace? {
+        guard let to = Self.text(own) ?? path.lazy.compactMap({ Self.text(semantic[$0]?.to) }).first else { return nil }
+        let trace = follow(to, dark: dark)
         return trace.end == .broken ? nil : trace
     }
 

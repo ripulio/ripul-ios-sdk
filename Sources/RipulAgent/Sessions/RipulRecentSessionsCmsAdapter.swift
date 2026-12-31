@@ -1036,7 +1036,18 @@ public final class RipulRecentSessionsCmsAdapter: ObservableObject {
         )
         let isTeamShared = !teamSharedKeys.isEmpty && session.matchKeys.contains(where: teamSharedKeys.contains)
 
+        let activeSimulator = session.activeSimulator ?? putAway.lazy.compactMap(\.activeSimulator).first
+
         var trailingIcons: [CmsJSON] = []
+        if let activeSimulator {
+            trailingIcons.append(.object([
+                "icon": .string(activeSimulator.sfSymbol),
+                "material": .string(activeSimulator.materialIcon),
+                "color": .string("accent"),
+                "label": .string(activeSimulator.accessibilityLabel),
+                "placement": .string("beforeText"),
+            ]))
+        }
         if let activeTool {
             trailingIcons.append(.object([
                 "icon": .string(activeToolIcon),

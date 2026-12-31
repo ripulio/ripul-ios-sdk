@@ -219,11 +219,11 @@ struct CmsOfferGridBlockView: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(text("heading", "Get on this"))
-                        .font(.system(size: 30, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 30, weight: .heavy))
                         .tracking(-0.4)
                         .foregroundColor(onBrand)
                     if let intro = props.string("intro"), !intro.isEmpty {
-                        Text(intro).font(.system(size: 14.5)).foregroundColor(onBrand.opacity(0.88))
+                        Text(intro).font(runtime.theme.font(exactly: 14.5, weight: .regular)).foregroundColor(onBrand.opacity(0.88))
                     }
                     if showSearch { searchField(plain: false) }
                     if chipsShown { chipsRow(counts, total: every.count, plain: false) }
@@ -295,7 +295,7 @@ struct CmsOfferGridBlockView: View {
 
     private func note(_ message: String) -> some View {
         Text(message)
-            .font(.system(size: 15, weight: .semibold))
+            .font(runtime.theme.font(exactly: 15, weight: .semibold))
             .foregroundColor(runtime.theme.textPrimary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 40)
@@ -343,7 +343,7 @@ struct CmsOfferGridBlockView: View {
                 Text(label)
                 Text("\(count)").opacity(0.7)
             }
-            .font(.system(size: 13, weight: .bold))
+            .font(runtime.theme.font(exactly: 13, weight: .bold))
             .foregroundColor(ink)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -360,13 +360,13 @@ struct CmsOfferGridBlockView: View {
                 CmsOfferLogo(offer: offer, candidates: Self.logoCandidates(offer, chain: logoChain), size: 56)
                     .frame(height: 84)
                 Text(offer.name)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(runtime.theme.font(exactly: 14, weight: .bold))
                     .foregroundColor(runtime.theme.textPrimary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 if !offer.headline.isEmpty {
                     Text(offer.headline)
-                        .font(.system(size: 12))
+                        .font(runtime.theme.font(exactly: 12, weight: .regular))
                         .foregroundColor(runtime.theme.textPrimary.opacity(0.8))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -380,7 +380,7 @@ struct CmsOfferGridBlockView: View {
             .overlay(alignment: .topLeading) {
                 if offer.comingSoon {
                     Text("SOON")
-                        .font(.system(size: 9.5, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 9.5, weight: .heavy))
                         .tracking(0.5)
                         .foregroundColor(runtime.theme.primary)
                         .padding(.horizontal, 7)
@@ -393,7 +393,7 @@ struct CmsOfferGridBlockView: View {
                 if offer.locked {
                     Label(text("lockedTag", "Members").uppercased(), systemImage: "lock.fill")
                         .labelStyle(.titleAndIcon)
-                        .font(.system(size: 9.5, weight: .heavy))
+                        .font(runtime.theme.font(exactly: 9.5, weight: .heavy))
                         .tracking(0.5)
                         .foregroundColor(runtime.theme.primaryContrast)
                         .padding(.horizontal, 7)
@@ -443,7 +443,7 @@ struct CmsOfferLogo: View {
         let letters = offer.name.split(whereSeparator: \.isWhitespace).prefix(2)
             .compactMap { $0.first.map(String.init) }.joined().uppercased()
         return Text(letters)
-            .font(.system(size: size * 0.32, weight: .heavy))
+            .font(runtime.theme.font(exactly: size * 0.32, weight: .heavy))
             .foregroundColor(runtime.theme.secondaryContrast)
             .frame(width: size, height: size)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(runtime.theme.secondary))
@@ -493,12 +493,12 @@ private struct CmsOfferSheet: View {
                         .padding(.bottom, 12)
                     if !offer.category.isEmpty {
                         Text(offer.category.uppercased())
-                            .font(.system(size: 11, weight: .bold)).tracking(1.2)
+                            .font(runtime.theme.font(exactly: 11, weight: .bold)).tracking(1.2)
                             .foregroundColor(onBrand.opacity(0.85))
                     }
-                    Text(offer.name).font(.system(size: 22, weight: .heavy)).foregroundColor(onBrand)
+                    Text(offer.name).font(runtime.theme.font(exactly: 22, weight: .heavy)).foregroundColor(onBrand)
                     if !offer.headline.isEmpty {
-                        Text(offer.headline).font(.system(size: 15)).foregroundColor(onBrand.opacity(0.92))
+                        Text(offer.headline).font(runtime.theme.font(exactly: 15, weight: .regular)).foregroundColor(onBrand.opacity(0.92))
                     }
                 }
                 .padding(24)
@@ -507,7 +507,7 @@ private struct CmsOfferSheet: View {
 
                 VStack(alignment: .leading, spacing: 16) {
                     if !offer.description.isEmpty {
-                        Text(offer.description).font(.system(size: 15)).foregroundColor(runtime.theme.textPrimary)
+                        Text(offer.description).font(runtime.theme.font(exactly: 15, weight: .regular)).foregroundColor(runtime.theme.textPrimary)
                     }
                     if !offer.benefits.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -516,14 +516,14 @@ private struct CmsOfferSheet: View {
                                     Text("•").foregroundColor(runtime.theme.primary)
                                     Text(point).foregroundColor(runtime.theme.textPrimary)
                                 }
-                                .font(.system(size: 15))
+                                .font(runtime.theme.font(exactly: 15, weight: .regular))
                             }
                         }
                         .cmsInspectorID("Cms.offerGrid.sheet.benefits")
                     }
                     if offer.locked {
                         Label(lockedText, systemImage: "lock.fill")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(runtime.theme.font(exactly: 15, weight: .semibold))
                             .foregroundColor(runtime.theme.textPrimary)
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -533,9 +533,9 @@ private struct CmsOfferSheet: View {
                     if !offer.locked && !offer.code.isEmpty {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("YOUR CODE").font(.system(size: 10.5, weight: .bold)).tracking(1)
+                                Text("YOUR CODE").font(runtime.theme.font(exactly: 10.5, weight: .bold)).tracking(1)
                                     .foregroundColor(runtime.theme.textSecondary)
-                                Text(offer.code).font(.system(size: 17, weight: .heavy)).tracking(0.6)
+                                Text(offer.code).font(runtime.theme.font(exactly: 17, weight: .heavy)).tracking(0.6)
                                     .textSelection(.enabled)
                             }
                             Spacer()
@@ -556,7 +556,7 @@ private struct CmsOfferSheet: View {
                     if !offer.locked, let link = offer.link {
                         Button { take(link) } label: {
                             Label(offer.comingSoon ? interestLabel : actionLabel, systemImage: "arrow.up.right")
-                                .font(.system(size: 15, weight: .heavy))
+                                .font(runtime.theme.font(exactly: 15, weight: .heavy))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)

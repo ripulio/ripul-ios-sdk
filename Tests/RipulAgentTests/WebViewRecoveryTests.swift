@@ -109,7 +109,7 @@ final class WebViewRecoveryTests: XCTestCase {
     #if os(macOS)
     /// The Mac host is often unattended, so past the third attempt it keeps
     /// purging with a floor that doubles. iOS stops there instead; that branch
-    /// is compiled out here.
+    /// is compiled out here. Its second attempt only drops the saved files.
     func testAnUnattendedMacClimbsFromReloadToPurgeThenBacksOff() async {
         let bridge = AgentBridge()
         let web = await page(attachedTo: bridge)
@@ -129,17 +129,19 @@ final class WebViewRecoveryTests: XCTestCase {
         await heal(after: 11, "4 early")   // attempt 4 waits 20s, not 10
         await heal(after: 10, "4")
         await heal(after: 41, "5")         // attempt 5 waits 40s
-        await heal(after: 91, "fresh")     // more than 90s on: a new incident starts cheap
+        await heal(after: 91, "6")         // attempt 6 waits 80s, and is still the same incident
+        await heal(after: 461, "fresh")    // attempt 7's 160s and five quiet minutes: a new one starts cheap
 
-        XCTAssertEqual(results, [true, true, true, false, true, true, true])
-        XCTAssertEqual(heals.attempts, [1, 2, 3, 4, 5, 1])
+        XCTAssertEqual(results, [true, true, true, false, true, true, true, true])
+        XCTAssertEqual(heals.attempts, [1, 2, 3, 4, 5, 6, 1])
         XCTAssertEqual(console(bridge, "[WEBVIEW_HEAL]").filter { $0.contains("climb") && !$0.contains("purged") }, [
             "ERROR [WEBVIEW_HEAL] attempt 1 (climb 1) — reloading web app",
-            "ERROR [WEBVIEW_HEAL] attempt 2 (climb 2) — reload didn't stick; purging session state + reloading",
+            "ERROR [WEBVIEW_HEAL] attempt 2 (climb 2) — reload didn't hold; clearing saved files + reloading",
             "ERROR [WEBVIEW_HEAL] attempt 3 (climb 3) — reload didn't stick; purging session state + reloading",
             "WARN [WEBVIEW_HEAL] skipped, healed 11s ago (floor 20s) — climb 4 early",
             "ERROR [WEBVIEW_HEAL] attempt 4 (climb 4) — macOS host, continuing purge + reload with 20s floor",
             "ERROR [WEBVIEW_HEAL] attempt 5 (climb 5) — macOS host, continuing purge + reload with 40s floor",
+            "ERROR [WEBVIEW_HEAL] attempt 6 (climb 6) — macOS host, continuing purge + reload with 80s floor",
             "ERROR [WEBVIEW_HEAL] attempt 1 (climb fresh) — reloading web app",
         ])
         withExtendedLifetime(web) {}

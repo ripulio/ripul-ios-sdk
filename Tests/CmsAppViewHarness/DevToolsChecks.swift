@@ -482,6 +482,35 @@ final class DevToolsUITests: XCTestCase {
         XCTAssertEqual(size.value as? String, "Invite note, 15, follows the theme", "the name, as its colour has it, and what that gives")
         XCTAssertEqual(weight.value as? String, "Invite note, Medium, follows the theme")
         shot("size-1-follows")
+        // Another name, from here as from the colour: one name says all three.
+        size.tap()
+        app.buttons["Use Another Name"].firstMatch.tap()
+        let other = app.buttons["Invite title · 20, bold"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5), "each with what it gives")
+        shot("size-1-names")
+        other.tap()
+        XCTAssertEqual(size.value as? String, "Invite title, 20, follows the theme")
+        XCTAssertEqual(weight.value as? String, "Invite title, Bold, follows the theme")
+        XCTAssertEqual(element("Sites.field.color.menu").value as? String, "Invite title, follows the theme")
+        shot("size-1-other")
+        // Or one nobody has yet, which looks as this does until it is changed.
+        size.tap()
+        app.buttons["Use Another Name"].firstMatch.tap()
+        app.buttons["New Name…"].firstMatch.tap()
+        let box = app.alerts.textFields.firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.typeText("Welcome line")
+        shot("size-1-new")
+        app.alerts.buttons["Add"].firstMatch.tap()
+        let named = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Welcome line, 20, follows the theme'"), object: size)
+        XCTAssertEqual(XCTWaiter().wait(for: [named], timeout: 5), .completed)
+        XCTAssertEqual(element("Sites.field.color.menu").value as? String, "Welcome line, follows the theme")
+        shot("size-1-named")
+        // And back, from the weight's. The panel is over the bar with Undo on it.
+        weight.tap()
+        app.buttons["Use Another Name"].firstMatch.tap()
+        app.buttons["Invite note · 15, medium"].firstMatch.tap()
+        XCTAssertEqual(size.value as? String, "Invite note, 15, follows the theme")
         size.tap()
         app.buttons["Its Own Size and Weight, Just Here…"].firstMatch.tap()
         XCTAssertTrue(says("Size and weight no longer follow the theme"))
@@ -506,11 +535,74 @@ final class DevToolsUITests: XCTestCase {
         app.buttons["Bold"].firstMatch.tap()
         let changes = element("Sites.theme.changes")
         XCTAssertTrue(changes.waitForExistence(timeout: 10))
-        XCTAssertEqual(changes.label, "1 Change")
+        XCTAssertEqual(changes.label, "2 Changes", "this, and the new name")
         shot("size-4-changed")
         changes.tap()
         XCTAssertTrue(words("Invite note is 20, bold instead of 15, medium").waitForExistence(timeout: 10))
         shot("size-5-review")
+    }
+
+    /// The fonts of the theme go by names, and each name says what it is on every device: "the token has explicit mappings for the
+    /// OS" (Peter, 30 December 2026). From a word on the page to the name of its font, and what that is on Android chosen, seen on
+    /// the page, and taken back.
+    func testAFontIsAnotherOnAndroidByItsName() {
+        launch("--dev-tools", "--themed")
+        startEditing()
+        app.buttons["tabbar.home"].firstMatch.tap()
+        XCTAssertTrue(words("Good ").waitForExistence(timeout: 10))
+        element("SiteAppBar.more").tap()
+        app.buttons["Theme"].firstMatch.tap()
+        XCTAssertTrue(element("SiteAppBar.names").waitForExistence(timeout: 10))
+        pick("Both of you", expecting: "Invite note")
+        let panel = element("Sites.theme.panel"), font = element("Sites.theme.fontRow")
+        XCTAssertTrue(font.waitForExistence(timeout: 5), "the font its words are in, by name")
+        for _ in 0..<6 where !font.isHittable { pull(panel, by: -70) }
+        XCTAssertEqual(font.value as? String, "Brand font, Avenir Next")
+        shot("font-0-name")
+        font.tap()
+        let android = element("Sites.theme.font.android"), web = element("Sites.theme.font.web")
+        XCTAssertTrue(android.waitForExistence(timeout: 10))
+        XCTAssertTrue(says("Every word on the site"))
+        XCTAssertEqual(android.label, "Android: Nunito Sans. Chosen for you")
+        XCTAssertEqual(web.label, "Web: Nunito Sans. Chosen for you, where a device has no Avenir Next")
+        shot("font-1-devices")
+        let text = words("Both of you"), wide = text.frame.width
+        android.tap()
+        XCTAssertEqual(android.value as? String, "On the phone now")
+        let change = element("Sites.theme.font.change")
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("Sites.theme.font.again").exists, "nothing was said yet, so there is nothing to take back")
+        for _ in 0..<4 where !change.isHittable { pull(panel, by: -70) }
+        change.tap()
+        let find = app.searchFields.firstMatch
+        XCTAssertTrue(find.waitForExistence(timeout: 10))
+        sleep(2)
+        shot("font-2-choose")
+        find.tap()
+        find.typeText("Libre")
+        let libre = element("Sites.theme.fonts.font.Libre Baskerville")
+        XCTAssertTrue(libre.waitForExistence(timeout: 5))
+        libre.tap()
+        XCTAssertTrue(libre.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(android.waitForExistence(timeout: 5))
+        XCTAssertEqual(android.label, "Android: Libre Baskerville. Your choice")
+        // It is fetched, and the page behind is drawn in it: a much wider one.
+        for _ in 0..<20 where text.frame.width <= wide * 1.05 { usleep(250_000) }
+        XCTAssertGreaterThan(text.frame.width, wide * 1.05, "drawn as Android will")
+        shot("font-3-android")
+        let changes = element("Sites.theme.changes")
+        XCTAssertTrue(changes.waitForExistence(timeout: 10))
+        changes.tap()
+        XCTAssertTrue(words("On Android, Brand font is Libre Baskerville instead of Nunito Sans").waitForExistence(timeout: 10))
+        shot("font-4-review")
+        app.buttons["Done"].firstMatch.tap()
+        let again = element("Sites.theme.font.again")
+        for _ in 0..<4 where !again.isHittable { pull(panel, by: -70) }
+        XCTAssertEqual(again.label, "Go Back to Nunito Sans")
+        again.tap()
+        XCTAssertTrue(again.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(android.label, "Android: Nunito Sans. Chosen for you")
+        XCTAssertTrue(changes.waitForNonExistence(timeout: 5), "as if nothing had been said")
     }
 
     /// Theme in hand, a word says what colours it, and the running app is drawn in the change.

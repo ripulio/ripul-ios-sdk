@@ -27,6 +27,9 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
     /// The scroll views the outlined blocks move with.
     private var scrolls: [NSKeyValueObservation] = []
     private var watching: [AnyCancellable] = []
+    /// The site as it runs here, listened to for rows that come: a card that waits for some may turn out not to show, and nothing moves.
+    private weak var heard: CmsRuntime?
+    private var hearing: AnyCancellable?
     private var drag: Drag?
     /// Told when something on the page has been laid out or moved.
     var pageMoved: () -> Void = {}
@@ -167,6 +170,7 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         phone.places.hold(nil)
         watching = []
         scrolls = []
+        hearing = nil
     }
 
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -188,6 +192,11 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
     private func moved(_ block: SiteBlockRef) {
         pageMoved()
         workspace.tool?.moved(phone, in: workspace)
+        if let runtime = phone.places.runtime, runtime !== heard {
+            heard = runtime
+            hearing = runtime.queriesDidChange.sink { [weak self] _ in self?.tellOfChange() }
+        }
+        tellOfChange()
         if block == awaited { DispatchQueue.main.async { [weak self] in self?.bringIntoView() } }
         // What is on the phone only while it is changed has come: the settings can say what it says.
         if awaitsGuest, block == workspace.editor.selection, let held = phone.places.held, isDrawn(held) {
@@ -202,6 +211,8 @@ final class SitePhoneMarks: UIView, UIGestureRecognizerDelegate {
         if block == workspace.editor.selection { isStale = true }
         if block == workspace.editor.selection || block == hover?.ref { redraw() }
     }
+
+    private func tellOfChange() { if workspace.active === phone { workspace.pageDidChange.send() } }
 
     /// Drawn in the next layout, by when a page being scrolled has moved everything it moves.
     private func redraw() { setNeedsLayout() }

@@ -257,7 +257,7 @@ struct CmsNavBadge: View {
     var body: some View {
         let c = colors
         Text(text)
-            .font(.system(size: bubble ? 10 : 11, weight: .bold))
+            .font(runtime.theme.font(exactly: bubble ? 10 : 11, weight: .bold))
             .lineLimit(1)
             .foregroundStyle(c.fg)
             .padding(.horizontal, bubble ? 4 : 7)

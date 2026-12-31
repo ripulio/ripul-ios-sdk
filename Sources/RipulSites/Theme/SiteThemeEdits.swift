@@ -136,6 +136,42 @@ public extension SiteDocument {
             && map.colour(name) == nil && map.item(name) == nil
     }
 
+    /// What a new name for words is kept as: "Settings subtitle" is `settingsSubtitle`. Nil where nothing can be made of it.
+    static func ownName(from typed: String) -> String? {
+        let words = typed.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en")).lowercased()
+            .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let name = String(words.enumerated().map { $0 == 0 ? String($1) : $1.prefix(1).uppercased() + $1.dropFirst() }.joined().prefix(40))
+        // Some words mean something else after `color.`.
+        guard name.first?.isLetter == true, case .theme(name, nil) = SiteColourLink("color.\(name)") else { return nil }
+        return name
+    }
+
+    /// Add a name of the site's own that follows another: in its colour, and as large and heavy, until it is given its own.
+    @discardableResult
+    mutating func addOwn(_ name: String, following item: String) -> Bool {
+        guard canName(name), SiteThemeMap(theme: themeJSON).item(item) != nil else { return false }
+        set(["theme", "semantic", .key(name)], to: .string(item))
+        return true
+    }
+
+    /// Have what goes by a name that is gone go by the one it followed, so nothing is left with a name that is nobody's.
+    mutating func replaceOwn(_ name: String, with item: String) {
+        guard SiteThemeMap(theme: themeJSON).item(name) == nil, SiteThemeMap(theme: themeJSON).item(item).map({ $0.kind == .own || $0.kind == .everySite }) == true else { return }
+        let old = "color.\(name)", new = item == "text" ? "color.text.primary" : item == "mutedText" ? "color.text.secondary" : "color.\(item)"
+        func replaced(_ json: CmsJSON) -> CmsJSON {
+            switch json {
+            case .string(let text): return text == old ? .string(new) : text == old + ".soft" || text == old + ".contrast" ? .string(new + text.dropFirst(old.count)) : json
+            case .object(let o): return .object(o.mapValues(replaced))
+            case .array(let list): return .array(list.map(replaced))
+            default: return json
+            }
+        }
+        for (key, value) in json where key != "theme" {
+            let made = replaced(value)
+            if made != value { set([.key(key)], to: made) }
+        }
+    }
+
     /// Give a colour nobody named a name, and link what has it to the name.
     @discardableResult
     mutating func nameColour(_ css: String, _ name: String) -> Bool {

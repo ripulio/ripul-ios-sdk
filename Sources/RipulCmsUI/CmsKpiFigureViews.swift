@@ -15,7 +15,7 @@ struct CmsKpiChangePill: View {
         case .neutral: theme.textSecondary
         }
         Text(change.text)
-            .font(.system(size: 12, weight: .bold))
+            .font(theme.font(exactly: 12, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(colour)
             .lineLimit(1)
@@ -61,6 +61,7 @@ struct CmsKpiGoalBar: View {
     let bar: Color
     let track: Color
     let words: Color
+    let font: Font
 
     var body: some View {
         VStack(spacing: 3) {
@@ -71,7 +72,7 @@ struct CmsKpiGoalBar: View {
                 Text(label).frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(goal.percent)%").fontWeight(.bold).monospacedDigit()
             }
-            .font(.system(size: 11))
+            .font(font)
             .foregroundStyle(words)
         }
         .padding(.top, 3)

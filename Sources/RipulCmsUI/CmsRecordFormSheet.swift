@@ -30,8 +30,10 @@ struct CmsRecordFormRequest: Identifiable {
     var kept = CmsKeptFormSource()
 
     struct Custom {
+        var title: String? = nil
         var inputs: [CmsActionInputDef]
         var values: [String: CmsJSON] = [:]
+        var deleteMutation: CmsMutationDef? = nil
         var deleteLabel: String? = nil
         var onSave: ([String: CmsJSON]) async -> String?
         var onDelete: (([String: CmsJSON]) async -> String?)? = nil
@@ -41,8 +43,10 @@ struct CmsRecordFormRequest: Identifiable {
     /// An action button's form: the mutation, the inputs it asks, optional starting values, its save.
     init(
         mutationSlug: String,
+        title: String? = nil,
         inputs: [CmsActionInputDef],
         values: [String: CmsJSON] = [:],
+        deleteMutation: CmsMutationDef? = nil,
         deleteLabel: String? = nil,
         editableValues: Bool = false,
         kept: CmsKeptFormSource = .init(),
@@ -53,8 +57,10 @@ struct CmsRecordFormRequest: Identifiable {
         self.spec = CmsRowFormSpec(mutationSlug: mutationSlug)
         self.row = [:]
         self.custom = Custom(
+            title: title,
             inputs: inputs,
             values: values,
+            deleteMutation: deleteMutation,
             deleteLabel: deleteLabel,
             onSave: onSave,
             onDelete: onDelete,
@@ -388,6 +394,7 @@ struct CmsRecordFormSheet: View {
     /// The inputs the form asks for (the button's supplied ones left out).
     let inputs: [CmsActionInputDef]
     let deleteMutation: CmsMutationDef?
+    let titleOverride: String?
     /// The delete button's word (`deleteLabel`, "Archive"), else "Delete".
     let deleteLabel: String
     /// `load`: the query that reads the whole record, its params, and the
@@ -535,6 +542,8 @@ struct CmsRecordFormSheet: View {
     @State private var waitingFiles: [CmsFormAttachment] = []
     #endif
     @Environment(\.dynamicTypeSize) private var presetTextSize
+    /// The room a capsule has on a form's row.
+    @ScaledMetric(relativeTo: .body) private var capsuleRow = 40.0
     /// The copy picked or just kept, and the values it gave: it is the form's until one of them changes.
     @State private var selectedPreset: (id: String, values: CmsFormPresets.Row)?
     @State private var keepingPreset = false
@@ -569,6 +578,7 @@ struct CmsRecordFormSheet: View {
     }
 
     init(runtime: CmsRuntime, mutation: CmsMutationDef, inputs: [CmsActionInputDef], values: [String: CmsJSON],
+         titleOverride: String? = nil,
          readOnly: CmsReadOnlyRecord? = nil,
          locked: CmsRowFormSpec.Locked? = nil,
          updates: CmsRecordSource.Updates? = nil,
@@ -601,6 +611,7 @@ struct CmsRecordFormSheet: View {
         self.locked = readOnly == nil ? locked : nil
         self.updates = readOnly == nil && (updates?.save != nil || mutation.action?.form?.revertOnCancel == true) ? updates : nil
         self.inputs = inputs
+        self.titleOverride = titleOverride
         self.deleteMutation = deleteMutation
         self.deleteLabel = updates?.review?.definition.delete?.label ?? deleteLabel ?? mutation.action?.form?.delete?.label ?? "Delete"
         self.load = load
@@ -1257,6 +1268,7 @@ struct CmsRecordFormSheet: View {
         // While the record loads, the title waits with the fields (the
         // defaults would read a length that isn't the record's).
         if loading { return "" }
+        if let override = titleOverride, !override.isEmpty { return override }
         if let template = form?.title, !template.isEmpty {
             let text = values.fill(template)
             if !text.isEmpty { return text }
@@ -1885,7 +1897,7 @@ struct CmsRecordFormSheet: View {
                 editButton(editLabel)
             } else {
                 if let presets, loaded { presetFooter(presets) }
-                if panelSections && loaded && offersDeletion { deleteButton }
+                if panelSections && loaded && offersDeletion { deleteButton.padding(.top, presetSave == nil ? 0 : -6) }
                 if inCardSave && (showSubmit || editLabel != nil) {
                     if reviewItem != nil {
                         CmsFormLine(theme: runtime.theme).padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 22)
@@ -1895,7 +1907,7 @@ struct CmsRecordFormSheet: View {
                 if inCardSave && !panelSections && loaded && offersDeletion { deleteButton }
             }
         }
-        .padding(.bottom, panelSections && reviewItem == nil ? 22 : 0)
+        .padding(.bottom, panelSections && reviewItem == nil ? (offersDeletion ? 13 : 22) : 0)
         .frame(maxWidth: .infinity, minHeight: CGFloat(form?.minCardHeight ?? 0), alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -1918,7 +1930,7 @@ struct CmsRecordFormSheet: View {
         // them again without end, and the app froze (24 December 2026).
         // scroll-ok: a form's few cards, all of them needed; a long list inside one is a section's own
         ScrollView {
-            VStack(alignment: .leading, spacing: headingsInside ? 14 : raisedCards ? 12 : panelSections ? 20 : 14) {
+            VStack(alignment: .leading, spacing: headingsInside ? 14 : raisedCards ? 12 : form?.style == "singleCard" ? 20 : 14) {
                 if showsKeptLine { keptLine }
                 if position == 0, let loadFailure {
                     cardBanner(loadFailure, retry: { Task { await runLoad() } })
@@ -1965,7 +1977,7 @@ struct CmsRecordFormSheet: View {
                 if loaded, offersDeletion, !panelSections && !inCardSave && !deletesAboveSave { deleteButton }
             }
             .padding(.horizontal, (raisedCards && !headingsInside) || numberedCards ? 20 : 16)
-            .padding(.top, mastheadCardFill == nil ? 14 : (panelSections ? 10 : 0))
+            .padding(.top, mastheadCardFill == nil ? 14 : (panelSections ? 4 : 0))
             .padding(.bottom, 14)
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
@@ -2004,7 +2016,7 @@ struct CmsRecordFormSheet: View {
     private var deleteButton: some View {
         Button(role: .destructive) { askToDelete() } label: {
             Group {
-                if deletesAboveSave { Text(deleteLabel) } else { Label(deleteLabel, systemImage: "trash") }
+                if deletesAboveSave { Text(deleteLabel) } else { Label(deleteLabel, systemImage: "trash").imageScale(.small) }
             }
                 .font(runtime.theme.font(size: deletesAboveSave ? 16 : 15, weight: .semibold))
                 .foregroundStyle(runtime.theme.part(.formDelete) ?? runtime.theme.error)
@@ -2155,8 +2167,7 @@ struct CmsRecordFormSheet: View {
             cardSaveButton(ready: canTapSave)
         }
         .padding(16)
-        .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(runtime.theme.paper).shadow(color: .black.opacity(0.08), radius: 10, y: 5) }
     }
 
     private func cardSaveButton(ready: Bool) -> some View {
@@ -2178,11 +2189,13 @@ struct CmsRecordFormSheet: View {
                 else { Text(label).font(runtime.theme.font(size: 17, weight: .semibold)).multilineTextAlignment(.center) }
             }
             .foregroundStyle(runtime.theme.formSaveInk)
-            .frame(minWidth: compact ? 134 : nil, maxWidth: compact ? nil : .infinity,
-                   minHeight: compact ? 60 : 52)
-            .background((runtime.theme.part(.formSave) ?? runtime.theme.primary).opacity(enabled ? 1 : 0.42), in: Capsule())
+            .padding(.horizontal, compact ? 24 : 0)
+            .frame(minWidth: compact ? runtime.theme.controls.save?.minWidth ?? 134 : nil, maxWidth: compact ? nil : .infinity,
+                   minHeight: compact ? runtime.theme.controls.save?.height ?? 60 : runtime.theme.controls.save?.wideHeight ?? 52)
+            .background(runtime.theme.fill(.formSave, runtime.theme.primary).opacity(enabled ? 1 : 0.5), in: Capsule())
         }
-        .buttonStyle(.plain).disabled(!enabled && !explains)
+        // The system would make it paler still while it is off.
+        .buttonStyle(CmsUndimmedButtonStyle()).disabled(!enabled && !explains)
         .cmsInspectorID("Cms.recordForm.save")
     }
 
@@ -2287,7 +2300,7 @@ struct CmsRecordFormSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.horizontal, sheetFooter || raisedCards ? 0 : (inCardSave || panelSections ? 24 : 16))
+        .padding(.horizontal, sheetFooter || raisedCards ? 0 : (inCardSave ? 24 : 16))
         .padding(.bottom, inCardSave ? 18 : 0)
     }
 
@@ -2299,10 +2312,7 @@ struct CmsRecordFormSheet: View {
             }
             .frame(minWidth: 88, minHeight: 32)
         }
-        .buttonStyle(.borderedProminent)
-        .cmsFormSave(runtime.theme)
-        .controlSize(.large)
-        .opacity(!enabled && explainsSave ? 0.45 : 1)
+        .cmsFormButton(runtime.theme, isOff: !enabled)
         .disabled(!explainsSave && (running || !enabled || !loaded || (reloadAfterSave && !dirty)))
         .cmsInspectorID("Cms.recordForm.save")
     }
@@ -2337,36 +2347,43 @@ struct CmsRecordFormSheet: View {
 
     @ViewBuilder
     private func panelSection(_ section: CmsFormDef.Section, index: Int) -> some View {
-        let entries = section.items.filter(isEntryVisible)
+        let entries = section.items.filter { entry in
+            // A sum with none of its lines to show would leave its room over what follows.
+            if readOnly == nil, case .summary(let lines, nil) = entry, receipt(lines).isEmpty { return false }
+            return isEntryVisible(entry)
+        }
         if !entries.isEmpty {
             if section.collapsible, let heading = section.heading {
                 let open = !collapsed.contains(index)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
                     Button {
                         withAnimation(.snappy) {
                             if open { collapsed.insert(index) } else { collapsed.remove(index) }
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 14, weight: .regular)))
+                            Text(heading).font(runtime.theme.lettered(.formSection, runtime.theme.lettered(.formHeading, runtime.theme.font(size: 14, weight: .regular))))
                             Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
                         }
-                        .foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary))
+                        .foregroundStyle(runtime.theme.formSection(runtime.theme.textSecondary))
                         .padding(.horizontal, 13)
                         .frame(minHeight: 30)
-                        .background(runtime.theme.paper, in: Capsule())
-                        .overlay(Capsule().stroke(runtime.theme.formLine(runtime.theme.divider).opacity(0.7), lineWidth: 0.5))
+                        .contentShape(Capsule())
+                        .cmsPanelChip(runtime.theme)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityValue(open ? "Expanded" : "Collapsed")
                     .cmsInspectorID("Cms.recordForm.panel")
                     if open {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in cardItem(entry).modifier(entryPlace(entry, in: section, at: index)) }
+                        ForEach(Array(entries.enumerated()), id: \.offset) { at, entry in
+                            cardItem(entry).modifier(entryPlace(entry, in: section, at: index))
+                                .padding(.top, panelGap(over: at, of: entries))
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, open ? 12 : 0)
+                .padding(.bottom, open ? 8 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
                     if open {
@@ -2377,7 +2394,7 @@ struct CmsRecordFormSheet: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 20)
+                .padding(.top, isUnderLine(index) ? 14 : 23)
             } else {
                 VStack(alignment: .leading, spacing: 37) {
                     if let heading = section.heading { Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.headline, weight: .semibold))).cmsFormHeading(runtime.theme) }
@@ -2388,10 +2405,36 @@ struct CmsRecordFormSheet: View {
                 if let form, form.sections.dropFirst(index + 1).contains(where: {
                     $0.collapsible && summaryVisible($0) && $0.items.contains(where: isEntryVisible)
                 }) {
-                    CmsFormLine(theme: runtime.theme).padding(.horizontal, 24).padding(.top, 12)
+                    CmsFormLine(theme: runtime.theme).padding(.horizontal, 24).padding(.top, 13)
                 }
             }
         }
+    }
+
+    /// A capsule that opens a list, on a row of a form with panels.
+    private func keepsRowHeight(_ input: CmsActionInputDef) -> Bool {
+        panelSections && input.look == "compactCapsule" && !presetTextSize.isAccessibilitySize
+    }
+
+    /// The first of the panels: the fields over it end in a line.
+    private func isUnderLine(_ index: Int) -> Bool {
+        guard let before = form?.sections[..<index].last(where: { summaryVisible($0) && $0.items.contains(where: isEntryVisible) }) else { return false }
+        return !before.collapsible
+    }
+
+    /// The room over what is in a panel. A sum's own lines stand closer to each other, and lower under the panel's name, than fields do.
+    private func panelGap(over at: Int, of entries: [CmsFormDef.Item]) -> CGFloat {
+        func isSum(_ entry: CmsFormDef.Item) -> Bool {
+            switch entry {
+            case .summary: true
+            case .input(let name): input(name)?.type == "list"
+            case .row, .message, .link: false
+            }
+        }
+        guard at > 0 else { return isSum(entries[at]) ? 11 : 9 }
+        // A link has a row's height of its own under the total.
+        if case .link = entries[at], isSum(entries[at - 1]) { return 3 }
+        return isSum(entries[at]) && isSum(entries[at - 1]) ? 5 : 8
     }
 
     private func cardBanner(_ message: String, retry: (() -> Void)?) -> some View {
@@ -2516,6 +2559,8 @@ struct CmsRecordFormSheet: View {
                 if open {
                     if let page = choicePage(section) {
                         choicePageRow(page, index: index)
+                    } else if singleFields {
+                        singleFields(visibleEntries, of: section, at: index)
                     } else {
                         ForEach(Array(visibleEntries.enumerated()), id: \.offset) { _, entry in
                             cardItem(entry).modifier(entryPlace(entry, in: section, at: index))
@@ -2523,12 +2568,35 @@ struct CmsRecordFormSheet: View {
                     }
                 }
             }
-            .padding(16)
+            // The one card a form is stands as far from its fields as one with panels does.
+            .padding(form?.style == "singleCard" ? 24 : 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: numberedCards ? 12 : 16, style: .continuous)
                     .fill(runtime.theme.paper)
-                    .shadow(color: .black.opacity(numberedCards ? 0.08 : 0), radius: 10, y: 5)
+                    .shadow(color: .black.opacity(numberedCards || (form?.style != "singleCard" && runtime.theme.pageIsPaper) ? 0.08 : 0), radius: 10, y: 5)
+            }
+        }
+    }
+
+    /// The form is one card with its fields straight on it, no panels.
+    private var singleFields: Bool { form?.style == "singleCard" && !panelSections && !hasSteps }
+
+    /// The fields of such a card. Each stands with what belongs to it, its name, its small print and the line under it, and a good step
+    /// from the next. Rows with their answers opposite are a list, and stay as close as a list's.
+    private func singleFields(_ entries: [CmsFormDef.Item], of section: CmsFormDef.Section, at index: Int) -> some View {
+        func field(_ at: Int) -> CmsActionInputDef? {
+            guard entries.indices.contains(at), case .input(let name) = entries[at] else { return nil }
+            return input(name)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.offset) { at, entry in
+                VStack(alignment: .leading, spacing: 6) {
+                    cardItem(entry)
+                    if at + 1 < entries.count, field(at)?.look == "compactCapsule" { CmsFormLine(theme: runtime.theme) }
+                }
+                .modifier(entryPlace(entry, in: section, at: index))
+                .padding(.top, at == 0 ? 0 : field(at - 1)?.look == "valueRow" ? 12 : 24)
             }
         }
     }
@@ -2648,11 +2716,11 @@ struct CmsRecordFormSheet: View {
         if let (spec, target) = presetSave, spec.showWhen.map({ rule in
             CmsFormSteps.holds(rule, showValues[rule.input] ?? .string(values.text(rule.input, format: nil)))
         }) != false, selectedPreset?.values != presets.values(inputs, draft: draft) {
-            VStack(spacing: 4) {
-                CmsFormLine(theme: runtime.theme)
+            VStack(spacing: 0) {
+                CmsFormLine(theme: runtime.theme, isStrong: true)
                 CmsPresetSaveButton(spec: spec, theme: runtime.theme) { keepingPreset = true }
             }
-            .padding(.horizontal, 24).padding(.top, 16)
+            .padding(.horizontal, 24).padding(.top, 25)
             .disabled(running)
             .cmsSheet(isPresented: $keepingPreset) {
                 let fields = target.action?.inputs ?? [], names = Set(fields.map(\.name))
@@ -2792,6 +2860,9 @@ struct CmsRecordFormSheet: View {
                         field(input)
                     }
                 }
+                // A second line in it, such as a role, is taken from the room round the row: what follows stays where it was.
+                .fixedSize(horizontal: false, vertical: keepsRowHeight(input))
+                .frame(height: keepsRowHeight(input) ? capsuleRow : nil)
                 .cmsFormBox(name)
                 .id(Self.place(name))
                 if let rawDesc = input.description, !rawDesc.isEmpty,
@@ -2821,7 +2892,7 @@ struct CmsRecordFormSheet: View {
                 })
                 .disabled(running || loading)
             } else if !row.isEmpty {
-                let spacing: CGFloat = panelSections ? 8 : 10
+                let spacing: CGFloat = 10
                 let stackTiles = presetTextSize.isAccessibilitySize && fields.contains { ["timestamp", "date"].contains($0.type) }
                 let layout = stackTiles ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
                 layout {
@@ -2829,7 +2900,7 @@ struct CmsRecordFormSheet: View {
                     ForEach(fields) { field in
                         if readOnly != nil || !hiddenNow.contains(field.name) { tile(field).cmsFormBox(field.name).id(Self.place(field.name)) }
                         else if field.durationTile != nil && !stackTiles {
-                            Color.clear.frame(height: panelSections ? 69 : 72).accessibilityHidden(true)
+                            Color.clear.frame(height: tileHeight).accessibilityHidden(true)
                         }
                     }
                 }
@@ -2846,16 +2917,16 @@ struct CmsRecordFormSheet: View {
             VStack(alignment: .leading, spacing: panelSections ? 4 : 8) {
                 ForEach(Array(receipt(lines).enumerated()), id: \.offset) { _, line in summaryLine(line, bold: false) }
                 if let total, let shown = values.summary([total]).first {
-                    if inCardSave && reviewItem == nil && lines.isEmpty && total.input == nil && total.detail == nil {
+                    if (inCardSave || singleFields) && reviewItem == nil && lines.isEmpty && total.input == nil && total.detail == nil {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(shown.label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(.subheadline, weight: .semibold))).cmsFormLabel(runtime.theme)
+                            Text(shown.label).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.subheadline, weight: .semibold))).cmsFormHeading(runtime.theme)
                             Text(shown.amount).font(runtime.theme.font(.title2, weight: .bold)).foregroundStyle(runtime.theme.primary)
                         }
                         .opacity(canTapSave ? 1 : 0.45)
                         .cmsInspectorID("Cms.recordForm.total")
                         CmsFormLine(theme: runtime.theme)
                     } else {
-                        CmsFormLine(theme: runtime.theme)
+                        CmsFormLine(theme: runtime.theme, isStrong: true)
                         summaryLine(shown, bold: true)
                     }
                 }
@@ -3060,9 +3131,7 @@ struct CmsRecordFormSheet: View {
             }
             .frame(minWidth: inlineStepButton ? 88 : nil, maxWidth: inlineStepButton ? nil : .infinity, minHeight: 32)
         }
-        .buttonStyle(.borderedProminent)
-        .cmsFormSave(runtime.theme)
-        .controlSize(.large)
+        .cmsFormButton(runtime.theme, isWide: !inlineStepButton)
         .disabled(running || !loaded || blocked)
         .padding(.horizontal, inlineStepButton ? 0 : 20)
         .padding(.vertical, inlineStepButton ? 0 : 12)
@@ -3627,14 +3696,16 @@ struct CmsRecordFormSheet: View {
 
     // MARK: Tiles
 
+    /// How tall a day, a time or breaks are on a row, at the usual text size.
+    private var tileHeight: CGFloat { runtime.theme.controls.tile.minHeight ?? (panelSections ? 69 : 72) }
+
     @ViewBuilder
-    private func dateTileFace(_ input: CmsActionInputDef, tint tileTint: Color, shape: RoundedRectangle) -> some View {
+    private func dateTileFace(_ input: CmsActionInputDef, tint tileTint: Color) -> some View {
         let control = CmsActionForm.control(for: input)
         let underlined = control == .date && input.look == "underline"
         let style = CmsDatePickerStyle.resolve(input, form: form)
-        let empty = values.moment(input.name) == nil
-        let compact = input.look == "compact"
-        let ink = compact ? tileTint : Color.ripul(.textSecondary), name = runtime.theme.formLabel(ink)
+        let empty = values.moment(input.name) == nil, opens = readOnly == nil && !shut(input) && style == .floating
+        let day = control == .dateTime && !input.asksTimeOnly && !empty ? values.text(input.name, format: input.detail ?? "d MMM") : nil
         if control == .time && input.look == "inlineValue" {
             HStack {
                 Text(input.displayLabel).cmsLettered(runtime.theme, .formLabel).foregroundStyle(runtime.theme.formLabel(runtime.theme.textPrimary))
@@ -3651,27 +3722,27 @@ struct CmsRecordFormSheet: View {
             CmsUnderlinedValue(theme: runtime.theme, label: input.displayLabel,
                                value: empty ? "Add" : values.text(input.name, format: input.detail ?? "d MMM yyyy"),
                                tint: tileTint)
+        } else if input.look == "compact" {
+            CmsTimeTileFace(theme: runtime.theme, name: input.displayLabel, value: empty ? "Add" : values.text(input.name, format: control == .date ? "d MMM" : "HH:mm"),
+                            day: day, ink: tileTint, showsArrows: opens, minimumHeight: tileHeight)
         } else {
+            let tile = runtime.theme.controls.tile, quiet = Color.ripul(.textSecondary)
             VStack(spacing: 2) {
                 Text(input.displayLabel)
-                    .font(runtime.theme.words(.caption2)).foregroundStyle(name).lineLimit(1)
+                    .font(runtime.theme.words(.caption2)).foregroundStyle(runtime.theme.formLabel(quiet)).lineLimit(1)
                 HStack(spacing: 4) {
                     Text(empty ? "Add" : values.text(input.name, format: control == .date ? "d MMM" : "HH:mm"))
-                        .font((compact ? runtime.theme.font(empty ? .body : .subheadline, weight: .medium)
-                               : runtime.theme.font(.title3, weight: .semibold)).monospacedDigit())
-                        .foregroundStyle(compact ? ink : (inlineDate == input.name ? Color.accentColor : runtime.theme.formValue(Color.ripul(.text))))
-                    if readOnly == nil && !shut(input) && style == .floating {
+                        .font((tile.valueSize.map { runtime.theme.font(near: $0, weight: tile.valueWeight ?? .semibold) } ?? runtime.theme.font(.title3, weight: tile.valueWeight ?? .semibold)).monospacedDigit())
+                        .foregroundStyle(inlineDate == input.name ? Color.accentColor : runtime.theme.formValue(Color.ripul(.text)))
+                    if opens {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.ripul(.caption)).foregroundStyle(ink)
+                            .font(.ripul(.caption)).foregroundStyle(quiet)
                     }
                 }
-                if control == .dateTime, !input.asksTimeOnly, !empty {
-                    Text(values.text(input.name, format: input.detail ?? "d MMM"))
-                        .font(runtime.theme.words(.caption)).foregroundStyle(ink)
-                }
+                if let day { Text(day).font(runtime.theme.words(.caption)).foregroundStyle(quiet) }
             }
-            .frame(maxWidth: .infinity, minHeight: panelSections ? 69 : 72)
-            .contentShape(shape)
+            .frame(maxWidth: .infinity, minHeight: tileHeight)
+            .contentShape(runtime.theme.tileShape)
         }
     }
 
@@ -3706,11 +3777,10 @@ struct CmsRecordFormSheet: View {
             .modifier(scanning(input))
             #endif
         } else {
-            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             Group {
                 // One face for a date that can't be changed here, read or shut. Named once for each it doubled the form's type (`unlessLocked`).
                 if readOnly == nil ? shut(input) : values.moment(input.name) != nil, [.date, .dateTime, .time].contains(control) {
-                    dateTileFace(input, tint: readOnly == nil ? runtime.theme.textPrimary : tileTint, shape: shape)
+                    dateTileFace(input, tint: readOnly == nil ? runtime.theme.textPrimary : tileTint)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(input.displayLabel)
                         .accessibilityValue(values.text(input.name, format: input.asksTimeOnly ? "HH:mm" :
@@ -3718,25 +3788,24 @@ struct CmsRecordFormSheet: View {
                 } else if let readOnly {
                     if input.durationTile != nil {
                         CmsDurationTileFace(input: input, text: input.displayLabel, detail: readOnly.displayText(input),
-                                            theme: runtime.theme, tint: tileTint, minimumHeight: panelSections ? 69 : 72)
+                                            theme: runtime.theme, tint: tileTint, minimumHeight: tileHeight)
                             .accessibilityElement(children: .combine)
                     } else {
                         recordedField(input, in: readOnly)
                     }
                 } else {
-                    editableTile(input, tint: shut(input) ? runtime.theme.textPrimary : tileTint, shape: shape)
+                    editableTile(input, tint: shut(input) ? runtime.theme.textPrimary : tileTint)
                         .disabled(shut(input))
                 }
             }
             .buttonStyle(.plain)
-            .background(shape.fill(borderless ? Color.clear : Color.ripul(system: .secondarySystemGroupedBackground)))
-            .overlay(shape.stroke(borderless ? Color.clear : Color.ripul(system: .separator), lineWidth: 0.5))
+            .cmsTile(runtime.theme, isBare: borderless)
             .cmsInspectorID("Cms.recordForm.tile")
         }
     }
 
     @ViewBuilder
-    private func editableTile(_ input: CmsActionInputDef, tint tileTint: Color, shape: RoundedRectangle) -> some View {
+    private func editableTile(_ input: CmsActionInputDef, tint tileTint: Color) -> some View {
         let control = CmsActionForm.control(for: input)
         switch control {
         case .date where input.confirmsDay:
@@ -3752,7 +3821,7 @@ struct CmsRecordFormSheet: View {
                 case .inline: withAnimation(.snappy) { inlineDate = inlineDate == input.name ? nil : input.name }
                 }
             } label: {
-                dateTileFace(input, tint: tileTint, shape: shape)
+                dateTileFace(input, tint: tileTint)
             }
             .accessibilityLabel("\(input.displayLabel), \(empty ? "Add" : values.text(input.name, format: input.asksTimeOnly ? "HH:mm" : control == .date ? "d MMM yyyy" : "d MMM, HH:mm"))")
             .cmsAnchoredPopover(isPresented: Binding(get: { floatingDate == input.name }, set: { if !$0 { floatingDate = nil } }),
@@ -3774,7 +3843,7 @@ struct CmsRecordFormSheet: View {
             if let spec = input.durationTile {
                 CmsDurationListTile(input: input, spec: spec, rows: CmsActionForm.listItems(draft[input.name]),
                                     theme: runtime.theme, tint: tileTint, active: $durationInput,
-                                    minimumHeight: panelSections ? 69 : 72, shut: shut(input))
+                                    minimumHeight: tileHeight, shut: shut(input))
             }
         case .list:
             Button { addItem(to: input) } label: {
@@ -3788,8 +3857,8 @@ struct CmsRecordFormSheet: View {
                     }
                 }
                 .foregroundStyle(runtime.theme.formAction(runtime.theme.primary))
-                .frame(maxWidth: .infinity, minHeight: 72)
-                .contentShape(shape)
+                .frame(maxWidth: .infinity, minHeight: tileHeight)
+                .contentShape(runtime.theme.tileShape)
             }
         default:
             VStack(spacing: 2) {
@@ -3886,15 +3955,16 @@ struct CmsRecordFormSheet: View {
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(line.label).font(runtime.theme.lettered(bold ? .formHeading : .formLabel, runtime.theme.font(.body, weight: bold ? .bold : .regular)))
-                            .foregroundStyle((bold ? runtime.theme.part(.formHeading) : runtime.theme.part(.formLabel)) ?? Color.ripul(.text))
+                        Text(line.label).font(runtime.theme.lettered(bold ? .formHeading : .formSum, runtime.theme.font(.body, weight: bold ? .bold : .regular)))
+                            .foregroundStyle(runtime.theme.part(bold ? .formHeading : .formSum) ?? Color.ripul(.text))
                         if let detail = line.detail {
                             Text(CmsAmountLine.accented(detail, end: isPrompt ? changed(detail, prefix: editable?.prefix) : nil, runtime.theme.accent))
                                 .font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
                         }
                     }
                     Spacer()
-                    Text(line.amount).font(runtime.theme.lettered(bold ? .formHeading : .formValue, runtime.theme.font(.body, weight: bold ? .bold : .medium))).monospacedDigit()
+                    Text(line.amount).font(runtime.theme.lettered(bold ? .formHeading : .formSum, runtime.theme.font(.body, weight: bold ? .bold : .medium))).monospacedDigit()
+                        .foregroundStyle(runtime.theme.part(bold ? .formHeading : .formSum) ?? Color.ripul(.text))
                     if editable != nil {
                         Image(systemName: "chevron.right").font(.ripul(.footnote)).foregroundStyle(.ripul(.textTertiary))
                     }
@@ -4054,7 +4124,8 @@ struct CmsRecordFormSheet: View {
                                       note: suggestionNote(input),
                                       required: { self.input($0)?.isRequired ?? false }, own: baselineText(input.name))
                     // The heading belongs with the times under it, closer than a panel's other rows.
-                    .padding(.bottom, panelSections && input.look == "header" ? -20 : 0)
+                    .padding(.top, panelSections && input.look == "header" ? 3 : 0)
+                    .padding(.bottom, panelSections && input.look == "header" ? -25 : 0)
             }
         case .multiline:
             if isCardStyle && input.look == "compact" {
@@ -4123,7 +4194,7 @@ struct CmsRecordFormSheet: View {
                 textSecondary: runtime.theme.textSecondary,
                 labelInk: runtime.theme.part(.formLabel),
                 hintInk: runtime.theme.part(.formHint),
-                fontFamily: runtime.theme.fontFamily,
+                face: runtime.theme.bodyFace,
                 disabled: running || loading
             )
             .onAppear {
@@ -4302,15 +4373,11 @@ struct CmsRecordFormSheet: View {
                     suffix: input.suffix,
                     underlined: input.look == "underline",
                     raised: raisedCards,
-                    hint: format == nil ? nil : hint,
+                    hint: hint,
                     reviewValue: format.map { values.text(input.name, format: $0) },
                     hideLabel: input.look == "plain",
                     helpAction: input.helpAction
                 )
-                if format == nil, let detail = hint, !detail.isEmpty {
-                    Text(detail).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             } else {
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -4480,12 +4547,12 @@ struct CmsRecordFormSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                CmsKeptLinesField(input: input, theme: runtime.theme, before: baselineText(input.name), text: textBinding(input.name))
+                CmsKeptLinesField(input: input, theme: runtime.theme, before: baselineText(input.name), isOnFill: true, text: textBinding(input.name))
             }
         }
         .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 16, weight: .regular)))
         .padding(.horizontal, 9)
-        .frame(minHeight: 46)
+        .frame(minHeight: 44)
         .background(runtime.theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .cmsInspectorID("Cms.recordForm.multiline")
         #if os(iOS)
@@ -5760,6 +5827,8 @@ struct CmsRecordFormPresenter: ViewModifier {
             }
         } else if let custom = request.custom {
             CmsRecordFormSheet(runtime: runtime, mutation: mutation, inputs: custom.inputs, values: custom.values,
+                               titleOverride: custom.title,
+                               deleteMutation: custom.deleteMutation,
                                deleteLabel: custom.deleteLabel,
                                onSave: custom.onSave,
                                onDelete: custom.onDelete,
@@ -6085,7 +6154,6 @@ struct CmsDropdownChoice: View {
                 Text(label)
                     .font(runtime.theme.lettered(.formLabel, runtime.theme.words(.footnote, weight: .semibold)))
                     .foregroundStyle(runtime.theme.formLabel(horizontal ? runtime.theme.accent : Color.ripul(.textSecondary)))
-                    .padding(.leading, compact && capsule ? 0 : 4)
             }
             if readOnly {
                 dropdownFace(chosen)
@@ -6384,12 +6452,13 @@ struct CmsDropdownChoice: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(runtime.theme.lettered(.formLabel, runtime.theme.font(size: 14, weight: .regular))).foregroundStyle(runtime.theme.formLabel(runtime.theme.textSecondary))
+                // Over the record's own name it is a caption, as quiet as the line under it.
+                Text(label).font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 14, weight: .regular))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {
                         let title = shown?.title ?? placeholder ?? "Choose"
                         Text(title)
-                            .font(runtime.theme.lettered(.formValue, runtime.theme.font(size: 18, weight: .bold))).foregroundStyle(ink)
+                            .font(runtime.theme.lettered(.formHeading, runtime.theme.font(size: 18, weight: .bold))).foregroundStyle(ink)
                             .cmsWholeWords(title)
                         if let line = shown?.subtitle {
                             Text(line).font(runtime.theme.lettered(.formHint, runtime.theme.font(size: 13, weight: .regular))).foregroundStyle(runtime.theme.formHint(runtime.theme.textSecondary))
@@ -6425,9 +6494,21 @@ struct CmsDropdownChoice: View {
         }
     }
 
+    /// Beside another button there may be no room for the name: then all in it stands closer together.
+    @ViewBuilder
     private func trigger(_ chosen: CmsFormChoice?) -> some View {
+        if sharesRow && compact && capsule && !readOnly {
+            ViewThatFits(in: .horizontal) {
+                trigger(chosen, paired: false)
+                trigger(chosen, paired: true)
+            }
+        } else {
+            trigger(chosen, paired: false)
+        }
+    }
+
+    private func trigger(_ chosen: CmsFormChoice?, paired: Bool) -> some View {
         let single = (horizontal || capsule) && !allowsNone && options.count == 1
-        let paired = sharesRow && compact && capsule
         let fallback = chosen == nil ? groupFallback() : nil
         let tileChoice = chosen ?? fallback?.choice
         let display = display(chosen, fallback)
@@ -6448,8 +6529,10 @@ struct CmsDropdownChoice: View {
             VStack(alignment: .leading, spacing: 2) {
                 let emptyShown = display == nil && allowsNone && empty != nil
                 Text(display?.title ?? (emptyShown ? empty!.label : placeholder ?? "Choose"))
-                    .font(runtime.theme.lettered(.formValue, runtime.theme.words(.body, weight: .semibold)))
-                    .foregroundStyle(display == nil && !emptyShown ? runtime.theme.formHint(Color.ripul(.textSecondary)) :
+                    // It is a button, and says what is chosen as buttons do.
+                    .font(runtime.theme.words(.body, weight: .semibold))
+                    // Nothing is chosen where "No job" stands, so it is as quiet as "Choose".
+                    .foregroundStyle(display == nil ? runtime.theme.formHint(runtime.theme.textSecondary) :
                                         (capsule ? runtime.theme.formValue(runtime.theme.accent) : Color.ripul(.text)))
                     .lineLimit(readOnly ? nil : 1)
                     .minimumScaleFactor(paired ? 0.82 : 1)
@@ -6471,14 +6554,14 @@ struct CmsDropdownChoice: View {
             } else if !readOnly && (!single || capsule) {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.ripul(.footnote, weight: .semibold))
-                    .foregroundStyle(.ripul(.textSecondary))
+                    .foregroundStyle(runtime.theme.textSecondary)
             }
         }
-        .padding(.horizontal, paired ? 8 : 12)
-        .padding(.vertical, single ? 6 : 8)
-        .frame(minHeight: single ? 40 : (hasSubtitle ? 48 : 44))
+        .padding(.horizontal, paired ? 8 : 16)
+        .padding(.vertical, single || capsule ? 6 : 8)
+        .frame(minHeight: single || capsule ? 40 : (hasSubtitle ? 48 : 44))
         .contentShape(Capsule())
-        .modifier(CmsGlassCapsule())
+        .cmsCapsule(runtime.theme)
         .cmsInspectorID("Cms.recordForm.dropdown.trigger")
     }
 
@@ -6601,19 +6684,6 @@ struct CmsDropdownChoice: View {
 /// A capsule of glass: Liquid Glass on iOS 26, else the thin material. Regular,
 /// not clear, glass: a clear capsule all but vanishes on a form's light ground
 /// (WAC's own job trigger is regular glass too).
-struct CmsGlassCapsule: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content.background(.ultraThinMaterial, in: Capsule())
-        }
-        #else
-        content.background(.ultraThinMaterial, in: Capsule())
-        #endif
-    }
-}
 
 
 /// Local-only details are not published to a site query, mutation or parameter.
@@ -6690,8 +6760,7 @@ private struct CmsRecordLookup<Content: View>: View {
             VStack(spacing: 16) { waiting }
                 .cmsSiteLettering(runtime.theme)
                 .frame(maxWidth: .infinity, minHeight: 420)
-                .background(runtime.theme.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+                .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(runtime.theme.paper).shadow(color: .black.opacity(0.08), radius: 10, y: 5) }
                 .padding(.horizontal, 16)
                 .padding(.top, card == nil ? 14 : (form?.sectionStyle == "panels" ? 10 : 0))
         }

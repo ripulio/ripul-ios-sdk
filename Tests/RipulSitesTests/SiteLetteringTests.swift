@@ -97,4 +97,29 @@ final class SiteLetteringTests: XCTestCase {
         XCTAssertEqual(SiteThemeCut.all(from: json(own), to: json(row)), [], "one that follows it again")
         XCTAssertEqual(SiteThemeCut.all(from: json(own), to: json(own.replacingOccurrences(of: "headline", with: "title3"))), [], "it had its own")
     }
+
+    func testANewNameFollowsTheOneTheTextHad() {
+        XCTAssertEqual(["Settings subtitle", " café  NOTE ", "Heading 2", "PAYE"].map(SiteDocument.ownName(from:)), ["settingsSubtitle", "cafeNote", "heading2", "paye"])
+        XCTAssertEqual(SiteThemeWords.title("settingsSubtitle"), "Settings subtitle")
+        for none in ["", "2 pays", "!!", "Gradient", "Text", "工资"] { XCTAssertNil(SiteDocument.ownName(from: none).flatMap { site.canName($0) ? $0 : nil }, none) }
+        var site = site
+        XCTAssertFalse(site.addOwn("jobName", following: "text"), "taken")
+        XCTAssertFalse(site.addOwn("other", following: "nobody"))
+        XCTAssertTrue(site.addOwn("settingsTitle", following: "rowTitle"))
+        XCTAssertEqual(at(site, "semantic", "settingsTitle"), .string("rowTitle"))
+        XCTAssertEqual(map(site).lettering(of: "settingsTitle")?.whole, CmsLettering(size: 17, weight: "semibold"))
+        XCTAssertEqual(map(site).css(of: "settingsTitle"), map(site).css(of: "rowTitle"))
+    }
+
+    /// Taking a new name back out of the theme leaves nothing on a page that goes by it.
+    func testATextGoesBackToWhatItsNameFollowed() {
+        var site = site
+        _ = site.addOwn("settingsTitle", following: "rowTitle"); _ = site.addOwn("words", following: "text")
+        site.set(["pages"], to: json(##"[{"a":"color.settingsTitle","b":"color.words","c":"color.settingsTitle.soft","d":"color.settingsTitles","e":"settingsTitle"}]"##))
+        site.replaceOwn("words", with: "text")
+        XCTAssertEqual(site[["pages", 0, "b"]], .string("color.words"), "it is still there")
+        site.set(["theme", "semantic", "settingsTitle"], to: nil); site.set(["theme", "semantic", "words"], to: nil)
+        site.replaceOwn("settingsTitle", with: "rowTitle"); site.replaceOwn("words", with: "text")
+        XCTAssertEqual(site[["pages"]], json(##"[{"a":"color.rowTitle","b":"color.text.primary","c":"color.rowTitle.soft","d":"color.settingsTitles","e":"settingsTitle"}]"##))
+    }
 }

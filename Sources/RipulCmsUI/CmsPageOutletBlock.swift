@@ -20,7 +20,7 @@ struct CmsPageOutletBlockView: View {
         } else {
             Text(block.props.string("emptyMessage").flatMap { $0.isEmpty ? nil : $0 }
                  ?? "Page content renders here")
-                .font(.footnote)
+                .font(runtime.theme.font(.footnote))
                 .foregroundColor(.secondary)
                 .padding(24)
                 .frame(maxWidth: .infinity)

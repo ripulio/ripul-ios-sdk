@@ -41,10 +41,10 @@ struct CmsSiteSignInForm: View {
     @ViewBuilder
     private var emailStep: some View {
         if let heading = wording.heading {
-            Text(heading).font(.ripul(.title2, weight: .bold))
+            Text(heading).font(runtime.theme.words(.title2, weight: .bold))
         }
         Text(wording.emailIntro)
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             .foregroundStyle(.ripul(.textSecondary))
         problem
         VStack(alignment: .leading, spacing: 6) {
@@ -60,7 +60,7 @@ struct CmsSiteSignInForm: View {
                 .accessibilityIdentifier("Cms.siteSignIn.email")
             if tried && !emailOk {
                 Text(wording.emailProblem(email.trimmingCharacters(in: .whitespaces)))
-                    .font(.ripul(.footnote))
+                    .font(runtime.theme.words(.footnote))
                     .foregroundStyle(.ripul(.danger))
             }
         }
@@ -76,17 +76,17 @@ struct CmsSiteSignInForm: View {
         .controlSize(.large)
         .accessibilityIdentifier("Cms.siteSignIn.send")
         if let footnote = wording.footnote {
-            Text(footnote).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary))
+            Text(footnote).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
         }
     }
 
     @ViewBuilder
     private func codeStep(_ pending: String) -> some View {
         if let heading = wording.codeHeading {
-            Text(heading).font(.ripul(.title2, weight: .bold))
+            Text(heading).font(runtime.theme.words(.title2, weight: .bold))
         }
         Text(wording.codeIntro(pending))
-            .font(.ripul(.subheadline))
+            .font(runtime.theme.words(.subheadline))
             .foregroundStyle(.ripul(.textSecondary))
         problem
         TextField("Code", text: Binding(get: { code }, set: { code = CmsSiteSignInRules.codeField($0) }))
@@ -125,7 +125,7 @@ struct CmsSiteSignInForm: View {
             }
             .accessibilityIdentifier("Cms.siteSignIn.otherEmail")
         }
-        .font(.ripul(.subheadline))
+        .font(runtime.theme.words(.subheadline))
         .buttonStyle(.borderless)
     }
 
@@ -133,7 +133,7 @@ struct CmsSiteSignInForm: View {
     private var problem: some View {
         if let error {
             Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.ripul(.subheadline))
+                .font(runtime.theme.words(.subheadline))
                 .foregroundStyle(.ripul(.danger))
                 .accessibilityIdentifier("Cms.siteSignIn.error")
         }
@@ -227,7 +227,7 @@ struct CmsAuthFormBlockView: View {
                 CmsAuthFormEmail(block: block, signIn: signIn)
             } else {
                 Text("Sign in with the app’s own sign-in.")
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .foregroundStyle(.ripul(.textSecondary))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -262,7 +262,7 @@ private struct CmsAuthFormEmail: View {
         if let email = signIn.email {
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(props.string("signedInText").flatMap { $0.isEmpty ? nil : $0 } ?? "You are signed in.") (\(email))")
-                    .font(.ripul(.body))
+                    .font(runtime.theme.words(.body))
                     .foregroundStyle(.ripul(.textSecondary))
                 if let afterSignIn {
                     Button("Continue") { runtime.navigate(toPage: afterSignIn) }
@@ -273,7 +273,7 @@ private struct CmsAuthFormEmail: View {
                 }
                 Button("Not you? Use a different account") { Task { await signIn.signOut() } }
                     .buttonStyle(.borderless)
-                    .font(.ripul(.subheadline))
+                    .font(runtime.theme.words(.subheadline))
                     .accessibilityIdentifier("Cms.authForm.switchAccount")
             }
             .frame(maxWidth: .infinity, alignment: .leading)

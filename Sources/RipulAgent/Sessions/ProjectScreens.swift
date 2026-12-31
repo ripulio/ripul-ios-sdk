@@ -525,12 +525,10 @@ package struct ProjectArtefactsTab: View {
         }
     }
 
-    /// An artefact's own page in the app's web view, as a chat's shortcut to it opens it (chatShortcuts.ts
-    /// `artefactPageUrl`), where the host draws no list of its own.
+    /// Opens the artefact natively in the host app (`ContentView` / `StandaloneWorkspace`).
     private func openPage(_ id: String) {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        guard let url = URL(string: "\(AgentConfiguration.defaultBaseURL.absoluteString)/popup#/artefacts/\(encoded)") else { return }
-        if !RipulSecureConnection.open(url) { openURL(url) }
+        guard !id.isEmpty else { return }
+        NotificationCenter.default.post(name: .ripulOpenAppURL, object: RipulArtefactLink(artefactId: id).openArtefactURL)
     }
 
     package init(

@@ -33,4 +33,19 @@ enum CmsTypography {
         default: return .black
         }
     }
+
+    /// The CSS weight each of the system's is.
+    static func css(_ weight: Font.Weight) -> Int {
+        switch weight {
+        case .ultraLight: return 100
+        case .thin: return 200
+        case .light: return 300
+        case .medium: return 500
+        case .semibold: return 600
+        case .bold: return 700
+        case .heavy: return 800
+        case .black: return 900
+        default: return 400
+        }
+    }
 }

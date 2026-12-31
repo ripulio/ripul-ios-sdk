@@ -301,9 +301,9 @@ struct CmsActionInputSheet: View {
         case .unsupported, .list, .dates:
             // A list or a set of days is entered in the record form (CmsRecordFormSheet).
             VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.subheadline.weight(.medium))
+                Text(label).font(runtime.theme.font(.subheadline, weight: .medium))
                 Text("Requires a newer version of the app to edit.")
-                    .font(.caption)
+                    .font(runtime.theme.font(.caption))
                     .foregroundStyle(.secondary)
             }
         case .duration:
@@ -523,7 +523,7 @@ private struct CmsActionQueryPicker: View {
                     Text(message).font(runtime.theme.lettered(.formError, .ripul(.footnote))).foregroundStyle(runtime.theme.formError(Color.ripul(.danger))).lineLimit(3)
                 } label: { CmsFieldName(label) }
             case .waiting(let reason):
-                LabeledContent { Text(reason).font(.ripul(.footnote)).foregroundStyle(.ripul(.textSecondary)) } label: { CmsFieldName(label) }
+                LabeledContent { Text(reason).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)) } label: { CmsFieldName(label) }
             case .idle, .loading:
                 LabeledContent { ProgressView() } label: { CmsFieldName(label) }
             }

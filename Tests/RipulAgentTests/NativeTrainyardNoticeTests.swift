@@ -141,6 +141,80 @@ final class NativeTrainyardNoticeTests: XCTestCase {
 
         XCTAssertNil(NativeTrainyardNotice(dict: ["kind": "job", "noticeId": "job_1", "title": "x", "badge": "Succeeded", "tone": "success", "symbol": "shipped"]))
         XCTAssertNil(NativeTrainyardNotice(dict: ["kind": "train", "noticeId": "", "title": "x", "badge": "Shipped", "tone": "success", "symbol": "shipped"]))
+
+        XCTAssertEqual(batch.helpSection, .batchFinished)
+        XCTAssertEqual(reaper.helpSection, .processReaper)
+        XCTAssertEqual(watchdog.helpSection, .stallTurnRecovered)
+        XCTAssertEqual(lease.helpSection, .poolLeaseGranted)
+        XCTAssertEqual(storage.helpSection, .internalDiskUsage)
+        XCTAssertEqual(request.helpSection, .requestDropped)
+
+        let autoParked = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "storage",
+            "noticeId": "seat-park:paused/2026-fix",
+            "title": "Warm slot auto-parked",
+            "badge": "Auto-parked",
+            "tone": "warning",
+            "symbol": "archive",
+            "chips": [["label": "ripul", "icon": "folder"]],
+        ]))
+        XCTAssertEqual(autoParked.sfSymbol, "archivebox.fill")
+        XCTAssertEqual(autoParked.chips.first?.icon, .folder)
+        XCTAssertEqual(autoParked.helpSection, .warmSlotAutoParked)
+
+        let tidy = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "storage",
+            "noticeId": "repo-tidy:ripul",
+            "title": "Weekly repo tidy · ripul",
+            "badge": "Weekly tidy",
+            "tone": "info",
+            "symbol": "branch",
+            "chips": [["label": "2 paused", "icon": "archive"]],
+        ]))
+        XCTAssertEqual(tidy.sfSymbol, "arrow.triangle.branch")
+        XCTAssertEqual(tidy.chips.first?.icon, .archive)
+        XCTAssertEqual(tidy.helpSection, .weeklyRepoTidy)
+
+        let hostUpd = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "process",
+            "noticeId": "host-update:1",
+            "title": "Mac mini host update",
+            "badge": "Interrupted",
+            "tone": "warning",
+            "symbol": "stopped",
+        ]))
+        XCTAssertEqual(hostUpd.helpSection, .hostUpdateInterrupted)
+
+        let hungChild = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "watchdog",
+            "noticeId": "stall-child",
+            "title": "Stall watchdog · hung child stopped",
+            "badge": "Child stopped",
+            "tone": "warning",
+            "symbol": "watchdog",
+        ]))
+        XCTAssertEqual(hungChild.helpSection, .stallHungChild)
+
+        let digest = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "batch",
+            "noticeId": "jobs-digest:job_1-job_2-2",
+            "title": "2 jobs finished",
+            "subtitle": "Completed while this chat was mid-turn",
+            "badge": "2/2 passed",
+            "tone": "success",
+            "symbol": "shipped",
+        ]))
+        XCTAssertEqual(digest.helpSection, .jobsDigest)
+
+        let reclaimed = try XCTUnwrap(NativeTrainyardNotice(dict: [
+            "kind": "storage",
+            "noticeId": "seat-reclaimed:ripul:2:1",
+            "title": "Warm slot reassigned",
+            "badge": "Reassigned",
+            "tone": "warning",
+            "symbol": "storage",
+        ]))
+        XCTAssertEqual(reclaimed.helpSection, .warmSlotReassigned)
     }
 
     #if os(macOS)

@@ -34,6 +34,10 @@ extension CmsPortalTheme {
     func formValue(_ usual: Color) -> Color { part(.formValue) ?? usual }
     /// The heading over several fields: the site's own (`form.heading`), else what it calls a field's name in, else `usual`.
     func formHeading(_ usual: Color) -> Color { part(.formHeading) ?? part(.formLabel) ?? usual }
+    /// The name of a section that folds, on the chip that folds it: the site's own (`form.section`), else as its headings are.
+    func formSection(_ usual: Color) -> Color { part(.formSection) ?? formHeading(usual) }
+    /// A line of a sum, what it is for and how much: the site's own (`form.sum`), else `usual`.
+    func formSum(_ usual: Color) -> Color { part(.formSum) ?? usual }
     /// A field's name: the site's own (`form.label`), else `usual`.
     func formLabel(_ usual: Color) -> Color { part(.formLabel) ?? usual }
     /// What a switch, a tick box or a choice says: the site's own (`form.choice`), else `usual`.
@@ -64,9 +68,14 @@ extension CmsPortalTheme {
         return ownLettering[role.rawValue]
     }
 
+    /// The font of the theme's that words are to be in by what their name says. Nil where it says none.
+    func face(of lettering: CmsLettering?) -> CmsFontFace? { isHostTheme ? nil : lettering?.font.flatMap(picker.face(named:)) }
+
     /// It grows with the phone's text size as the nearest of the system's own sizes does.
     func font(_ lettering: CmsLettering) -> Font {
         let size = lettering.size ?? 17, style = CmsPrimitiveDrawnBody.textStyle(CmsLettering.style(near: size)), weight = CmsLettering.weight(lettering.weight) ?? .regular
+        // The font its name says, else the site's.
+        if let face = face(of: lettering) { return .custom(face.name(weight), size: size * face.scale, relativeTo: style) }
         guard fontFamily == nil else { return font(size: size, weight: weight, relativeTo: style) }
         return CmsPrimitives.textStyles.values.contains(size) && size < 40 ? .system(style, weight: weight) : .system(size: size, weight: weight)
     }
@@ -170,11 +179,15 @@ struct CmsMenuChoice<Choices: View>: View {
 /// A form's line, in the site's colour for it (`form.line`), else the system's own.
 struct CmsFormLine: View {
     let theme: CmsPortalTheme
+    /// Over a total, or after the last of what is on the form: the site's divider, where the lines between its rows have a colour of their own.
+    var isStrong = false
     @Environment(\.displayScale) private var scale
 
     var body: some View {
         // Drawn, not laid over the system's: that is thinner than a point, and the two can fall on different pixels.
-        if let line = theme.part(.formLine) { Rectangle().fill(line).frame(height: 1 / max(scale, 1)).accessibilityHidden(true) } else { Divider() }
+        if let line = theme.part(.formLine) {
+            Rectangle().fill(isStrong ? theme.divider : line).frame(height: theme.controls.lineWidth ?? 1 / max(scale, 1)).accessibilityHidden(true)
+        } else { Divider() }
     }
 }
 

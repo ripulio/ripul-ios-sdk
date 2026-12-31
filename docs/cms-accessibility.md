@@ -1,5 +1,7 @@
 # Larger text and VoiceOver on a site's pages, on iPhone
 
+Android follows the same rules for larger text: what differs is under [Android](#android).
+
 ## Larger text
 
 Everything a site draws follows the person's text size (Settings → Accessibility → Display & Text Size). There are seven ordinary
@@ -55,7 +57,15 @@ The app follows at once. On a phone: Control Centre → Text Size, which can als
   taking another line, and is cut after that.
 - The month's grid keeps its day numbers small, as iOS's own Calendar does. A day's details follow the text size.
 - The web has no text-size setting to follow: a browser's own zoom does this work.
-- Android's renderer has `stackAtLargeText` and not the rest.
+- A card's `equal` buttons stay side by side here, and one of three words is cut short at the largest sizes. Android stacks them.
+
+### Android
+
+The same rules since 31 December 2026 (`CmsWholeWords.kt`, and `cmsReadsLarge` for "one under another", from 1.5 times the usual size):
+words whole in text nodes, a card's figures, totals and buttons, a breakdown, a form's heading and the calendar's weekday names; a card's
+figures and buttons, a breakdown and a choice's row stacked; a tall pinned block let go (`CmsPinnedLayers`), when the clock takes the
+page's own colours; a floating button's menu held at 1.35. A tab's name grows to 1.3 and gives way before it is cut, since Material's
+bar scales it where iOS's doesn't. `adb shell settings put system font_scale 2.0` is the largest there is.
 
 ## VoiceOver
 

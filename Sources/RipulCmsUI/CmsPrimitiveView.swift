@@ -626,6 +626,9 @@ struct CmsPrimitiveDrawnBody: View {
         let hasBoxFrame = paddingInsets != nil || aspect != nil || widthPts != nil || heightPts != nil || minH != nil || maxW != nil || maxH != nil
 
         let bgColor: Color? = node.isGlass ? nil : node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) } ?? (node.mayHaveBackground ? .clear : nil)
+        let runsTo: Color? = node.isGlass ? nil : node.background.flatMap { spec in
+            if case .role(let role) = spec { theme.run(role.rawValue)?.opacity(node.backgroundOpacity ?? 1) } else { nil }
+        }
         let borderColor: Color? = node.border.map { resolveColor($0).opacity(node.borderOpacity ?? 1) } ?? (node.mayHaveBorder ? .clear : nil)
         let borderWidth = CGFloat(node.borderWidth ?? 1)
         let isDashed = node.borderStyle == "dashed"
@@ -653,6 +656,7 @@ struct CmsPrimitiveDrawnBody: View {
                 boxAlignment: boxAlignment,
                 fixedAlignment: node.kind == "overlay" ? boxAlignment : .center,
                 bgColor: bgColor,
+                runsTo: runsTo,
                 borderColor: borderColor,
                 borderWidth: borderWidth,
                 isDashed: isDashed,
@@ -991,7 +995,7 @@ struct CmsPrimitiveDrawnBody: View {
                 digitized.font(.ripul(Self.ripulTextRole(style), weight: explicitWeight, family: node.fontFamily == "code" ? .code : nil))
             } else {
                 digitized.modifier(CmsScaledFont(theme: theme, size: CGFloat(named?.size ?? CmsPrimitives.textStyles[style] ?? 17), weight: weight,
-                                                 relativeTo: Self.textStyle(style), monospaced: node.fontFamily == "code"))
+                                                 relativeTo: Self.textStyle(style), monospaced: node.fontFamily == "code", face: theme.face(of: named)))
             }
         }
         // A site's few short words are drawn whole. Ripul's own screens (the host theme) lay theirs out themselves.
@@ -1925,6 +1929,8 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
     let boxAlignment: Alignment
     let fixedAlignment: Alignment
     let bgColor: Color?
+    /// What the background runs to, across it.
+    let runsTo: Color?
     let borderColor: Color?
     let borderWidth: CGFloat
     let isDashed: Bool
@@ -1945,6 +1951,7 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
             .modifier(CmsOptFlexFrame(maxWidth: maxW, minHeight: minH, maxHeight: maxH, alignment: boxAlignment))
             .modifier(CmsOptSurfaceBg(
                 bgColor: bgColor,
+                runsTo: runsTo,
                 borderColor: (!isDashed && !overlayBorder) ? borderColor : nil,
                 borderWidth: (!isDashed && !overlayBorder && borderColor != nil) ? borderWidth : 0,
                 cornerRadius: cornerRadius,
@@ -2031,6 +2038,7 @@ private struct CmsOptFlexFrame: ViewModifier {
 
 private struct CmsOptSurfaceBg: ViewModifier {
     let bgColor: Color?
+    let runsTo: Color?
     let borderColor: Color?
     let borderWidth: CGFloat
     let cornerRadius: CGFloat
@@ -2040,7 +2048,11 @@ private struct CmsOptSurfaceBg: ViewModifier {
         if bgColor != nil || borderColor != nil {
             let fill = bgColor ?? .clear
             content.background {
-                if isCapsuleOrCircle {
+                if let runsTo {
+                    let shape = isCapsuleOrCircle ? AnyShape(Capsule(style: .circular)) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    shape.fill(CmsPortalTheme.fill(fill, to: runsTo))
+                    if let borderColor, borderWidth > 0 { shape.stroke(borderColor, lineWidth: borderWidth) }
+                } else if isCapsuleOrCircle {
                     CmsCapsuleSurface(color: fill, borderColor: borderColor, borderWidth: borderWidth)
                 } else {
                     CmsRoundedSurface(color: fill, cornerRadius: cornerRadius, borderColor: borderColor, borderWidth: borderWidth)

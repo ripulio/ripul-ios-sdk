@@ -288,8 +288,8 @@ extension AgentBridge {
 
     /// Set by the host app (macOS) to record web-view self-heal reloads into its
     /// persistent restart log — a heal reloads the whole web app, which reads as
-    /// "the host restarted". Args: (reason, attempt) where attempt 1 = plain
-    /// reload, 2–3 = purge + reload, 4+ = ladder exhausted.
+    /// "the host restarted". Args: (reason, attempt). On a Mac attempt 1 = plain
+    /// reload, 2 = saved files cleared, 3+ = purge; HealLadder has a phone's.
     public static var webViewHealRecorder: ((String, Int) -> Void)?
 
     /// Recover a dead/crashed JS context, escalating on repeated failures within
@@ -330,6 +330,9 @@ extension AgentBridge {
             case .reload:
                 handleConsoleLog("ERROR: [WEBVIEW_HEAL] attempt 1 (\(reason)) — reloading web app")
                 recoveryReload(label: "heal reload") { [weak self] in self?.reload() }
+            case .clearSavedFiles:
+                handleConsoleLog("ERROR: [WEBVIEW_HEAL] attempt \(attempt) (\(reason)) — reload didn't hold; clearing saved files + reloading")
+                recoveryReload(label: "heal clear saved files") { [weak self] in self?.clearCacheAndReload() }
             case .purge:
                 handleConsoleLog("ERROR: [WEBVIEW_HEAL] attempt \(attempt) (\(reason)) — reload didn't stick; purging session state + reloading")
                 recoveryReload(label: "heal purge") { [weak self] in self?.purgeWebStateAndReload() }
@@ -407,7 +410,7 @@ extension AgentBridge {
 
     /// After a heal, verify the context actually came back — and escalate
     /// proactively if it didn't, rather than waiting for the user's next failed
-    /// tap (which the floor might defer). Healthy → reset the ladder.
+    /// tap (which the floor might defer). Healthy → HealLadder.pageAnswered.
     private func scheduleHealVerification(reason: String) {
         healVerifyTask?.cancel()
         healVerifyTask = Task { [weak self] in
@@ -430,7 +433,7 @@ extension AgentBridge {
                         return
                     }
                     self.handleConsoleLog("LOG: [WEBVIEW_HEAL] post-heal probe healthy — recovered after \(self.healLadder.attempts) attempt(s)")
-                    self.healLadder.reset()
+                    self.healLadder.pageAnswered()
                     self.deferredHealTask?.cancel()
                     self.deferredHealTask = nil
                     return

@@ -40,6 +40,7 @@ struct SiteWorkspaceView: View {
         // Words are typed about what is tapped beside them: the keyboard is up for the next.
         .environment(\.keyboardStaysOnTapAway, true)
         .modifier(SiteNewPage(workspace: workspace))
+        .modifier(SiteNewName(workspace: workspace))
         #if targetEnvironment(macCatalyst)
         // An iPhone's are all `SitePhoneWorkspace`'s: only one can be up there.
         .ripulSheet(item: $workspace.adds) { SiteAddView(workspace: workspace, to: $0) }
@@ -124,6 +125,7 @@ struct SiteAddView: View {
         SiteBlockPicker(catalogue: workspace.catalogue) { type in
             guard let page = workspace.active?.pageId else { return }
             workspace.editor.add(type, to: page, in: to.place, at: to.index)
+            workspace.showsOutline = false
         }
     }
 }
