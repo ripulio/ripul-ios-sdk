@@ -13,7 +13,8 @@ above the default, so look at both.
 - **Words are drawn whole.** A few short words with too little room are drawn smaller before one of them is broken over two lines: no
   "Projecte" over "d", no "£1,874." over "84" (`CmsWholeWords`). Figures that follow one another ("56h 00m") share a line. They shrink
   to the width they have, never to a height: to 60%, or back to their size at the default setting where that is further. It covers
-  text nodes with no `lines` or `minScale` of their own, a card's figures and totals, and a form's heading. A paragraph, a long run
+  text nodes with no `minScale` of their own and, from engine 0.10.35, those whose `lines` are enough for them ("Certificates" under a
+  picture, with two lines to it, was "Certificate" over "s"), a card's figures and totals, and a form's heading. A paragraph, a long run
   with no space in it (an address, a code) and a script whose words have no spaces wrap as they always have. Ripul's own screens (the
   host theme) lay theirs out themselves.
 - **A paragraph has all the lines it needs** wherever there is room for them (from engine 0.10.15, `CmsContentColumnLayout`). A row offers

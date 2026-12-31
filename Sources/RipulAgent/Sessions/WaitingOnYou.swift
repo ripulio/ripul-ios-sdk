@@ -716,81 +716,10 @@ struct WaitingOnYouScreen: View {
                         .font(.ripul(.caption))
                         .foregroundStyle(.ripul(.textSecondary))
                 }
-                if item.isMacSignIn {
-                    Text(item.title.isEmpty ? "Your Mac" : item.title)
-                        .font(.ripul(.subheadline, weight: .semibold))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .lineLimit(1)
-                        .uiKitIdentifier("WaitingOnYou.card.macSignInTitle")
-                } else if item.isArtefactReview {
-                    Button { openArtefact(item) } label: {
-                        HStack(spacing: 4) {
-                            Text(item.title.isEmpty ? "Artefact" : item.title)
-                                .font(.ripul(.subheadline, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.right")
-                                .font(.ripulIcon(.caption2, weight: .semibold))
-                        }
-                        .foregroundStyle(.ripul(.textSecondary))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens the artefact")
-                    .uiKitIdentifier("WaitingOnYou.card.artefactTitle")
+                if item.isMacDialog, let question = store.macQuestionCard?(item, { Task { await finish(item, after: 0) } }) {
+                    question
                 } else {
-                    Button { openInChat(item) } label: {
-                        HStack(spacing: 4) {
-                            Text(item.isMacDialog || item.isFleetAsk ? item.title : item.title.isEmpty ? "A chat" : item.title)
-                                .font(.ripul(.subheadline, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.right")
-                                .font(.ripulIcon(.caption2, weight: .semibold))
-                        }
-                        .foregroundStyle(.ripul(.textSecondary))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens the chat")
-                    .uiKitIdentifier("WaitingOnYou.card.chat")
-                }
-
-                if let recipients = item.recipients, !recipients.isEmpty {
-                    Label("For \(ListFormatter.localizedString(byJoining: recipients))", systemImage: item.isPermission ? "lock.shield" : "person.fill")
-                        .font(.ripul(.caption, weight: .medium))
-                        .foregroundStyle(item.isPermission ? Color.ripul(.warning) : Color.ripul(.textSecondary))
-                        .lineLimit(1)
-                        .uiKitIdentifier("WaitingOnYou.card.recipients")
-                }
-
-                NativeChatMarkdownBody(content: item.question, selectable: true)
-                    .equatable()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .uiKitIdentifier("WaitingOnYou.card.question")
-
-                // Peter, 30 October 2026: "What about questions that have timed out and the agent has moved on then?"
-                if item.agentMovedOn(now: now) {
-                    Label("The agent has moved on. Your answer still reaches it.", systemImage: "arrow.uturn.forward")
-                        .font(.ripul(.footnote))
-                        .foregroundStyle(.ripul(.textSecondary))
-                        .uiKitIdentifier("WaitingOnYou.card.movedOn")
-                }
-
-                answerArea(item, phase: phase)
-
-                if case .failed(let message) = phase {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .font(.ripul(.footnote))
-                            .foregroundStyle(.ripul(.warning))
-                        Text(item.isMacSignIn
-                             ? "Tap Sign In to try again."
-                             : item.canReplyInCard
-                             ? "Tap Send to try once more, or open the chat."
-                             : item.confirmsAnswer && item.options?.isEmpty == false
-                             ? "Press OK to try once more, or answer it in its chat."
-                             : "Choose again to try once more, or answer it in its chat.")
-                            .font(.ripul(.footnote))
-                            .foregroundStyle(.ripul(.textSecondary))
-                    }
-                    .uiKitIdentifier("WaitingOnYou.card.failure")
+                    said(item, phase: phase)
                 }
 
                 footer(item, phase: phase)
@@ -804,6 +733,87 @@ struct WaitingOnYouScreen: View {
         .ripulHideScrollEdgeEffects()
         .scrollBounceBehavior(.basedOnSize)
         .uiKitIdentifier("WaitingOnYou.card")
+    }
+
+    /// What is asked, by whom, and how it is answered.
+    @ViewBuilder
+    private func said(_ item: PendingAgentQuestion, phase: WaitingCardPhase?) -> some View {
+        if item.isMacSignIn {
+            Text(item.title.isEmpty ? "Your Mac" : item.title)
+                .font(.ripul(.subheadline, weight: .semibold))
+                .foregroundStyle(.ripul(.textSecondary))
+                .lineLimit(1)
+                .uiKitIdentifier("WaitingOnYou.card.macSignInTitle")
+        } else if item.isArtefactReview {
+            Button { openArtefact(item) } label: {
+                HStack(spacing: 4) {
+                    Text(item.title.isEmpty ? "Artefact" : item.title)
+                        .font(.ripul(.subheadline, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.ripulIcon(.caption2, weight: .semibold))
+                }
+                .foregroundStyle(.ripul(.textSecondary))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the artefact")
+            .uiKitIdentifier("WaitingOnYou.card.artefactTitle")
+        } else {
+            Button { openInChat(item) } label: {
+                HStack(spacing: 4) {
+                    Text(item.isMacDialog || item.isFleetAsk ? item.title : item.title.isEmpty ? "A chat" : item.title)
+                        .font(.ripul(.subheadline, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.ripulIcon(.caption2, weight: .semibold))
+                }
+                .foregroundStyle(.ripul(.textSecondary))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the chat")
+            .uiKitIdentifier("WaitingOnYou.card.chat")
+        }
+
+        if let recipients = item.recipients, !recipients.isEmpty {
+            Label("For \(ListFormatter.localizedString(byJoining: recipients))", systemImage: item.isPermission ? "lock.shield" : "person.fill")
+                .font(.ripul(.caption, weight: .medium))
+                .foregroundStyle(item.isPermission ? Color.ripul(.warning) : Color.ripul(.textSecondary))
+                .lineLimit(1)
+                .uiKitIdentifier("WaitingOnYou.card.recipients")
+        }
+
+        NativeChatMarkdownBody(content: item.question, selectable: true)
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .uiKitIdentifier("WaitingOnYou.card.question")
+
+        // Peter, 30 October 2026: "What about questions that have timed out and the agent has moved on then?"
+        if item.agentMovedOn(now: now) {
+            Label("The agent has moved on. Your answer still reaches it.", systemImage: "arrow.uturn.forward")
+                .font(.ripul(.footnote))
+                .foregroundStyle(.ripul(.textSecondary))
+                .uiKitIdentifier("WaitingOnYou.card.movedOn")
+        }
+
+        answerArea(item, phase: phase)
+
+        if case .failed(let message) = phase {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.warning))
+                Text(item.isMacSignIn
+                     ? "Tap Sign In to try again."
+                     : item.canReplyInCard
+                     ? "Tap Send to try once more, or open the chat."
+                     : item.confirmsAnswer && item.options?.isEmpty == false
+                     ? "Press OK to try once more, or answer it in its chat."
+                     : "Choose again to try once more, or answer it in its chat.")
+                    .font(.ripul(.footnote))
+                    .foregroundStyle(.ripul(.textSecondary))
+            }
+            .uiKitIdentifier("WaitingOnYou.card.failure")
+        }
     }
 
     private func kindChip(_ item: PendingAgentQuestion) -> some View {
@@ -1273,8 +1283,8 @@ struct WaitingOnYouScreen: View {
     }
 
     /// Show the outcome for a moment, turn to the next card, then let the answered one go.
-    private func finish(_ item: PendingAgentQuestion) async {
-        try? await Task.sleep(for: .milliseconds(700))
+    private func finish(_ item: PendingAgentQuestion, after wait: Int = 700) async {
+        try? await Task.sleep(for: .milliseconds(wait))
         let ids = entries.map(\.id)
         if current == item.id, let at = ids.firstIndex(of: item.id) {
             let next = ids.indices.contains(at + 1) ? ids[at + 1] : at > 0 ? ids[at - 1] : nil

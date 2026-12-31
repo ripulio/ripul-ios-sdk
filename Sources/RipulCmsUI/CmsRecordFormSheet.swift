@@ -3716,7 +3716,9 @@ struct CmsRecordFormSheet: View {
     private func choicePageRow(_ page: CmsChoicePage, index: Int) -> some View {
         Button { editingChoice = index } label: {
             if raisedCards {
-                CmsUnderlinedValue(theme: theme, label: page.selector.displayLabel, value: page.text(draft) ?? "Choose", tint: theme.formValue(theme.accent))
+                let chosen = page.text(draft)
+                CmsUnderlinedValue(theme: theme, label: page.selector.displayLabel, value: chosen ?? "Choose",
+                                   tint: chosen == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
             } else {
                 HStack {
                     VStack(alignment: .leading, spacing: 7) {
@@ -3725,7 +3727,7 @@ struct CmsRecordFormSheet: View {
                             .foregroundStyle(theme.formLabel(theme.textSecondary))
                         Text(page.text(draft) ?? "Choose")
                             .font(theme.lettered(.formValue, theme.font(size: 18, weight: .medium)))
-                            .foregroundStyle(theme.formValue(theme.accent))
+                            .foregroundStyle(page.text(draft) == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
                     }
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(theme.textSecondary)
@@ -5355,14 +5357,14 @@ struct CmsRecordChoicePicker: View {
     @ViewBuilder
     private func choiceLabel(_ options: [CmsFormChoice], fullScreen: Bool = false) -> some View {
         let answer = fullScreen && selection.isEmpty ? input.placeholder ?? "Choose" :
-            options.first { $0.value == selection }?.label ?? (selection.isEmpty ? "Choose" : selection)
+            options.first { $0.value == selection }?.label ?? (selection.isEmpty ? input.placeholder ?? "Choose" : selection)
         if input.look == "underline" {
             VStack(alignment: .leading, spacing: 7) {
                 Text(label).font(theme.lettered(.formLabel, theme.font(size: 14, weight: .regular)))
                     .foregroundStyle(theme.formLabel(fullScreen ? theme.accent : theme.textSecondary))
                 HStack {
                     Text(answer).font(theme.lettered(.formValue, theme.font(size: 18, weight: .medium)))
-                        .foregroundStyle(fullScreen && selection.isEmpty ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
+                        .foregroundStyle(selection.isEmpty ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
                     Spacer()
                     if inCard {
                         Image(systemName: "chevron.right").font(raised ? .footnote.weight(.semibold) : nil).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
@@ -6687,8 +6689,10 @@ struct CmsDropdownChoice: View {
     @ViewBuilder
     private func dropdownFace(_ chosen: CmsFormChoice?) -> some View {
         if underlined {
-            let title = chosen.map { query?.triggerDisplay(label: $0.label, description: $0.description, row: $0.row).title ?? $0.label } ?? "Choose"
-            CmsUnderlinedValue(theme: theme, label: label, value: title, tint: theme.formValue(theme.accent),
+            let title = chosen.map { query?.triggerDisplay(label: $0.label, description: $0.description, row: $0.row).title ?? $0.label }
+            // Nothing chosen is as quiet as any other field with nothing in it.
+            CmsUnderlinedValue(theme: theme, label: label, value: title ?? (allowsNone ? empty?.label : nil) ?? placeholder ?? "Choose",
+                               tint: title == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent),
                                image: chosen.flatMap { tiles[$0.value] }, mark: "chevron.up.chevron.down")
         } else if header {
             heading(chosen)

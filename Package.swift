@@ -156,7 +156,7 @@ let package = Package(
         .target(
             name: "RipulSites",
             dependencies: ["RipulAgentCore", "RipulCmsCore", "RipulCmsScreens", "RipulCmsUI", "RipulThemeKit"],
-            resources: [.process("Resources/cms-block-catalogue.json"), .process("Resources/sites-pages.json")]
+            resources: [.process("Resources/cms-block-catalogue.json"), .process("Resources/sites-pages.json"), .process("Resources/site-questions.json")]
         ),
         .target(name: "RipulDevTools", dependencies: ["RipulAgentCore", "RipulCmsScreens", "RipulCmsUI", "RipulCmsCore", "RipulSites", "RipulThemeKit"]),
         .testTarget(name: "RipulSitesTests", dependencies: ["RipulAgentCore", "RipulCmsUI", "RipulCmsCore", "RipulSites", "RipulDevTools"]),

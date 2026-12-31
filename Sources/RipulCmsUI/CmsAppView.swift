@@ -285,7 +285,7 @@ public struct CmsAppView: View {
                     hasAccount: hasAccount,
                     customShellContainer: customShellContainer
                 )
-                .environment(\.cmsLoadingView, nil)
+                .environment(\.cmsLoadingView, nil).environment(\.cmsFailureView, nil)
             default:
                 switch CmsAppLayout.whileNotLoaded(hostTabCount: hostTabs.count) {
                 case .statusOnly:
@@ -440,7 +440,7 @@ private struct CmsAppStatusTabsView: View {
                 get: { hostPaths[entry.id] ?? NavigationPath() },
                 set: { hostPaths[entry.id] = $0 }
             )) {
-                host.content().environment(\.cmsLoadingView, nil)
+                host.content().environment(\.cmsLoadingView, nil).environment(\.cmsFailureView, nil)
             }
         } else {
             CmsPageLoadStatusView(state: state, retry: retry)

@@ -223,7 +223,7 @@ public struct CmsPageView: View {
                         hidesTopEdgeEffect: hidesTopEdgeEffect,
                         ignoresTopSafeArea: ignoresTopSafeArea
                     )
-                    .environment(\.cmsLoadingView, nil)
+                    .environment(\.cmsLoadingView, nil).environment(\.cmsFailureView, nil)
                 }
             }
         }
@@ -425,31 +425,53 @@ private struct CmsLoadingViewKey: EnvironmentKey {
     static let defaultValue: (() -> AnyView)? = nil
 }
 
+private struct CmsFailureViewKey: EnvironmentKey {
+    static let defaultValue: ((CmsLoadFailure) -> AnyView)? = nil
+}
+
 extension EnvironmentValues {
     var cmsLoadingView: (() -> AnyView)? {
         get { self[CmsLoadingViewKey.self] }
         set { self[CmsLoadingViewKey.self] = newValue }
     }
+    var cmsFailureView: ((CmsLoadFailure) -> AnyView)? {
+        get { self[CmsFailureViewKey.self] }
+        set { self[CmsFailureViewKey.self] = newValue }
+    }
+}
+
+/// A site that couldn't be opened, as at an app's first start with no signal (`cmsFailureView`).
+public struct CmsLoadFailure {
+    /// What went wrong, in words for a person.
+    public let message: String
+    /// Tries again. Nil for somebody who isn't let in, where that is no help.
+    public let retry: (() -> Void)?
 }
 
 public extension View {
     /// Custom view (such as a branded splash screen) shown by `CmsAppView` and
     /// `CmsPageView` while the site definition is loading instead of the
-    /// default progress spinner. Error and no-access states still use the
-    /// standard retry / access UI. It is for that first load only: whatever
+    /// default progress spinner. It is for that first load only: whatever
     /// loads inside the site once it is up, a sheet with a page of its own say,
-    /// never shows it.
+    /// never shows it. `cmsFailureView` is the same for a site that can't be opened.
     func cmsLoadingView<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
         environment(\.cmsLoadingView) { AnyView(content()) }
+    }
+
+    /// An app's own page for a site that couldn't be opened, in its look and its words, in place of the standard one: the site
+    /// isn't there to say how it looks. For the first load only, as `cmsLoadingView` is (SDK 0.10.35).
+    func cmsFailureView<Content: View>(@ViewBuilder _ content: @escaping (CmsLoadFailure) -> Content) -> some View {
+        environment(\.cmsFailureView) { AnyView(content($0)) }
     }
 }
 
 /// Every state but `.loaded`: the spinner (or host-provided `.cmsLoadingView`),
-/// a failure with Retry, or the access message. Shared by `CmsPageView` and `CmsAppView`.
+/// a failure with Retry, or the access message (or `.cmsFailureView`). Shared by `CmsPageView` and `CmsAppView`.
 struct CmsPageLoadStatusView: View {
     let state: CmsPageLoader.State
     let retry: () -> Void
     @Environment(\.cmsLoadingView) private var customLoadingView
+    @Environment(\.cmsFailureView) private var customFailureView
 
     var body: some View {
         Group {
@@ -460,6 +482,10 @@ struct CmsPageLoadStatusView: View {
                 } else {
                     ProgressView("Loading page…")
                 }
+            case .error(let message) where customFailureView != nil:
+                customFailureView?(CmsLoadFailure(message: message, retry: retry))
+            case .noAccess(let message) where customFailureView != nil:
+                customFailureView?(CmsLoadFailure(message: message, retry: nil))
             case .error(let message):
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle")

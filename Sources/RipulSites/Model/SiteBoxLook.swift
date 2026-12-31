@@ -6,7 +6,7 @@ import RipulCmsUI
 ///
 /// They are looked at as they come out (`SiteBoxReader`), and not as they are set. A site never says "text box": counted by their
 /// settings WAC Next had 245 of them, or 165, or 282. Drawn, it has 121.
-struct SiteBoxLook: SiteLooking {
+struct SiteBoxLook: Hashable, Sendable {
     enum Place: String, Sendable { case over, before, none }
     enum Frame: Hashable, Sendable {
         /// On a ground of its own, in this colour.
@@ -28,48 +28,27 @@ struct SiteBoxLook: SiteLooking {
 // MARK: - In words
 
 extension SiteBoxLook {
-    private var frameWords: String {
-        switch frame {
+    /// What is so of a text box that looks like this, what tells most first.
+    var facts: [SiteFact] {
+        typealias Key = SiteFact.Key
+        let word = switch frame {
         case .filled(let css): SiteLettered.word(css) + " box"
         case .line: "line under"
         case .bare: name == .before ? "no line" : "no box"
         }
-    }
-
-    /// What is said of it, what tells most first. The first two are its name, and the rest are said where another has the same.
-    var said: [String] {
-        let ink = SiteLettered.word(typed.ink) + " words"
-        let first = name == .before ? ["name on the left", frameWords] : [frameWords, ink]
-        return first + [name == .before ? ink : name == .none ? "no name" : "name over it", isTall ? "several lines" : "one line", isAtEnd ? "typed on the right" : "typed on the left",
-                        "\(SiteLettered.weight(typed.weight)) words", "size \(typed.size.formatted(.number.precision(.fractionLength(0...1))))"]
-            + (nameWords.map { ["\(SiteLettered.word($0.ink)) name", "\(SiteLettered.weight($0.weight)) name", "name size \($0.size.formatted(.number.precision(.fractionLength(0...1))))"] } ?? [])
-    }
-
-    static let usual: Set<String> = ["name over it", "one line"]
-    var colours: [String] { [typed.ink, nameWords?.ink].compactMap(\.self) }
-
-    /// What it has that the other hasn't, and how far apart they are.
-    func unlike(_ other: SiteBoxLook) -> (words: [String], distance: Int) {
-        var words: [String] = [], distance = 0
-        func add(_ said: String, _ far: Int) { words.append(said); distance += far }
-        if frame != other.frame {
-            switch (frame, other.frame) {
-            case (.filled(let css), _): add("a \(SiteLettered.word(css)) box", 3)
-            case (.line, _): add("a line under", 3)
-            case (.bare, .line): add("no line under", 3)
-            case (.bare, _): add("no box", 3)
-            }
-        }
-        if name != other.name { add(name == .over ? "the name over it" : name == .before ? "the name on the left" : "no name over it", 3) }
-        if typed.ink != other.typed.ink { add(SiteLettered.word(typed.ink) == SiteLettered.word(other.typed.ink) ? "words in another \(SiteLettered.word(typed.ink))" : "\(SiteLettered.word(typed.ink)) words", 2) }
-        if typed.weight != other.typed.weight { add(typed.weight < other.typed.weight ? "lighter words" : "heavier words", 1) }
-        if typed.size != other.typed.size { add(typed.size < other.typed.size ? "smaller words" : "larger words", 1) }
-        if isAtEnd != other.isAtEnd { distance += 1; if name == other.name { words.append(isAtEnd ? "what is typed on the right" : "what is typed on the left") } }
-        if let mine = nameWords, let theirs = other.nameWords, mine != theirs {
-            add(mine.ink != theirs.ink ? "its name in another colour" : mine.size != theirs.size ? "a \(mine.size < theirs.size ? "smaller" : "larger") name" : "a \(mine.weight < theirs.weight ? "lighter" : "heavier") name", 1)
-        }
-        if isTall != other.isTall { distance += 1; if words.isEmpty { words.append(isTall ? "room for several lines" : "room for one line") } }
-        return (words, distance)
+        let frameId = switch frame { case .filled(let css): "filled " + css; case .line: "line"; case .bare: "bare" }
+        let under = SiteFact(key: Key.under, label: "Its box", id: frameId, shown: word.capitalizedFirst, said: word, having: frame == .bare ? word : "a " + word, far: 3, isSeen: true)
+        let ink = SiteFact(key: Key.ink, label: "Colour", id: typed.ink, shown: "\(SiteLettered.word(typed.ink).capitalizedFirst), \(typed.ink)", said: SiteLettered.word(typed.ink) + " words", far: 2, isSeen: true)
+        let place = SiteFact(key: Key.name, label: "Its name", id: name.rawValue, shown: name == .over ? "Over it" : name == .before ? "On the left" : "None", said: name == .over ? "name over it" : name == .before ? "name on the left" : "no name",
+                             isUsual: name == .over, having: name == .over ? "the name over it" : name == .before ? "the name on the left" : "no name over it", far: 3, isSeen: true)
+        return (name == .before ? [place, under, ink] : [under, ink, place]) + [
+            SiteFact(key: Key.lines, label: "Made for", id: isTall ? "several" : "one", shown: isTall ? "Several lines" : "One line", said: isTall ? "several lines" : "one line", isUsual: !isTall, having: isTall ? "room for several lines" : "room for one line", isQuiet: true, isSeen: true),
+            SiteFact(key: Key.side, label: "Typed at", id: isAtEnd ? "end" : "start", shown: isAtEnd ? "The right" : "The left", said: isAtEnd ? "typed on the right" : "typed on the left", having: isAtEnd ? "what is typed on the right" : "what is typed on the left", isQuiet: name == .before, isSeen: true),
+        ] + typed.facts().reversed() + (nameWords.map { words in [
+            SiteFact(key: Key.nameInk, label: "Its name’s colour", id: words.ink, shown: "\(SiteLettered.word(words.ink).capitalizedFirst), \(words.ink)", said: SiteLettered.word(words.ink) + " name", having: "its name in another colour", isSeen: true),
+            SiteFact(key: Key.nameWeight, label: "Its name’s weight", id: "\(words.weight)", shown: SiteLettered.weight(words.weight).capitalizedFirst, said: SiteLettered.weight(words.weight) + " name", number: Double(words.weight), larger: "a heavier name", smaller: "a lighter name", isSeen: true),
+            SiteFact(key: Key.nameSize, label: "Its name’s size", id: words.sizeWords, shown: words.sizeWords, said: "name size \(words.sizeWords)", number: words.size, larger: "a larger name", smaller: "a smaller name", isSeen: true),
+        ] } ?? [])
     }
 }
 

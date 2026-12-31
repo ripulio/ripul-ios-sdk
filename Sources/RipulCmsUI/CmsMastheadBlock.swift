@@ -524,7 +524,8 @@ struct CmsDeviceSettingBlockView: View {
                     storageKey: block.props.string("settingKey").flatMap { $0.isEmpty ? nil : $0 } ?? "jobIcon.custom.v1",
                     label: block.props.string("label") ?? "Custom photo",
                     description: block.props.string("description"),
-                    theme: runtime.theme
+                    theme: runtime.theme,
+                    cards: runtime.siteCards
                 )
             }
             #endif
@@ -575,6 +576,7 @@ private struct CmsRoundingSettingView: View {
     let runtime: CmsRuntime
     /// Where the person's account keeps the choice, on a site that does.
     let kept: CmsMutationAfter.Kept?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var enabled: Bool
     @State private var windowMinutes: Int
     @State private var saving: Task<Void, Never>?
@@ -640,7 +642,9 @@ private struct CmsRoundingSettingView: View {
                 Image(systemName: symbol).font(.system(size: 20)) // theme-exempt: an SF Symbol's size, not text
                     .foregroundStyle(theme.textPrimary).frame(width: 26).accessibilityHidden(true)
             }
+            // On one line beside its control on the narrowest iPhone too, a little smaller.
             Text(text).font(theme.font(size: 17, weight: .medium)).foregroundStyle(theme.accent)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
         }
     }
 

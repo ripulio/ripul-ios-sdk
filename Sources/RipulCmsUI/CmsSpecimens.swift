@@ -74,6 +74,22 @@ package final class CmsSpecimens {
 
     // MARK: - What is on a page
 
+    /// The same of one of a card's own lines, by what it is there: its title, or what is under that. A card in a tone has that one's colours.
+    package func lettered(line: String, ofCard style: String?) -> (size: Double, weight: Int, colour: UIColor) {
+        let look = CmsResolvedCardStyle(config: runtime.themeConfig, block: style, theme: runtime.theme)
+        return (Double(look.number(line, "size")), Int(look.number(line, "weight")), UIColor(look.color(line, "color")))
+    }
+
+    /// How a text of a layout is lettered, as the theme has it, without a drawing: its size, its weight and its colour. Nil for what
+    /// only a row says.
+    package func lettered(_ node: CmsJSON) -> (size: Double, weight: String, colour: UIColor)? {
+        guard let text = CmsPrimitives.resolve(node, row: [:], rows: { _ in .error }).root, text.kind == "text" else { return nil }
+        let named = runtime.theme.lettering(of: text), style = text.style ?? "body"
+        let colour: Color? = switch text.color { case nil: runtime.theme.color(role: .text); case .role(let role): runtime.theme.color(role: role); default: nil }
+        guard let colour, let size = named?.size ?? CmsPrimitives.textStyles[style] else { return nil }
+        return (size, named?.weight ?? text.weight ?? (style == "headline" ? "semibold" : "regular"), UIColor(colour))
+    }
+
     /// Some of a page's things one under another, as wide as they are there and on the page's own ground.
     package func designs(_ all: [CmsSpecimen], places: CmsBlockPlaces) -> AnyView {
         AnyView(VStack(alignment: .leading, spacing: 16) {
@@ -97,6 +113,7 @@ package final class CmsSpecimens {
                             given: CmsResolvedCardStyle(config: runtime.themeConfig, block: style, theme: runtime.theme),
                             column: { CmsCards.presentation($0, columns: nil) }, pendingAlias: { _ in false }, placeholder: false, failed: nil,
                             retry: {}, perform: { _ in }, closeCard: {})
+                    .modifier(CmsPieceMark("card"))
             }
         case .layout(let tree):
             CmsPrimitiveTree(tree: tree, row: design.row) { _, _ in }

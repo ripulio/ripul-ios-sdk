@@ -158,8 +158,7 @@ Under `ripul-theme.json`, dark mode's `ripul.accent` is light teal `#62b9b4` and
 or `.buttonStyle(.glassProminent)` draws **white** text on light teal (2.30:1
 contrast, failing WCAG). Notable files: `NativeChatView.swift` (7),
 `WaitingOnYou.swift` (4), `HomeScreen.swift` (3), `MacAddCard.swift` (2),
-`MacDialogPanel.swift` (2), `MacSetupOverSSH.swift` (2), `MacTailscaleCard.swift`
-(2), `SimulatorsScreen.swift` (2), plus 9 files with 1 each (`NativeSecureConnectionToolView`,
+`MacSetupOverSSH.swift` (2), `MacTailscaleCard.swift` (2), `SimulatorsScreen.swift` (2), plus 9 files with 1 each (`NativeSecureConnectionToolView`,
 `FleetAsk`, `MacPermissionCard`, `MacSettings`, `MacSetupGuides`, `MacUnlock`,
 `MacWindowCard`, `MachineLandingScreen`, `TrainyardReadiness`).
 

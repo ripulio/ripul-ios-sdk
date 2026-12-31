@@ -868,11 +868,11 @@ struct CmsCardFace: View {
     private func textParts(tone: CmsResolvedCardStyle.Tone?) -> some View {
         if let eyebrow = parts.eyebrow {
             line(eyebrow, look: "eyebrow", color: tone?.muted, relativeTo: .caption, uppercase: style.flag("eyebrow", "uppercase"),
-                 tracking: style.number("eyebrow", "letterSpacing"))
+                 tracking: style.number("eyebrow", "letterSpacing")).modifier(CmsPieceMark("line.eyebrow"))
         }
-        if let title = parts.title { line(title, look: "title", color: tone?.text, relativeTo: .headline) }
-        if let body = parts.body { line(body, look: "body", color: tone?.text, relativeTo: .body) }
-        if let value = parts.value { line(value, look: "value", color: tone?.text, relativeTo: .largeTitle) }
+        if let title = parts.title { line(title, look: "title", color: tone?.text, relativeTo: .headline).modifier(CmsPieceMark("line.title")) }
+        if let body = parts.body { line(body, look: "body", color: tone?.text, relativeTo: .body).modifier(CmsPieceMark("line.body")) }
+        if let value = parts.value { line(value, look: "value", color: tone?.text, relativeTo: .largeTitle).modifier(CmsPieceMark("line.value")) }
         if let figures = parts.figures, let summaries = breakdowns(for: figures) {
             CmsCardBreakdowns(values: summaries, foreground: tone?.text ?? style.color("figures", "valueColor"), theme: runtime.theme)
         } else if let figures = parts.figures, !figures.isEmpty {

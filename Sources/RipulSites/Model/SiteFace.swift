@@ -3,12 +3,12 @@ import Foundation
 import RipulCmsCore
 import RipulCmsUI
 
-/// What a button looks like: what tells two of them apart at a glance. How wide it is, and a symbol beside its words, are not
-/// among that: a site has both as they suit the place.
+/// How a piece comes out: what is under it and how far that goes, its words, or its symbol. How wide it is, and a symbol beside its
+/// words, are not among that: a site has both as they suit the place.
 ///
-/// They are looked at as they come out (`SiteButtonReader`). A site has several ways to make one: a card's own, a row somebody drew
-/// with a ground under it, words that can be pressed, a page's button, a form's Save. Set in five ways, they can all look alike.
-struct SiteButtonLook: SiteLooking {
+/// It is read off a drawing (`SitePieceReader`). A site has several ways to make a button: a card's own, a row somebody drew with a
+/// ground under it, words that can be pressed, a page's button, a form's Save. Set in five ways, they can all look alike.
+struct SiteFace: Hashable, Sendable {
     enum Ground: Hashable, Sendable {
         /// On a colour, or in a line of one.
         case filled(String), lined(String)
@@ -28,6 +28,8 @@ struct SiteButtonLook: SiteLooking {
     var height: Int?
     /// Nil for a symbol alone.
     var words: SiteLettered?
+    /// The colour of a symbol that stands alone.
+    var symbol: String?
 
     // MARK: - In words
 
@@ -45,61 +47,41 @@ struct SiteButtonLook: SiteLooking {
         return light > 0.8 ? "pale " + word : word
     }
 
-    var said: [String] {
-        let ink = words.map { SiteLettered.word($0.ink) + " words" } ?? "a symbol"
-        let first = switch ground {
-        case .filled(let css): [Self.ground(css), ink]
-        case .lined(let css): [SiteLettered.word(css) + " outline", ink]
-        case .bare: words == nil ? [ink, "nothing under it"] : [ink, "nothing under them"]
+    /// What is so of a piece that looks like this. `isPressed`: it is told by what is under it, or that there is nothing.
+    func facts(isPressed: Bool) -> [SiteFact] {
+        typealias Key = SiteFact.Key
+        let isBare = ground == .bare
+        let under: SiteFact? = switch ground {
+        case .filled(let css): SiteFact(key: Key.under, label: "Under it", id: "filled " + css, shown: "\(Self.ground(css).capitalizedFirst), \(css)", said: Self.ground(css), having: "\(Self.ground(css)) under it", far: 3, isSeen: true)
+        case .lined(let css): SiteFact(key: Key.under, label: "Under it", id: "lined " + css, shown: "\(SiteLettered.word(css).capitalizedFirst) line round it, \(css)", said: SiteLettered.word(css) + " outline", having: "a \(SiteLettered.word(css)) line round it", far: 3, isSeen: true)
+        case .bare: isPressed ? SiteFact(key: Key.under, label: "Under it", id: "none", shown: "Nothing", said: words == nil ? "nothing under it" : "nothing under them", having: "nothing under it", far: 3, isSeen: true) : nil
         }
-        let corners = switch shape { case .full: "round ends"; case .square: "square corners"; case .rounded(let by): "corners of \(by)"; case nil: "" }
-        return first + [corners, height.map { "\($0) high" } ?? "", words.map { "size \($0.sizeWords)" } ?? "", words.map { SiteLettered.weight($0.weight) } ?? ""]
+        let ink: SiteFact? = words.map { SiteFact(key: Key.ink, label: "Colour", id: $0.ink, shown: "\(SiteLettered.word($0.ink).capitalizedFirst), \($0.ink)", said: SiteLettered.word($0.ink) + " words", far: 2, isSeen: true) }
+            ?? (symbol == nil ? nil : SiteFact(key: Key.ink, label: "Colour", id: "none", shown: "No words", said: "a symbol", having: "a symbol and no words", far: 4, isSeen: true))
+        var out = (isBare ? [ink, under] : [under, ink]).compactMap(\.self)
+        switch shape {
+        case .full: out.append(.init(key: Key.corners, label: "Corners", id: "full", shown: "Round ends", said: "round ends", far: 2, isSeen: true))
+        case .square: out.append(.init(key: Key.corners, label: "Corners", id: "square", shown: "Square", said: "square corners", far: 2, isSeen: true))
+        case .rounded(let by): out.append(.init(key: Key.corners, label: "Corners", id: "\(by)", shown: "\(by)", said: "corners of \(by)", number: Double(by), larger: "rounder corners", smaller: "sharper corners", isSeen: true))
+        case nil: break
+        }
+        if let height { out.append(.init(key: Key.height, label: "Height", id: "\(height)", shown: "\(height)", said: "\(height) high", number: Double(height), larger: "{by} taller", smaller: "{by} shorter", isSeen: true)) }
+        if let words { out += words.facts() }
+        if let symbol { out.append(.init(key: Key.symbol, label: "Symbol’s colour", id: symbol, shown: "\(SiteLettered.word(symbol).capitalizedFirst), \(symbol)", said: SiteLettered.word(symbol) + " symbol", far: 2, isSeen: true)) }
+        return out
     }
 
-    static let usual: Set<String> = [""]
-
-    var colours: [String] {
+    /// Its colours, for two that nothing with a word tells apart.
+    private var colours: [String] {
         let under: String? = switch ground { case .filled(let css), .lined(let css): css; case .bare: nil }
         return [under, words?.ink].compactMap(\.self)
-    }
-
-    func unlike(_ other: SiteButtonLook) -> (words: [String], distance: Int) {
-        var said: [String] = [], distance = 0
-        func add(_ words: String, _ far: Int) { said.append(words); distance += far }
-        if ground != other.ground {
-            switch (ground, other.ground) {
-            case (.filled(let css), .filled(let theirs)): add(Self.ground(css) == Self.ground(theirs) ? "another \(Self.ground(css))" : "\(Self.ground(css)) under it", Self.ground(css) == Self.ground(theirs) ? 1 : 3)
-            case (.filled(let css), _): add("\(Self.ground(css)) under it", 3)
-            case (.lined(let css), _): add("a \(SiteLettered.word(css)) line round it", 3)
-            case (.bare, _): add("nothing under it", 3)
-            }
-        }
-        if let shape, let theirs = other.shape, shape != theirs {
-            switch (shape, theirs) {
-            case (.full, _): add("round ends", 2)
-            case (.square, _): add("square corners", 2)
-            case (.rounded(let by), .rounded(let than)): add(by > than ? "rounder corners" : "sharper corners", 1)
-            case (.rounded, _): add("corners less round", 2)
-            }
-        }
-        if let height, let theirs = other.height, height != theirs { add("\(abs(height - theirs)) \(abs(height - theirs) == 1 ? "point" : "points") \(height > theirs ? "taller" : "shorter")", 1) }
-        switch (words, other.words) {
-        case (let mine?, let theirs?):
-            if mine.ink != theirs.ink { add(SiteLettered.word(mine.ink) == SiteLettered.word(theirs.ink) ? "words in another \(SiteLettered.word(mine.ink))" : "\(SiteLettered.word(mine.ink)) words", 2) }
-            if mine.size != theirs.size { add(mine.size < theirs.size ? "smaller words" : "larger words", 1) }
-            if mine.weight != theirs.weight { add(mine.weight < theirs.weight ? "lighter words" : "heavier words", 1) }
-        case (nil, _?): add("a symbol and no words", 4)
-        case (_?, nil): add("words", 4)
-        case (nil, nil): break
-        }
-        return (said, distance)
     }
 
     // MARK: - What only the drawing says
 
     /// Measured off a drawing, two that are set alike come out a hair apart: a corner by a point, a height by half of one, a colour
     /// by a shade. Each goes by the one that most of them have, and a corner by one that the site has (`known`) where that is as near.
-    static func settled(_ looks: [SiteButtonLook], known: Set<Int> = []) -> [SiteButtonLook] {
+    static func settled(_ looks: [SiteFace], known: Set<Int> = []) -> [SiteFace] {
         func usual<Value: Hashable>(_ all: [Value], near: (Value, Value) -> Bool) -> [Value: Value] {
             let count = Dictionary(grouping: all) { $0 }.mapValues(\.count)
             let order = count.keys.sorted { (count[$0] ?? 0, "\($0)") > (count[$1] ?? 0, "\($1)") }

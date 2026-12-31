@@ -2,26 +2,10 @@ import Foundation
 import RipulCmsCore
 import RipulCmsUI
 
-/// All of a site's things of one kind on one sheet, away from the pages they are on, for somebody who wants them alike.
+/// One of a site's things, away from the page it is on, for somebody who wants some of them alike.
 ///
 /// Peter, 31 December 2026: "questions about finding all types of a certain kind of thing to check consistency … outside of the
-/// constructs of the site, so I don't have to drill into every page to get to it". And later that day, of the text boxes, which were
-/// an example: "why are we over indexing in text boxes ?"
-enum SiteKind: String, CaseIterable, Sendable {
-    case buttons, boxes
-
-    /// "Buttons".
-    var title: String { switch self { case .buttons: "Buttons"; case .boxes: "Text Boxes" } }
-    /// "3 buttons".
-    func count(_ count: Int) -> String {
-        let (one, many) = switch self { case .buttons: ("button", "buttons"); case .boxes: ("box", "boxes") }
-        return "\(count) \(count == 1 ? one : many)"
-    }
-    /// It can be drawn empty as well as with something in it.
-    var canBeEmpty: Bool { self == .boxes }
-}
-
-/// One of them.
+/// constructs of the site, so I don't have to drill into every page to get to it".
 struct SiteThing: Identifiable, Equatable, Sendable {
     /// The block it is in, or the form.
     let home: SiteBlockRef
@@ -31,25 +15,13 @@ struct SiteThing: Identifiable, Equatable, Sendable {
     let title: String
     /// Where its own words are, for one that has some.
     var words: [SiteKey]?
-    let look: SiteLook
+    var facts: SiteFacts
+    /// How it came out, for a piece that was measured. Its facts say the same.
+    var face: SiteFace?
 
     /// What it is on: a form by its slug, or a page by its id.
     var source: String { home.form ?? home.pageId }
     var id: String { (home.form ?? home.blockId) + "/" + SiteForm.written(path) }
-}
-
-// MARK: - How it looks
-
-/// What tells two things of one kind apart at a glance.
-protocol SiteLooking: Hashable, Sendable {
-    /// In words, what tells most first. The first two are its name, and the rest are said where another has the same.
-    var said: [String] { get }
-    /// What goes without saying: only the other way of it is said.
-    static var usual: Set<String> { get }
-    /// Its colours, for two that nothing with a word tells apart.
-    var colours: [String] { get }
-    /// What it has that the other hasn't, and how far apart they are.
-    func unlike(_ other: Self) -> (words: [String], distance: Int)
 }
 
 /// Words, and what they are written in.
@@ -78,57 +50,26 @@ struct SiteLettered: Hashable, Sendable {
         }
     }
 
+    /// From 0 for black to 1 for white.
+    static func light(_ css: String) -> Double? { CmsRGBA(css: css).map { 0.2126 * $0.r + 0.7152 * $0.g + 0.0722 * $0.b } }
+
     static func weight(_ weight: Int) -> String {
         [100: "thin", 200: "extra light", 300: "light", 400: "regular", 500: "medium", 600: "semibold", 700: "bold", 800: "extra bold", 900: "black"][weight] ?? "\(weight)"
     }
-}
 
-extension SiteLooking {
-    /// Each by as few words as tell it from the others: "Grey box, dark words".
-    static func titles(_ looks: [Self]) -> [Self: String] {
-        var out: [Self: String] = [:]
-        for look in looks {
-            let own = look.said, rest = looks.filter { $0 != look }.map(\.said)
-            var kept = Array(own.prefix(2)), alike = rest.filter { Array($0.prefix(2)) == kept }
-            for (index, more) in own.enumerated().dropFirst(2) where !alike.isEmpty {
-                // Said only of the one that has it: the usual way goes without saying.
-                let others = alike.filter { index < $0.count && $0[index] != more }
-                guard !others.isEmpty else { continue }
-                if !usual.contains(more) { kept.append(more) }
-                alike.removeAll { index >= $0.count || $0[index] != more }
-            }
-            // Told apart by nothing that has a word: by the colours themselves.
-            if !alike.isEmpty { kept.append(look.colours.joined(separator: " and ")) }
-            let words = kept.joined(separator: ", ")
-            out[look] = words.prefix(1).uppercased() + words.dropFirst()
-        }
-        return out
-    }
-}
-
-/// The look of a thing of any kind.
-enum SiteLook: SiteLooking {
-    case box(SiteBoxLook), button(SiteButtonLook)
-
-    static let usual = SiteBoxLook.usual.union(SiteButtonLook.usual)
-    var said: [String] { switch self { case .box(let look): look.said; case .button(let look): look.said } }
-    var colours: [String] { switch self { case .box(let look): look.colours; case .button(let look): look.colours } }
-
-    func unlike(_ other: SiteLook) -> (words: [String], distance: Int) {
-        switch (self, other) {
-        case (.box(let mine), .box(let theirs)): mine.unlike(theirs)
-        case (.button(let mine), .button(let theirs)): mine.unlike(theirs)
-        default: ([], .max)
-        }
+    func facts() -> [SiteFact] {
+        [SiteFact(key: SiteFact.Key.size, label: "Size", id: sizeWords, shown: sizeWords, said: "size \(sizeWords)", number: size, larger: "larger words", smaller: "smaller words", isSeen: true),
+         SiteFact(key: SiteFact.Key.weight, label: "Weight", id: "\(weight)", shown: Self.weight(weight).capitalizedFirst, said: Self.weight(weight), number: Double(weight), larger: "heavier words", smaller: "lighter words", isSeen: true)]
     }
 }
 
 // MARK: - Together
 
-/// All of them, by how they look.
+/// What a question found, by how it looks.
 struct SiteCompared: Equatable, Sendable {
     struct Group: Identifiable, Equatable, Sendable {
-        let look: SiteLook
+        /// What all of them have, of what they are held side by side by.
+        let look: [SiteFact]
         /// "Grey box, dark words".
         let title: String
         let things: [SiteThing]
@@ -154,31 +95,76 @@ struct SiteCompared: Equatable, Sendable {
     var forms: Int { Set(homes.compactMap(\.form)).count }
     var pages: Int { Set(homes.filter { $0.form == nil }.map(\.pageId)).count }
 
-    init(_ things: [SiteThing]) {
-        var places: [SiteLook: Int] = [:], together: [(look: SiteLook, things: [SiteThing])] = []
+    /// `keys`: what they are put in groups by.
+    init(_ things: [SiteThing], by keys: [String]) {
+        let wanted = Set(keys)
+        func look(_ thing: SiteThing) -> [SiteFact] { thing.facts.all.filter { wanted.contains($0.key) } }
+        func same(_ look: [SiteFact]) -> [String: String] { look.reduce(into: [:]) { $0[$1.key] = $1.id } }
+        var places: [[String: String]: Int] = [:], together: [(look: [SiteFact], things: [SiteThing])] = []
         for thing in things {
-            if let at = places[thing.look] { together[at].things.append(thing) } else { places[thing.look] = together.count; together.append((thing.look, [thing])) }
+            let own = look(thing), id = same(own)
+            if let at = places[id] { together[at].things.append(thing) } else { places[id] = together.count; together.append((own, [thing])) }
         }
         // The commonest first, and as the site has them where as many look one way as another.
         let order = together.enumerated().sorted { ($1.element.things.count, $0.offset) < ($0.element.things.count, $1.offset) }.map(\.element)
-        let titles = SiteLook.titles(order.map(\.look)), usual = order.filter { $0.things.count > 2 }
+        let titles = Self.titles(order.map(\.look)), usual = order.indices.filter { order[$0].things.count > 2 }
         let hasOdd = things.count >= 12 && !usual.isEmpty
-        let groups = order.map { look, things in
-            let isOdd = hasOdd && things.count <= 2
-            let nearest = usual.map { (look: $0.look, unlike: look.unlike($0.look)) }.min { $0.unlike.distance < $1.unlike.distance }
-            let like = isOdd ? nearest.flatMap { near in near.unlike.words.isEmpty || near.unlike.distance > 5 ? nil : "Like “\(titles[near.look] ?? "")”, but with \(SiteCompared.joined(near.unlike.words))" } : nil
-            return Group(look: look, title: titles[look] ?? "", things: things, isOdd: isOdd, like: like)
+        let groups = order.indices.map { index in
+            let own = order[index], isOdd = hasOdd && own.things.count <= 2
+            let nearest = usual.map { (title: titles[$0], unlike: Self.unlike(own.look, order[$0].look)) }.min { $0.unlike.distance < $1.unlike.distance }
+            let like = isOdd ? nearest.flatMap { near in near.unlike.words.isEmpty || near.unlike.distance > 5 ? nil : "Like “\(near.title)”, but with \(Self.joined(near.unlike.words))" } : nil
+            return Group(look: own.look, title: titles[index], things: own.things, isOdd: isOdd, like: like)
         }
         self.groups = groups
         let byName = Dictionary(grouping: things) { $0.title.trimmingCharacters(in: .whitespaces).lowercased() }
         names = byName.values.compactMap { own -> Name? in
-            guard Set(own.map(\.look)).count > 1, let first = own.first else { return nil }
+            guard own.count > 1, let first = own.first, Set(own.map { same(look($0)) }).count > 1 else { return nil }
             let own = Set(own.map(\.id))
             return Name(title: first.title, groups: groups.compactMap { group in
                 let here = group.things.filter { own.contains($0.id) }
                 return here.isEmpty ? nil : Group(look: group.look, title: group.title, things: here, isOdd: false, like: nil)
             }.sorted { $0.things.count > $1.things.count })
         }.sorted { ($1.groups.count, $1.things.count, $0.title) < ($0.groups.count, $0.things.count, $1.title) }
+    }
+
+    /// Each by as few words as tell it from the others: "Grey box, dark words".
+    static func titles(_ looks: [[SiteFact]]) -> [String] {
+        let all = looks.map { $0.filter { !$0.said.isEmpty } }
+        func lead(_ look: [SiteFact]) -> [String] { look.prefix(2).map(\.said) }
+        var out = all.indices.map { index -> String in
+            let own = all[index]
+            var kept = lead(own), alike = all.indices.filter { $0 != index && lead(all[$0]) == kept }
+            for fact in own.dropFirst(2) where !alike.isEmpty {
+                // Said only of the one that has it: the usual way goes without saying.
+                let same = alike.filter { other in all[other].first { $0.key == fact.key }?.said == fact.said }
+                guard same.count < alike.count else { continue }
+                if !fact.isUsual { kept.append(fact.said) }
+                alike = same
+            }
+            // Told apart by nothing that has a word: by the colours themselves.
+            if alike.count == 1, let mine = own.first(where: { $0.key == SiteFact.Key.ink })?.id, let theirs = all[alike[0]].first(where: { $0.key == SiteFact.Key.ink })?.id, let a = SiteLettered.light(mine), let b = SiteLettered.light(theirs), abs(a - b) > 0.06 { kept.append(a < b ? "darker" : "lighter") }
+            else if !alike.isEmpty { kept.append(own.map(\.id).filter { $0.contains("#") }.map { $0.split(separator: " ").last.map(String.init) ?? $0 }.joined(separator: " and ")) }
+            return kept.filter { !$0.isEmpty }.joined(separator: ", ").capitalizedFirst
+        }
+        // One that has less said of it than another may come to the same words as that.
+        var seen: [String: Int] = [:]
+        for index in out.indices {
+            if out[index].isEmpty { out[index] = "Alike" }
+            seen[out[index], default: 0] += 1
+            if let times = seen[out[index]], times > 1 { out[index] += " (\(times))" }
+        }
+        return out
+    }
+
+    /// What one has that the other hasn't, and how far apart they are.
+    static func unlike(_ mine: [SiteFact], _ theirs: [SiteFact]) -> (words: [String], distance: Int) {
+        var words: [String] = [], quiet: [String] = [], distance = 0
+        for fact in mine {
+            guard let other = theirs.first(where: { $0.key == fact.key }), other.id != fact.id else { continue }
+            distance += fact.far
+            if fact.isQuiet { quiet.append(fact.unlike(other)) } else { words.append(fact.unlike(other)) }
+        }
+        return (words.isEmpty ? Array(quiet.prefix(1)) : words, distance)
     }
 
     private static func joined(_ words: [String]) -> String { words.count < 3 ? words.joined(separator: " and ") : words.dropLast().joined(separator: ", ") + " and " + (words.last ?? "") }

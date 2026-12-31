@@ -1002,16 +1002,25 @@ struct CmsPrimitiveDrawnBody: View {
                                                  relativeTo: Self.textStyle(style), monospaced: node.fontFamily == "code", face: theme.face(of: named)))
             }
         }
-        // A site's few short words are drawn whole. Ripul's own screens (the host theme) lay theirs out themselves.
+        // A site's few short words are drawn whole, in no more lines than the page gives them. Ripul's own screens (the host theme)
+        // lay theirs out themselves.
         let boxed: Bool = if case .points = node.height { true } else { false }
-        let whole = !theme.isHostTheme && !boxed && !hasWaiting && node.lines == nil && node.minScale == nil
-            && CmsWholeWords.lines(rawText) != nil
+        let whole = !theme.isHostTheme && !boxed && !hasWaiting && node.minScale == nil && CmsWholeWords.fit(rawText, in: node.lines)
         let colored = fonted
             .foregroundStyle(resolveColor(node.color, defaultRole: .text))
             .multilineTextAlignment(node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading)
         let limited = Group {
             if whole {
-                colored.cmsWholeWords(rawText, relativeTo: Self.textStyle(style))
+                let words = colored.cmsWholeWords(rawText, relativeTo: Self.textStyle(style))
+                if let lines = node.lines, node.reserveLines {
+                    // As tall as all its lines, as the ones beside it are, however few it needs.
+                    ZStack(alignment: .top) {
+                        fonted.lineLimit(lines, reservesSpace: true).fixedSize(horizontal: false, vertical: true).hidden()
+                        words
+                    }
+                } else {
+                    words
+                }
             } else if let lines = node.lines, node.reserveLines {
                 colored.lineLimit(lines, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
             } else {

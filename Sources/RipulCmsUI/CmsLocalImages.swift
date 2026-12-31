@@ -276,8 +276,18 @@ struct CmsLocalImageSettingView: View {
     let label: String
     let description: String?
     let theme: CmsPortalTheme
+    /// The site's cards, whose buttons its own are drawn as.
+    var cards: CmsResolvedCardStyle? = nil
     @ObservedObject private var store = CmsLocalImageStore.shared
     @State private var pickedItem: PhotosPickerItem?
+
+    @ViewBuilder private func dressed(_ button: some View, look: String, accent: Color?) -> some View {
+        if let cards {
+            button.buttonStyle(CmsCardButtonStyle(look: look, style: cards, accent: accent))
+        } else {
+            button.font(theme.words(.subheadline, weight: .semibold)).buttonStyle(.bordered).tint(accent ?? theme.accent)
+        }
+    }
 
     var body: some View {
         let current = store.cachedImage(forId: itemId, directory: directory, storageKey: storageKey)
@@ -293,10 +303,10 @@ struct CmsLocalImageSettingView: View {
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(theme.accent.opacity(0.12))
+                            .fill(cards == nil ? theme.accent.opacity(0.12) : theme.surfaceMuted)
                             .frame(width: 44, height: 44)
                         Image(systemName: "photo")
-                            .foregroundStyle(theme.accent)
+                            .foregroundStyle(cards == nil ? theme.accent : theme.textSecondary)
                     }
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -307,23 +317,16 @@ struct CmsLocalImageSettingView: View {
                 }
                 Spacer(minLength: 8)
             }
-            HStack(spacing: 12) {
-                PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
+            CmsSideBySide(spacing: cards?.number("buttons", "gap") ?? 12, wraps: true) {
+                dressed(PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
                     Label(current == nil ? "Choose photo" : "Change photo", systemImage: "photo.on.rectangle")
-                        .font(theme.words(.subheadline, weight: .semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(theme.accent)
+                }, look: "outlined", accent: nil)
                 .cmsInspectorID("Cms.deviceSetting.localImage.pick")
 
                 if current != nil {
-                    Button(role: .destructive) {
+                    dressed(Button("Remove photo", role: .destructive) {
                         store.removeImage(forId: itemId, directory: directory, storageKey: storageKey)
-                    } label: {
-                        Text("Remove photo")
-                            .font(theme.words(.subheadline, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
+                    }, look: "outlined", accent: theme.color(role: .error))
                     .cmsInspectorID("Cms.deviceSetting.localImage.remove")
                 }
             }

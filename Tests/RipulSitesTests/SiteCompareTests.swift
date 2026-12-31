@@ -14,7 +14,15 @@ final class SiteCompareTests: XCTestCase {
     private var line: Look { var look = grey; look.frame = .line; look.typed = .init(size: 17, weight: 500, ink: "#12CEA8"); return look }
 
     private func boxes(_ look: Look, _ count: Int, _ title: String, on form: String) -> [SiteThing] {
-        (0..<count).map { SiteThing(home: SiteBlockRef(form: "\(form)\($0)", over: ""), path: ["props", "inputs", .index($0)], title: count == 1 ? title : "\(title) \($0)", look: .box(look)) }
+        (0..<count).map { SiteThing(home: SiteBlockRef(form: "\(form)\($0)", over: ""), path: ["props", "inputs", .index($0)], title: count == 1 ? title : "\(title) \($0)", facts: SiteFacts(look.facts)) }
+    }
+
+    private let ofBoxes = SiteQuestion.ofBoxes!, ofButtons = SiteQuestion.own[0]
+    private func compared(_ things: [SiteThing]) -> SiteCompared { SiteCompared(things, by: ofBoxes.compare) }
+    /// What each look is called beside the others.
+    private func named<Look: Hashable>(_ looks: [Look], _ facts: (Look) -> [SiteFact], by question: SiteQuestion) -> [Look: String] {
+        let sheet = SiteCompared(looks.enumerated().map { SiteThing(home: SiteBlockRef(form: "f", over: ""), path: [.index($0)], title: "\($0)", facts: SiteFacts(facts($1))) }, by: question.compare)
+        return sheet.groups.reduce(into: [:]) { out, group in for thing in group.things { if case .index(let at)? = thing.path.first { out[looks[at]] = group.title } } }
     }
 
     func testALookIsSaidInWords() {
@@ -24,10 +32,10 @@ final class SiteCompareTests: XCTestCase {
         (tall, tall.isTall) = (noName, true)
         (notes.typed, notes.isTall) = (line.typed, true)
         light.typed = .init(size: 17, weight: 400, ink: "#12CEA8")
-        let titles = Look.titles([grey, line, beside, noName, tall, notes, light])
+        let titles = named([grey, line, beside, noName, tall, notes, light], { $0.facts }, by: ofBoxes)
         XCTAssertEqual(titles[grey], "Grey box, dark words")
-        XCTAssertEqual(titles[line], "Line under, green words, medium words")
-        XCTAssertEqual(titles[light], "Line under, green words, regular words")
+        XCTAssertEqual(titles[line], "Line under, green words, medium")
+        XCTAssertEqual(titles[light], "Line under, green words, regular")
         XCTAssertEqual(titles[beside], "Name on the left, no line")
         XCTAssertEqual(titles[noName], "Grey box, dark words, no name")
         XCTAssertEqual(titles[tall], "Grey box, dark words, no name, several lines")
@@ -35,7 +43,7 @@ final class SiteCompareTests: XCTestCase {
         XCTAssertEqual(Set(titles.values).count, 7, "each has a name of its own")
         // Two greens with nothing else between them are told apart by what they are.
         var other = line; other.typed = .init(size: 17, weight: 500, ink: "#1ED0AA")
-        let greens = Look.titles([line, other])
+        let greens = named([line, other], { $0.facts }, by: ofBoxes)
         XCTAssertNotEqual(greens[line], greens[other])
         XCTAssertTrue(greens[other]?.contains("#1ED0AA") == true)
     }
@@ -44,21 +52,21 @@ final class SiteCompareTests: XCTestCase {
         var noName = grey, bare = grey
         (noName.name, noName.nameWords) = (.none, nil)
         (bare.frame, bare.name, bare.nameWords, bare.typed, bare.isTall) = (.bare, .none, nil, line.typed, true)
-        let sheet = SiteCompared(boxes(noName, 1, "Tax code", on: "tax") + boxes(line, 4, "Rate", on: "job") + boxes(grey, 9, "Amount", on: "bill") + boxes(bare, 1, "Notes", on: "shift"))
+        let sheet = compared(boxes(noName, 1, "Tax code", on: "tax") + boxes(line, 4, "Rate", on: "job") + boxes(grey, 9, "Amount", on: "bill") + boxes(bare, 1, "Notes", on: "shift"))
         XCTAssertEqual(sheet.groups.map(\.things.count), [9, 4, 1, 1])
         XCTAssertEqual(sheet.groups.map(\.isOdd), [false, false, true, true])
         XCTAssertEqual(sheet.groups[2].like, "Like “Grey box, dark words”, but with no name over it")
         XCTAssertNil(sheet.groups[3].like, "it is like none of them")
         XCTAssertEqual((sheet.count, sheet.forms).0, 15)
         // In a site with a few there is no telling which is odd.
-        XCTAssertFalse(SiteCompared(boxes(grey, 3, "A", on: "a") + boxes(line, 1, "B", on: "b")).groups.contains(where: \.isOdd))
-        XCTAssertEqual(SiteCompared([]).groups, [])
+        XCTAssertFalse(compared(boxes(grey, 3, "A", on: "a") + boxes(line, 1, "B", on: "b")).groups.contains(where: \.isOdd))
+        XCTAssertEqual(compared([]).groups, [])
     }
 
     func testBoxesOfOneNameThatDontLookAlike() throws {
         var bare = line
         bare.frame = .bare
-        let sheet = SiteCompared(boxes(grey, 1, "Notes", on: "add") + boxes(line, 1, "notes ", on: "bill") + boxes(bare, 1, "Notes", on: "edit") + boxes(grey, 1, "Job name", on: "x") + boxes(line, 1, "Job name", on: "y")
+        let sheet = compared(boxes(grey, 1, "Notes", on: "add") + boxes(line, 1, "notes ", on: "bill") + boxes(bare, 1, "Notes", on: "edit") + boxes(grey, 1, "Job name", on: "x") + boxes(line, 1, "Job name", on: "y")
             + boxes(grey, 1, "Amount", on: "p") + boxes(grey, 1, "Amount", on: "q"))
         XCTAssertEqual(sheet.names.map(\.title), ["Notes", "Job name"], "the one with the most looks first, and none that are alike")
         XCTAssertEqual(sheet.names[0].groups.count, 3)
@@ -140,7 +148,7 @@ final class SiteCompareTests: XCTestCase {
 
     // MARK: - Buttons
 
-    private typealias Button = SiteButtonLook
+    private typealias Button = SiteFace
     private let filled = Button(ground: .filled("#6F2D80"), shape: .rounded(15), height: 36, words: .init(size: 15, weight: 600, ink: "#FFFFFF"))
     private func with(_ look: Button, _ change: (inout Button) -> Void) -> Button { var look = look; change(&look); return look }
 
@@ -148,8 +156,8 @@ final class SiteCompareTests: XCTestCase {
         let outlined = with(filled) { ($0.ground, $0.words) = (.lined("#6F2D80"), .init(size: 15, weight: 600, ink: "#6F2D80")) }
         let alone = with(outlined) { ($0.ground, $0.shape, $0.height) = (.bare, nil, nil) }
         let tall = with(filled) { ($0.shape, $0.height) = (.full, 60) }, taller = with(tall) { $0.height = 62 }
-        let gear = with(alone) { $0.words = nil }, soft = with(filled) { ($0.ground, $0.words) = (.filled("#EEE6F0"), .init(size: 14, weight: 600, ink: "#6F2D80")) }
-        let titles = Button.titles([filled, outlined, alone, tall, taller, gear, soft])
+        let gear = with(alone) { ($0.words, $0.symbol) = (nil, "#FFFFFF") }, soft = with(filled) { ($0.ground, $0.words) = (.filled("#EEE6F0"), .init(size: 14, weight: 600, ink: "#6F2D80")) }
+        let titles = named([filled, outlined, alone, tall, taller, gear, soft], { $0.facts(isPressed: true) }, by: ofButtons)
         XCTAssertEqual(titles[filled], "Purple, white words, corners of 15")
         XCTAssertEqual(titles[outlined], "Purple outline, purple words")
         XCTAssertEqual(titles[alone], "Purple words, nothing under them")
@@ -158,8 +166,9 @@ final class SiteCompareTests: XCTestCase {
         XCTAssertEqual(titles[gear], "A symbol, nothing under it")
         XCTAssertEqual(titles[soft], "Pale purple, purple words", "thinned so far it goes for a grey by itself")
         XCTAssertEqual(Button.ground("#EFEFEF"), "grey")
-        XCTAssertEqual(taller.unlike(tall).words, ["2 points taller"])
-        XCTAssertEqual(outlined.unlike(filled).words, ["a purple line round it", "purple words"])
+        func unlike(_ one: Button, _ other: Button) -> [String] { SiteCompared.unlike(one.facts(isPressed: true).filter { ofButtons.compare.contains($0.key) }, other.facts(isPressed: true)).words }
+        XCTAssertEqual(unlike(taller, tall), ["2 points taller"])
+        XCTAssertEqual(unlike(outlined, filled), ["a purple line round it", "purple words"])
     }
 
     func testAHairApartIsTheSame() {
@@ -189,23 +198,55 @@ final class SiteCompareTests: XCTestCase {
        {"id":"b5","type":"layout","props":{"root":{"kind":"stack","children":[{"kind":"icon","sf":"pause.fill","background":"primary","tap":{"run":"go"}},{"kind":"image","src":"x","tap":{"run":"go"}}]},"fallback":{"props":{"root":{"kind":"text","text":"Old","tap":{"run":"go"}}}}}}]}}],"mutations":[]}
     """#.utf8))
 
+    private func meant(_ question: SiteQuestion) -> [SitePieces.Piece] { SitePieces.all(on: "p1", of: shop).filter { question.means($0.facts) != false } }
+
     func testWhereASitesButtonsAre() throws {
-        let all = SiteButtons.all(on: "p1", of: shop), buttons = all.flatMap(\.buttons)
+        let buttons = meant(ofButtons)
         XCTAssertEqual(buttons.map(\.title), ["Settings", "Buy for Price", "Try again", "Go", "Later", "Stop", "Add", "Pause"],
                        "no line of a list, no picture, none that is hidden or in iOS's bar or in place of another, and each once however often it is written")
         XCTAssertEqual(buttons[1].path, ["props", "items", 0, "card", "layout", "children", 0])
         XCTAssertEqual(buttons[1].words, buttons[1].path + ["children", 2, "text"], "of two that take turns, the one with words of its own")
         XCTAssertEqual(buttons[5].path, ["props", "items", 0, "card", "variants", 1, "buttons", 0])
         XCTAssertEqual(buttons[0].home.blockId, CmsMasthead.pageBlockId)
+        XCTAssertEqual(buttons[2].twins, ["b1/props/items/1/rows/cardsBy/cards/one/layout"], "where else it is written")
         for button in buttons where !button.path.isEmpty { XCTAssertNotNil(shop.block(button.home).flatMap { CmsJSON.object($0)[button.path] }, "\(button.title) is where it says") }
         // It is drawn as it is when it can be pressed, and nothing else of its card is there.
-        guard case .card(let parts, "panel") = all[1].design.kind else { return XCTFail("its own card, in the look its block has") }
+        let drawn = SitePieces.specimens(of: buttons)
+        guard case .card(let parts, "panel") = drawn[1].specimen.kind else { return XCTFail("its own card, in the look its block has") }
         XCTAssertNil(parts["title"]); XCTAssertNil(parts["when"])
         let own = try XCTUnwrap(parts["layout"]?.objectValue?["children"]?.arrayValue?.first?.objectValue)
         XCTAssertNil(own["when"]); XCTAssertNil(own["disabled"])
         XCTAssertEqual(own["children"]?.arrayValue?.count, 1)
         XCTAssertEqual(own.string("background"), "primary")
-        XCTAssertEqual(all[1].design.row["price"], .number(12))
+        XCTAssertEqual(drawn[1].specimen.row["price"], .number(12))
+        XCTAssertEqual(drawn.flatMap(\.marks).map(\.piece.title).sorted(), buttons.map(\.title).sorted(), "and all of them are drawn")
+    }
+
+    /// Peter, 31 December 2026: "It’s not sounding very extensible". Nothing in the code knows what a heading is, or a symbol.
+    func testAnythingCanBeAskedFor() {
+        func titles(_ same: [String: [String]]) -> [String] { meant(SiteQuestion(id: "", name: "", same: same, compare: [])).map(\.title) }
+        XCTAssertEqual(titles(["is": ["text"], "pressed": ["no"]]), ["Only words"])
+        XCTAssertEqual(titles(["is": ["text"], "pressed": ["inside"], "set.style": ["headline"]]), ["Name", "Buy for Price"], "a setting is a fact like any other")
+        XCTAssertEqual(titles(["is": ["image"]]).count, 1)
+        XCTAssertEqual(titles(["is": ["card"], "set.cardStyle": ["panel"]]).count, 2)
+        XCTAssertEqual(titles(["set.nothing": ["x"]]), [], "what a piece hasn't it can't be asked by")
+        XCTAssertNil(SiteQuestion(id: "", name: "", same: ["size": ["17"]], compare: []).means(meant(ofButtons)[1].facts), "what only a drawing says isn't known before")
+    }
+
+    func testAQuestionIsMadeFromAPiece() throws {
+        let words = try XCTUnwrap(meant(SiteQuestion(id: "", name: "", same: ["is": ["text"], "pressed": ["no"]], compare: [])).first)
+        let facts = words.facts.with(SiteFace(ground: .bare, words: .init(size: 17, weight: 600, ink: "#373635")).facts(isPressed: false))
+        var question = SiteQuestion(like: facts)
+        XCTAssertEqual(question.same, ["is": ["text"], "pressed": ["no"], "size": ["17"]], "for words their size is a part of what they are")
+        XCTAssertEqual(question.compare, ["ink", "weight"])
+        XCTAssertEqual(question.title(facts), "Text, size 17")
+        XCTAssertEqual(question.way(of: "place"), .ignore)
+        question.set(try XCTUnwrap(facts["size"]), to: .compare)
+        XCTAssertNil(question.same["size"]); XCTAssertEqual(question.compare.last, "size")
+        question.set(try XCTUnwrap(facts["size"]), to: .ignore)
+        XCTAssertFalse(question.compare.contains("size"))
+        XCTAssertEqual(try JSONDecoder().decode(SiteQuestion.self, from: JSONEncoder().encode(question)), question, "and is kept")
+        XCTAssertEqual(SiteQuestion.own.map(\.id), ["buttons", "boxes"])
     }
 
     /// A button drawn by iOS's own shapes, as large as `size` in the middle of a card, at three pixels to a point.

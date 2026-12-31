@@ -196,7 +196,16 @@ struct SiteSettings: View {
 
     private struct Action { let id: String, name: String, sf: String, material: String, isOff: Bool, act: () -> Void }
 
+    /// First of all the way to the others like it: the words that were tapped, or else the thing itself.
     private var actions: [Action] {
+        let own = ownActions
+        guard !isPageTitle, !isForm || item.map({ $0.path.starts(with: SiteForm.inputs) }) == true else { return own }
+        return [Action(id: "like", name: "Find All Like This", sf: "square.on.square", material: "filter_none", isOff: false) {
+            workspace.findAllLike(touched.flatMap(SitePiece.path(holding:)) ?? touched ?? item.map { $0.path + ($0.cardPath ?? []) } ?? [], in: ref)
+        }] + own
+    }
+
+    private var ownActions: [Action] {
         if isForm {
             // What a box is saved as is no more to be copied or thrown away here than changed.
             guard let part = formPart, part.spot != nil else { return [] }

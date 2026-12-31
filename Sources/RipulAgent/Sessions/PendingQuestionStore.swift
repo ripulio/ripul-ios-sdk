@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
@@ -245,6 +248,7 @@ public final class PendingQuestionStore {
         refreshTask = nil
         self.accountId = accountId
         questions = []
+        held = []
         withdrawn = []
         withdrawnDismissals = []
         firstByCanonicalChatId = [:]
@@ -266,7 +270,7 @@ public final class PendingQuestionStore {
     public var hasMentions: Bool { waiting.contains { $0.isMention || $0.isReplyCta } }
 
     /// Everything waiting on this account: what the Waiting on You screen shows and the Agents screen counts.
-    public var waiting: [PendingAgentQuestion] { questions + previewItems }
+    public var waiting: [PendingAgentQuestion] { questions + held.filter { kept in !questions.contains { $0.id == kept.id } } + previewItems }
 
     /// The open permission requests that come with their choices, oldest first: the Waiting on You screen
     /// comes forward for each as it arrives. One without them (asked before requests carried them) is never
@@ -286,15 +290,23 @@ public final class PendingQuestionStore {
     /// Returns nil on success, or a human-readable error message on failure.
     @ObservationIgnored public var signInMac: ((_ machineId: String, _ machineName: String) async -> String?)?
 
+    #if canImport(SwiftUI)
+    /// Wired by the host app: its card for a question macOS asks on one of the owner's Macs, to be answered on it, and what
+    /// it calls once the question has gone. Nil for one it can't show, which is told in words as before.
+    @ObservationIgnored public var macQuestionCard: ((_ question: PendingAgentQuestion, _ ended: @escaping () -> Void) -> AnyView?)?
+    #endif
+
     /// A question that was answered, or that nothing waits for any more: let it
     /// go here and in the account's list, as a dismissal does.
     public func settle(_ question: PendingAgentQuestion) {
+        held.removeAll { $0.id == question.id }
         if previewItems.contains(question) { previewItems.removeAll { $0 == question }; return }
         dismiss(where: { $0.id == question.id }, includingPermissions: true)
     }
 
     /// Clear one item from the list without answering it (a permission request is cleared only by an answer).
     public func dismiss(_ question: PendingAgentQuestion) {
+        held.removeAll { $0.id == question.id }
         if previewItems.contains(question) { if !question.isPermission { previewItems.removeAll { $0 == question } }; return }
         dismiss(where: { $0.id == question.id })
     }
@@ -309,6 +321,7 @@ public final class PendingQuestionStore {
     /// macOS notices) and dismiss all withdrawn notices at once. Permission requests stay
     /// until explicitly allowed or denied.
     public func dismissAllClearable() {
+        held.removeAll()
         previewItems.removeAll { !$0.isPermission }
         let clearable = questions.filter { !$0.isPermission }
         let existingDismissed = Set(dismissed.map(\.id))
@@ -358,6 +371,15 @@ public final class PendingQuestionStore {
         dismiss(where: { staleIds.contains($0.id) })
     }
 
+    /// Keeps a question's card until the person has done with it, though nothing waits for its answer any more: it was
+    /// answered, and there is something to say about how that went. `settle` and `dismiss` let it go.
+    public func hold(_ question: PendingAgentQuestion) {
+        if !held.contains(where: { $0.id == question.id }) { held.append(question) }
+    }
+    private var held: [PendingAgentQuestion] = [] {
+        didSet { noteWaitingCount() }
+    }
+
     /// Samples for checking the Waiting on You screen on a simulator, which no Mac waits for.
     private var previewItems: [PendingAgentQuestion] = [] {
         didSet { noteWaitingCount() }
@@ -367,13 +389,13 @@ public final class PendingQuestionStore {
 
     private func noteWaitingCount() {
         questionsRevision &+= 1
-        let count = questions.count + previewItems.count
+        let count = waiting.count
         if count != waitingCount { waitingCount = count }
     }
 
     #if DEBUG
     /// Put a sample of each kind of item in the list: a permission request from a member's chat, questions
-    /// with choices, several choices, typed words and a date, one answered only in its chat, and a mention.
+    /// with choices, several choices, typed words and a date, one answered only in its chat, a mention, and one macOS asks.
     /// Debug builds only: the app does it when launched with RIPUL_PREVIEW_PERMISSION_REQUEST=1. Answering
     /// one says no Mac can be reached, which shows the card's other state.
     public func showPreviewItems() {
@@ -419,7 +441,11 @@ public final class PendingQuestionStore {
         var mention = item("msg_preview", "Design review", "Can you look at the new settings screen before I send it round?", minutesAgo: 15)
         mention.kind = "mention"
         mention.fromName = "Sam"
-        previewItems = [permission, colour, checks, decision, date, table, mention]
+        // A question macOS asks, whose Mac the host app plays (MacQuestionPreview.swift).
+        let macDialog = PendingAgentQuestion(chatId: "mac-dialog:preview-mac", questionId: "dialog-2149-1", title: "MacBook",
+            question: "xcodebuild wants to use your confidential information stored in “github.com” in your keychain. To allow this, enter the “login” keychain password. Password: (Always Allow / Deny / Allow)",
+            blocking: 1, createdAt: now - 60_000, expiresAt: nil)
+        previewItems = [permission, colour, checks, decision, date, table, mention, macDialog]
     }
     #endif
 

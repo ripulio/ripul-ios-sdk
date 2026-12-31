@@ -15,6 +15,9 @@ enum CmsWholeWords {
         return words.count - zip(figures, figures.dropFirst()).filter { $0 && $1 }.count
     }
 
+    /// Whether it is a few short words, with a line for each in the ones a page gives it (`lines`; none, as many as it needs).
+    static func fit(_ text: String, in limit: Int?) -> Bool { lines(text).map { $0 <= limit ?? $0 } ?? false }
+
     /// As small as they may be drawn when they are `growth` times their usual size: to 60%, or back to the usual size where that
     /// is further.
     static func scale(growth: CGFloat) -> CGFloat { min(0.6, 1 / max(growth, 1)) }

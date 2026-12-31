@@ -7,12 +7,15 @@ import RipulUI
 /// A site's things of one kind in words for an agent, and in one picture when that is asked for (`RipulSiteCompareTool`).
 @MainActor
 struct SiteCompareAnswer {
-    private let site: String, kind: SiteKind?, look: String?, name: String?, place: String?, pictures: Bool, dark: Bool
+    private let site: String, question: SiteQuestion?, look: String?, name: String?, place: String?, pictures: Bool, dark: Bool
 
     init(_ asked: [String: Any]) {
         func word(_ key: String) -> String? { (asked[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         (site, look, name, place) = (word("site") ?? "", word("look"), word("name"), word("place"))
-        kind = SiteKind.allCases.first { [$0.rawValue, $0.title.lowercased(), $0.title.lowercased().replacing(" ", with: "_")].contains(word("kind")?.lowercased()) }
+        let named = word("kind")?.lowercased(), same = (asked["same"] as? [String: Any] ?? [:]).mapValues { ($0 as? [Any])?.map { "\($0)" } ?? ["\($0)"] }
+        // One that comes with Ripul, or one that was made up for this.
+        question = same.isEmpty ? SiteQuestion.own.first { [$0.id, $0.name.lowercased(), $0.name.lowercased().replacing(" ", with: "_")].contains(named) }
+            : SiteQuestion(id: "asked", name: "", same: same, compare: (asked["compare"] as? [Any] ?? []).map { "\($0)" })
         (pictures, dark) = (asked["pictures"] as? Bool ?? false, asked["dark"] as? Bool ?? false)
     }
 
@@ -21,12 +24,12 @@ struct SiteCompareAnswer {
 
     func answer(from server: SitesClient) async throws -> [String: Any] {
         guard !site.isEmpty else { return ["success": false, "error": "Say which site: its id, cms_…"] }
-        guard let kind else { return ["success": false, "error": "Say which kind: " + SiteKind.allCases.map(\.title).joined(separator: " or ").lowercased()] }
+        guard let question else { return ["success": false, "error": "Say which kind (" + SiteQuestion.own.map(\.id).joined(separator: ", ") + "), or make a question with same and compare."] }
         let document = try await server.site(site), finder = Self.last?.site == site ? Self.last?.finder ?? SiteCompareFinder() : SiteCompareFinder()
         Self.last = (site, finder)
-        finder.kind = kind
-        await finder.read(document, isDark: dark)
-        return finder.hasRead.contains(kind) ? said(finder) : ["success": false, "error": "Nothing could be drawn: Ripul has no window open."]
+        finder.question = question
+        await finder.read(document, isDark: dark, await SiteBlockCatalogue.bundled())
+        return finder.hasRead.contains(question) ? said(finder) : ["success": false, "error": "Nothing could be drawn: Ripul has no window open."]
     }
 
     /// What there is to say of them, without the site.
@@ -34,7 +37,7 @@ struct SiteCompareAnswer {
         let sheet = finder.sheet
         func called(_ thing: SiteThing) -> String { finder.names[thing.source] ?? thing.source }
         var out: [String: Any] = [
-            "success": true, "kind": finder.kind.rawValue, "count": sheet.count, "forms": sheet.forms, "pages": sheet.pages,
+            "success": true, "kind": finder.question.id, "count": sheet.count, "forms": sheet.forms, "pages": sheet.pages,
             "looks": sheet.groups.map { group -> [String: Any] in
                 var one: [String: Any] = ["look": group.title, "count": group.things.count]
                 if group.isOdd { one["odd"] = true }
@@ -52,18 +55,8 @@ struct SiteCompareAnswer {
         out["things"] = chosen.map { group, thing -> [String: Any] in
             var one: [String: Any] = ["name": thing.title, "place": called(thing), "path": SiteForm.written(thing.path), "look": group.title]
             if let form = thing.home.form { one["form"] = form } else { (one["page"], one["block"]) = (thing.home.pageId, thing.home.blockId) }
-            func written(_ words: SiteLettered) -> String { "\(words.sizeWords) \(SiteLettered.weight(words.weight)) \(words.ink)" }
-            switch thing.look {
-            case .box(let look):
-                one["typed"] = written(look.typed)
-                if let words = look.nameWords { one["label"] = written(words) }
-                if case .filled(let css) = look.frame { one["fill"] = css }
-            case .button(let look):
-                if let words = look.words { one["words"] = written(words) }
-                switch look.ground { case .filled(let css): one["fill"] = css; case .lined(let css): one["outline"] = css; case .bare: break }
-                if let height = look.height { one["height"] = height }
-                switch look.shape { case .full: one["corners"] = "full"; case .rounded(let by): one["corners"] = by; case .square: one["corners"] = 0; case nil: break }
-            }
+            // All that is so of it, by what it is about: a question can be asked of any of these.
+            one["facts"] = Dictionary(thing.facts.all.map { ($0.key, $0.shown) }) { first, _ in first }
             if finder.unopened.contains(thing.home.form ?? "") { one["opened"] = "No page opens this form" }
             return one
         }

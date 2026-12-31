@@ -1,0 +1,8 @@
+[
+  {"id": "buttons", "name": "Buttons", "one": "button", "many": "buttons",
+   "same": {"pressed": ["yes"], "says": ["one", "symbol"], "line": ["no"]},
+   "compare": ["under", "ink", "corners", "height", "size", "weight"]},
+  {"id": "boxes", "name": "Text Boxes", "one": "box", "many": "boxes",
+   "same": {"is": ["textBox"]},
+   "compare": ["under", "ink", "name", "lines", "side", "weight", "size", "nameInk", "nameWeight", "nameSize"]}
+]

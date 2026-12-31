@@ -237,6 +237,30 @@ final class WaitingOnYouTests: XCTestCase {
         XCTAssertFalse(store.waiting.contains(macDialog))
     }
 
+    /// A macOS question was answered from its card and the Mac wouldn't lock again: the Mac takes the question off the list
+    /// at once, and the card still has that to say.
+    func testACardWithSomethingLeftToSayStaysAfterItsQuestionHasClosed() throws {
+        let store = PendingQuestionStore(defaults: UserDefaults(suiteName: "io.ripul.tests.waiting.\(UUID().uuidString)")!)
+        store.configure(accountId: "owner", tokenProvider: { nil })
+        let all = try items()
+        store.replace(all)
+        let macDialog = store.waiting.first { $0.questionId == "tcc_1" }!
+        let count = store.waitingCount
+        store.hold(macDialog)
+        store.hold(macDialog)
+        XCTAssertEqual(store.waiting.filter { $0.id == macDialog.id }.count, 1, "Never shown twice")
+        XCTAssertEqual(store.waitingCount, count)
+        store.replace(all.filter { $0.id != macDialog.id })
+        XCTAssertTrue(store.waiting.contains(macDialog), "Its card stays to be read")
+        XCTAssertEqual(store.waitingCount, count)
+        store.settle(macDialog)
+        XCTAssertFalse(store.waiting.contains(macDialog), "Until the person has done with it")
+        XCTAssertEqual(store.waitingCount, count - 1)
+        store.hold(macDialog)
+        store.configure(accountId: "somebody-else", tokenProvider: { nil })
+        XCTAssertTrue(store.waiting.isEmpty, "Another account never sees it")
+    }
+
     /// Peter, 23 November 2026: a question its agent withdrew "still needs to be surfaced to end users". The server lists
     /// it under `withdrawn` with the agent's reason; it keeps the id it had while it waited, and stays gone once dismissed.
     func testAWithdrawnQuestionIsShownWithItsReasonUntilDismissed() throws {

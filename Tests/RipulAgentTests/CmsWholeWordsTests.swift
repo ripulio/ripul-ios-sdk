@@ -14,6 +14,16 @@ final class CmsWholeWordsTests: XCTestCase {
         XCTAssertEqual(CmsWholeWords.lines("Zero-hours"), 2)
     }
 
+    /// "Certificates" under a picture was "Certificate" over "s", with two lines to it (31 December 2026).
+    func testWhereAPageLimitsTheLines() {
+        XCTAssertTrue(CmsWholeWords.fit("Certificates", in: 2))
+        XCTAssertTrue(CmsWholeWords.fit("Certificates", in: 1))
+        XCTAssertTrue(CmsWholeWords.fit("Carphone Warehouse", in: 2))
+        XCTAssertFalse(CmsWholeWords.fit("Carphone Warehouse", in: 1), "cut short at the end of its one line, as before")
+        XCTAssertTrue(CmsWholeWords.fit("Uploaded Payslips", in: nil))
+        XCTAssertFalse(CmsWholeWords.fit("A name that somebody wrote themselves", in: 2))
+    }
+
     /// "56h" over "00m" reads as two figures.
     func testFiguresThatFollowOneAnotherShareALine() {
         XCTAssertEqual(CmsWholeWords.lines("70h 00m"), 1)

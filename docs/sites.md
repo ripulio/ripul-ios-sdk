@@ -38,7 +38,7 @@ Peter, 25 December 2026: "let's get what we have built moved to first class cms,
 | `site_open_mac` | The same on a Mac: the bar with all there is to do, over the desk |
 | `site_notices` | What is said over an open site until it is put away |
 | `site_app_bar` | The bar over an app whose site is edited in it |
-| `site_compare`, `site_compare_alike` | *Compare*: every button of the site by how it looks, or every text box, and those of one look or one name |
+| `site_questions`, `site_ask`, `site_found`, `site_compare_alike` | *Compare*: the questions there are, one being made from a piece of a page, what one found by how it looks, and those of one look or one name |
 | `site_theme…` | The theme's list, what is picked in it, and its two sheets ([sites-theme.md](sites-theme.md#the-panel)) |
 
 - **The app gives a page its rows and does what its buttons ask** (`SitesPage`). `SitesListRows` works the list's out, and is where to look for what `{letter}` or `{places}` is; the others' are worked out in the view that shows them. A question that iOS asks well (a name, whether to delete) is iOS's, and no page.
@@ -174,23 +174,31 @@ Peter, 30 December 2026, of WAC Next's Profile, a page of a dozen cards whose ou
 
 `-mode pages -outline 1` (`Tests/PhonePreview`) writes down the outline of every page of a site kept in a file, taps every word that is in sight there, and says what was picked that has no line. On WAC Next's 59 pages, nothing.
 
-### All of one kind on one sheet
+### Asking about everything on a site
 
-Peter, 31 December 2026: "find me all text input boxes, and I want to be able to check that they're all styled the same … outside of the constructs of the site, so I don't have to drill into every page". Text boxes were an example ("why are we over indexing in text boxes ?"). *Compare*, in the open site's menu, has every button of the site by how it looks, or every text box (`SiteCompareView`, the pages `site_compare` and `site_compare_alike`): the commonest look first, the odd ones out by themselves with what each is like, and the names that look different from place to place. A tap on one goes to it on its page or form, on a card that nobody has now too.
+Peter, 31 December 2026: "find me all text input boxes, and I want to be able to check that they're all styled the same … outside of the constructs of the site, so I don't have to drill into every page". Text boxes were an example ("why are we over indexing in text boxes ?"), and a sheet that knew text boxes and buttons was no better: "It’s not sounding very extensible". So **there are no kinds**. *Compare*, in the open site's menu, has questions (`SiteQuestion`), and each says what has to be the same and what the things are put in groups by:
 
-- **What a thing looks like is read off a drawing of it**, and not off its settings. A site never says "text box": counted by its settings WAC Next had 245, 165 or 282 of them; drawn, 121 on 54 forms. It makes a button in six ways (a card's own, a row with a ground under it, words that can be pressed, a page's button, a form's Save, one more for a list), and two made differently may look the same.
+```json
+{"name": "Headings", "same": {"is": ["text"], "pressed": ["no"], "size": ["17"]}, "compare": ["ink", "weight"]}
+```
+
+- **Two come with Ripul**, buttons and text boxes, in `Resources/site-questions.json`. Another is a few lines there, and nothing in the code.
+- **A person makes theirs from any piece of a page**: it is tapped, **Find All Like This** is first in its menu, and each thing that is so of it is set to *Same*, *Compare* or *Ignore*. One that is saved is kept on the device, and can be asked of any site.
+- **What can be asked by is a fact** (`SiteFact`). Every setting a piece has is one, by the name the editor has for it, so a setting that is added to the catalogue is there at once (`set.color`). What it is, whether it can be pressed and what it says are worked out from how it is written (`SitePieces`). How it looks is read off a drawing (`SiteFace`, `SiteBoxLook`).
+- **Every piece of every page is listed** without drawing any (`SitePieces.all`), and a question draws only the ones it may mean. How large, how heavy and what colour words are the theme says beforehand. One that has been drawn isn't drawn again for another question (`SiteCompareFinder`).
+
+What is found is shown the commonest look first, the odd ones out by themselves with what each is like, and the names that look different from place to place. A tap on one goes to it on its page or form, on a card that nobody has now too.
+
+- **What a thing looks like is read off a drawing of it**, and not off its settings. A site never says "text box": counted by its settings WAC Next had 245, 165 or 282 of them; drawn, 121 on 54 forms. It makes a button in six ways, and two made differently may look the same.
 - **It is drawn out of sight** (`SiteSketch`), by the app's own views (`CmsSpecimens`) in a view behind everything in the app's window. The runtime it is drawn on has no rows and no sign-in, and its connection refuses everything, so a hundred pages and forms ask no server for anything.
+- **A piece is drawn on its own card, on what is under it there, with nothing else** (`SitePieceReader`). Nothing in it waits, and a value that a row would fill in is what it is called. The same piece written several times on a page is one, and knows where the others are (`twins`).
 - **A form is drawn whole** for its text boxes (`SiteBoxReader`). `SiteForm.whole` puts all its steps on one page, opens what is folded and drops what waits for an answer. What has no place on a form that has a layout is left out: the page gives it as it opens, as a rule the record's own number.
-- **A card is drawn with its buttons and nothing else on it** (`SiteButtons`, `SiteButtonReader`), so that none is squeezed by what is never there with it. Nothing in it waits, and a value that a row would fill in is what it is called. The same button written several times on a page is one.
 - **A piece says where it is** by a mark that only a drawing of this kind has (`CmsPieceMark`, `CmsPrimitive.mark`). Everywhere else it costs nothing.
-- **Which things to press are buttons** is `SiteButtons.nodes`: they say one thing at most. A line of a list, a tile and a picture say more, or point on to what they open.
-- **How a button is measured** is `SiteGround.button`: what is under it, or the line round it, how far that goes, and its corner, held to each that iOS would draw. Two that are a hair apart are the same (`SiteButtonLook.settled`), and a corner goes by the number the site has for it. How wide one is, and a symbol beside its words, are no part of its look.
-- Pages and forms are drawn one at a time with a breath between, and drawn again only once they or the theme have changed (`SiteCompareFinder`).
-- *Not in it:* what iOS draws itself (its bars, menus, swipes and alerts), the parts of a block that has buttons of its own (a calendar, a map, a shop's offers), the tab bar's middle button, and text boxes on an editor of a list's own, on a page of choices, and in a layout.
+- **How one is measured** is `SiteGround.button`: what is under it, or the line round it, how far that goes, and its corner, held to each that iOS would draw. A shadow is no part of it. Two that are a hair apart are the same (`SiteFace.settled`), and a corner goes by the number the site has for it.
+- **How heavy iOS's own font is** stands only in its name on a drawing (`SiteInk.weight`).
+- *Not in it:* what iOS draws itself (its bars, menus, swipes and alerts), what a block draws for itself (a calendar, a map, a page's title), and of a form all but its buttons and text boxes. **To have more**, mark it where it is drawn. **To ask by something new** about how things look, measure it in `SiteGround` and say it in `SiteFace.facts`.
 
-**Another kind** is a case of `SiteKind`, a look that says itself in words (`SiteLooking`), and a reader.
-
-`site_compare` gives an agent the same from the Ripul app (`RipulSiteCompareTool`, `SiteCompareAnswer`): the looks and the names that differ, then the things of a look, a name or a place, and a picture of them. On a Mac with the code, `Tests/PhonePreview/run.sh compare buttons|boxes <site> [out]` does it for a site kept in a file.
+`site_compare` gives an agent the same from the Ripul app (`RipulSiteCompareTool`, `SiteCompareAnswer`), with any question it likes (`same`, `compare`). On a Mac with the code, `Tests/PhonePreview/run.sh compare <buttons|boxes|a question in a file> <site> [out]` does it for a site kept in a file.
 
 ### A design and its cards
 

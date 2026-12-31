@@ -1513,8 +1513,8 @@ final class SitesUITests: XCTestCase {
         element("GlassTopBar.trailingMenu").tap()
         XCTAssertTrue(app.buttons["Compare"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Compare"].firstMatch.tap()
-        XCTAssertTrue(app.buttons[kind].firstMatch.waitForExistence(timeout: 10))
-        app.buttons[kind].firstMatch.tap()
+        XCTAssertTrue(element("Sites.question.\(kind)").waitForExistence(timeout: 10))
+        element("Sites.question.\(kind)").tap()
         let says = element("Sites.compare.says"), reading = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Drawing the' OR label == 'Reading the site'")).firstMatch
         XCTAssertTrue(says.waitForExistence(timeout: 30), "some have been read")
         XCTAssertTrue(reading.waitForNonExistence(timeout: 60), "and then all of them")
@@ -1542,6 +1542,51 @@ final class SitesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'Sites.phrase' AND (label CONTAINS 'Only in winter' OR value CONTAINS 'Only in winter')")).firstMatch.waitForExistence(timeout: 10), "with its words")
         sleep(1)
         shot("compare-Buttons-page")
+    }
+
+    /// Peter, 31 December 2026: "It’s not sounding very extensible". So a question is made from anything on a page, with no code for it:
+    /// a heading is tapped, the others like it are found, and that is kept under a name.
+    func testAQuestionIsMadeFromAnythingOnAPage() {
+        app.launchArguments += ["--pressed", "-ripul.sites.questions", ""]
+        app.launch()
+        XCTAssertTrue(card("Scratch").waitForExistence(timeout: 30), "the list of sites")
+        card("Scratch").tap()
+        justEdit()
+        let heading = app.staticTexts["An offer"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 20))
+        heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(element("Sites.inspector").waitForExistence(timeout: 15))
+        element("Sites.actions").tap()
+        XCTAssertTrue(app.buttons["Find All Like This"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Find All Like This"].firstMatch.tap()
+        let found = element("Sites.ask.found"), size = element("Sites.ask.way.size")
+        XCTAssertTrue(found.waitForExistence(timeout: 20))
+        XCTAssertTrue(size.waitForExistence(timeout: 5), "how large it is, to choose by")
+        sleep(1)
+        shot("ask-1-facts")
+        XCTAssertTrue(app.staticTexts["Bold"].exists, "by how it looks, and not only by how it is set")
+        let first = found.label, part = element("Sites.ask.way.set.part")
+        part.tap()
+        app.buttons["Same"].firstMatch.tap()
+        XCTAssertTrue(wait { found.label != first }, "there are fewer that are a card's title too: \(first)")
+        size.tap()
+        app.buttons["Ignore"].firstMatch.tap()
+        XCTAssertTrue(wait { size.label.contains("Ignore") }, size.label)
+        shot("ask-2-chosen")
+        element("Sites.ask.show").tap()
+        XCTAssertTrue(element("Sites.compare.says").waitForExistence(timeout: 30))
+        shot("ask-3-found")
+        element("Sites.compare.save").tap()
+        let box = app.alerts.textFields.firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.typeText("Headings")
+        app.alerts.buttons["Save"].firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(found.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(element("Sites.question.Headings").waitForExistence(timeout: 5), "with the ones that were there")
+        XCTAssertTrue(element("Sites.question.Buttons").exists)
+        shot("ask-4-kept")
     }
 
     /// The same of its text boxes, filled in or empty, and each on its own form.

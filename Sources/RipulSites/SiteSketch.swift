@@ -124,13 +124,18 @@ struct SiteThingRead: Sendable {
 }
 
 extension SiteLettered {
-    @MainActor init(_ font: UIFont?, _ ink: UIColor?, isDark: Bool) {
+    @MainActor init(size: Double, weight: Int, _ ink: UIColor, isDark: Bool) {
+        self.init(UIFont.systemFont(ofSize: size), ink, isDark: isDark) // theme-exempt: only its colour is asked for
+        self.init(size: size, weight: weight, ink: self.ink)
+    }
+
+    @MainActor init(_ font: UIFont?, _ ink: UIColor?, weight: Int? = nil, isDark: Bool) {
         let traits = font?.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any], heavy = CGFloat((traits?[.weight] as? NSNumber)?.doubleValue ?? 0)
         let known: [(CGFloat, Int)] = [(-0.8, 100), (-0.6, 200), (-0.4, 300), (0, 400), (0.23, 500), (0.3, 600), (0.4, 700), (0.56, 800), (0.62, 900)]
         var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
         (ink ?? .label).resolvedColor(with: UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)).getRed(&r, green: &g, blue: &b, alpha: &a)
         func byte(_ part: CGFloat) -> Int { Int((min(1, max(0, part)) * 255).rounded()) }
-        self.init(size: (Double(font?.pointSize ?? 0) * 2).rounded() / 2, weight: known.min { abs($0.0 - heavy) < abs($1.0 - heavy) }?.1 ?? 400, ink: String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b)))
+        self.init(size: (Double(font?.pointSize ?? 0) * 2).rounded() / 2, weight: weight ?? known.min { abs($0.0 - heavy) < abs($1.0 - heavy) }?.1 ?? 400, ink: String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b)))
     }
 }
 #endif

@@ -16,18 +16,18 @@ enum SiteInk {
 
     /// Words, and what they are written in. `tight` is round the words alone: SwiftUI draws a line round them, or a symbol beside
     /// them, in the same layer when it can.
-    struct Lettered { let seen: SiteSight.Seen, font: UIFont?, ink: UIColor?, tight: CGRect }
+    struct Lettered { let seen: SiteSight.Seen, font: UIFont?, ink: UIColor?, tight: CGRect, weight: Int? }
     static func lettered(on screen: UIView) -> [Lettered] { read(screen, lettered: true) }
 
     private static func read(_ screen: UIView, lettered: Bool) -> [Lettered] {
         var seen: [Lettered] = [], drawings: [(layer: CALayer, shows: CGRect)] = []
         /// `shows` is what of the screen its holders leave to be seen.
-        func add(_ text: String?, _ layer: CALayer, _ shows: CGRect, _ font: UIFont? = nil, _ ink: UIColor? = nil, in part: CGRect? = nil) {
+        func add(_ text: String?, _ layer: CALayer, _ shows: CGRect, _ font: UIFont? = nil, _ ink: UIColor? = nil, in part: CGRect? = nil, weight: Int? = nil) {
             // A symbol comes out as a letter of its own kind, and a line still waiting for its words as marks.
             let words = String(String.UnicodeScalarView((text ?? "").unicodeScalars.filter { $0.properties.generalCategory != .privateUse })).trimmingCharacters(in: .whitespacesAndNewlines)
             guard words.contains(where: { !$0.isPunctuation && !$0.isWhitespace }) else { return }
             let frame = layer.convert(layer.bounds, to: screen.layer), sight = frame.intersection(shows)
-            seen.append(.init(seen: .init(text: words, frame: frame, isInSight: sight.height > frame.height * 0.4 && sight.width > min(frame.width * 0.4, 20)), font: font, ink: ink, tight: part.map { layer.convert($0, to: screen.layer) } ?? frame))
+            seen.append(.init(seen: .init(text: words, frame: frame, isInSight: sight.height > frame.height * 0.4 && sight.width > min(frame.width * 0.4, 20)), font: font, ink: ink, tight: part.map { layer.convert($0, to: screen.layer) } ?? frame, weight: weight))
         }
         func visit(_ layer: CALayer, _ shows: CGRect) {
             guard !layer.isHidden, layer.opacity > 0.01 else { return }
@@ -55,9 +55,9 @@ enum SiteInk {
             }
         })
         for (index, drawing) in drawings.enumerated() {
-            let page = pages?.page(at: index), said = lettered ? page?.attributedString.flatMap { $0.length > 0 ? $0.attributes(at: 0, effectiveRange: nil) : nil } : nil
+            let page = pages?.page(at: index), said = lettered ? page?.attributedString.flatMap(Self.attributes) : nil
             let part = lettered ? page.flatMap { page in Self.words(on: page).map { $0.offsetBy(dx: drawing.layer.bounds.minX, dy: drawing.layer.bounds.minY) } } : nil
-            add(page?.string, drawing.layer, drawing.shows, said?[.font] as? UIFont, said?[.foregroundColor] as? UIColor, in: part)
+            add(page?.string, drawing.layer, drawing.shows, said?[.font] as? UIFont, said?[.foregroundColor] as? UIColor, in: part, weight: lettered ? page?.pageRef.flatMap(Self.weight) : nil)
         }
         return seen
     }
@@ -71,6 +71,28 @@ enum SiteInk {
             return out.union(page.characterBounds(at: at))
         }
         return all.isNull || all.width < 1 ? nil : CGRect(x: all.minX - bounds.minX, y: bounds.maxY - all.maxY, width: all.width, height: all.height)
+    }
+
+    /// How heavy iOS's own font is on a page: a hundred to nine hundred. It has one font for all of them, which comes back as some other,
+    /// and what it was set to only stands in its name there (`…wght24E0000`, in 65536ths). Nil for a font of any other kind.
+    private static func weight(on page: CGPDFPage) -> Int? {
+        var resources: CGPDFDictionaryRef?, fonts: CGPDFDictionaryRef?, names: [String] = []
+        guard let whole = page.dictionary, CGPDFDictionaryGetDictionary(whole, "Resources", &resources), let resources, CGPDFDictionaryGetDictionary(resources, "Font", &fonts), let fonts else { return nil }
+        CGPDFDictionaryApplyBlock(fonts, { _, value, _ in
+            var font: CGPDFDictionaryRef?, name: UnsafePointer<CChar>?
+            if CGPDFObjectGetValue(value, .dictionary, &font), let font, CGPDFDictionaryGetName(font, "BaseFont", &name), let name { names.append(String(cString: name)) }
+            return true
+        }, nil)
+        guard let own = names.first(where: { $0.contains(".SF") && $0.contains("wght") }) else { return nil }
+        let set = own.components(separatedBy: "wght").last?.prefix { $0.isHexDigit } ?? ""
+        return set.isEmpty ? 400 : Int(set, radix: 16).map { Int((Double($0) / 65536 / 100).rounded()) * 100 }
+    }
+
+    /// What most of the words are in. A picture among them, or a tick before them, has a font of its own.
+    private static func attributes(of text: NSAttributedString) -> [NSAttributedString.Key: Any]? {
+        guard text.length > 0 else { return nil }
+        let at = (text.string as NSString).rangeOfCharacter(from: .alphanumerics)
+        return text.attributes(at: at.location == NSNotFound ? 0 : at.location, effectiveRange: nil)
     }
 
     /// It has a drawing of its own, and is not only a place for others or a picture.

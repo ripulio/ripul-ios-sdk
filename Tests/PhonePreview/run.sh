@@ -15,7 +15,7 @@
 #   run.sh design             a design that several cards share, changed through its settings on the made-up site (App/DesignCheck.swift)
 #   run.sh audit <site> <rows> <out>   what the settings say of everything on every page of a site kept in a file, in words (App/AuditCheck.swift)
 #   run.sh forms <site> <rows>   every form of a site kept in a file: each part of it picked, each name on it tapped (App/FormCheck.swift)
-#   run.sh compare <buttons|boxes> <site> [out]   every button of a site kept in a file, or every text box, by how they look; with a folder, pictures of them and a list (App/CompareCheck.swift)
+#   run.sh compare <buttons|boxes|question file> <site> [out]   what a question finds on a site kept in a file, by how it looks; with a folder, pictures of them and a list (App/CompareCheck.swift)
 #   run.sh pages <before> <after> <rows> <out>   every page of two copies of a site, light and dark, and what differs (App/PagesCheck.swift, pages.py)
 #   run.sh list               pictures of the Mac's list of sites and its folders, light and dark (App/ListCheck.swift)
 #   run.sh record <udid>      record an iPhone 17 simulator's popovers again, after an iOS that moves them

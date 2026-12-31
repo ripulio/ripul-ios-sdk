@@ -80,7 +80,7 @@ struct SiteBoxReader {
             let name = beside.first { $0.seen.text.lowercased() == title.lowercased() } ?? beside.filter { $0.seen.frame.minY < frame.midY && $0.seen.frame.minX < frame.midX }.min { $0.seen.frame.minY < $1.seen.frame.minY }
             let (font, ink, isAtEnd) = Self.typed(field)
             return Found(path: own.one.path, title: title, field: frame, place: own.frame.union(frame),
-                         name: name.map { $0.seen.frame.midY < frame.minY + 2 ? .over : .before } ?? .none, nameWords: name.flatMap { word in word.font.map { SiteLettered($0, word.ink, isDark: isDark) } },
+                         name: name.map { $0.seen.frame.midY < frame.minY + 2 ? .over : .before } ?? .none, nameWords: name.flatMap { word in word.font.map { SiteLettered($0, word.ink, weight: word.weight, isDark: isDark) } },
                          typed: SiteLettered(font, ink, isDark: isDark), isAtEnd: isAtEnd, isTall: field is UITextView)
         }
         guard let end = found.map(\.place.maxY).max(), let drawn = SiteDrawn(view, height: min(Self.height, end + 24)) else { return nil }
@@ -107,7 +107,8 @@ struct SiteBoxReader {
                 let cut = look.room(round: one.place, most: CGSize(width: 12, height: 10))
                 guard let picture = SiteDrawn.cut(cut, from: whole, at: drawn.scale) else { return nil }
                 let seen = SiteBoxLook(name: one.name, nameWords: one.nameWords, typed: one.typed, isAtEnd: one.isAtEnd, frame: look.frame(of: one.field, in: one.place), isTall: one.isTall)
-                return Read(thing: SiteThing(home: SiteBlockRef(form: slug, over: ""), path: one.path, title: one.title, look: .box(seen)), picture: picture, size: cut.size)
+                let facts = SiteFacts(seen.facts + [SitePieces.kind("textBox", "Text box"), SitePieces.pressed("no")])
+                return Read(thing: SiteThing(home: SiteBlockRef(form: slug, over: ""), path: one.path, title: one.title, facts: facts), picture: picture, size: cut.size)
             }
         }
     }

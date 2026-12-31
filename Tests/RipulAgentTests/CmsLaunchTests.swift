@@ -684,7 +684,8 @@ final class CmsLaunchTests: XCTestCase {
         XCTAssertEqual(Simulated.trace.tags.count, 1)
         Simulated.change { $0.revision = 2 }
         headless.refresh()
-        try await Task.sleep(nanoseconds: 120_000_000)
+        // Until the one it had is put away, however long a busy Mac takes: a fixed wait failed there (31 December 2026).
+        try await settle { !retired.isEmpty }
         let refreshed = try await headless.value()
         XCTAssertTrue(refreshed.contains("Hall 2"))
         XCTAssertEqual(retired, [pair.0])

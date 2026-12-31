@@ -68,18 +68,23 @@ struct SiteGround {
 
     /// What a button stands on, and how far that goes. `words` are what it says, and `place` is all of it: it may be wider than its
     /// ground is, and no narrower.
-    func button(_ words: CGRect?, in place: CGRect) -> (ground: SiteButtonLook.Ground, shape: SiteButtonLook.Shape?, frame: CGRect) {
-        let card = card(round: place), middle = words?.midY ?? place.midY, step = 1 / scale
+    func button(_ words: CGRect?, in place: CGRect, isWhole: Bool = false) -> (ground: SiteFace.Ground, shape: SiteFace.Shape?, frame: CGRect) {
+        // A card has a shadow, and what it lies on is seen past that.
+        let card = isWhole ? most([place.minX - 13, place.maxX + 10].flatMap { grid(CGRect(x: $0, y: place.minY, width: 3, height: place.height), step: 2) }) : card(round: place), middle = words?.midY ?? place.midY, step = 1 / scale
         func colour(_ x: CGFloat, _ y: CGFloat) -> Colour { at(Int(x * scale), Int(y * scale)) }
         // Just before its words, or just inside a round one with a symbol.
         let from = words.map { $0.minX - 4 } ?? place.minX + 3
-        let under = most(grid(CGRect(x: from, y: middle - 4, width: 2, height: 8), step: 1))
+        let under = most(isWhole ? grid(CGRect(x: from, y: place.minY + 4, width: 2, height: max(4, place.height - 8)), step: 1) : grid(CGRect(x: from, y: middle - 4, width: 2, height: 8), step: 1))
         let isFilled = far(under, card) > 14 && place.insetBy(dx: -0.5, dy: -0.5).contains(CGPoint(x: from, y: middle))
-        // Halfway from the one colour to the other. The shadow of a button isn't as far as that from what it lies on.
-        let least = isFilled ? max(8, far(under, card) / 2) : 12
+        /// How far a colour is on the way from what is round it to what it is made of. A shadow goes another way.
+        func along(_ seen: Colour, to ink: Colour) -> CGFloat {
+            let (r, g, b) = (ink.r - card.r, ink.g - card.g, ink.b - card.b), whole = r * r + g * g + b * b
+            return whole == 0 ? 0 : min(1, max(0, CGFloat((seen.r - card.r) * r + (seen.g - card.g) * g + (seen.b - card.b) * b) / CGFloat(whole)))
+        }
+        func isIt(_ seen: Colour) -> Bool { isFilled ? along(seen, to: under) >= 0.5 : far(seen, card) >= 12 }
         func edge(_ start: CGFloat, _ end: CGFloat, _ colour: (CGFloat) -> Colour) -> CGFloat? {
             let by = start < end ? step : -step
-            return stride(from: start + by / 2, to: end, by: by).first { far(colour($0), card) >= least }.map { $0 - by / 2 }
+            return stride(from: start + by / 2, to: end, by: by).first { isIt(colour($0)) }.map { $0 - by / 2 }
         }
         // Its sides along the middle of its words, looked for from outside.
         let inner = words ?? place.insetBy(dx: place.width / 3, dy: place.height / 3)
@@ -98,7 +103,7 @@ struct SiteGround {
             ink = over
         }
         /// How much of a pixel it has, from none to all.
-        func part(_ x: CGFloat, _ y: CGFloat) -> CGFloat { min(1, CGFloat(far(colour(x, y), card)) / CGFloat(max(1, far(ink, card)))) }
+        func part(_ x: CGFloat, _ y: CGFloat) -> CGFloat { isFilled ? along(colour(x, y), to: ink) : min(1, CGFloat(far(colour(x, y), card)) / CGFloat(max(1, far(ink, card)))) }
         // Its edges lie between pixels as a rule.
         let centre = columns[columns.count / 2]
         top += (1 - part(centre, top + step / 2)) * step
@@ -107,10 +112,19 @@ struct SiteGround {
         return (isFilled ? .filled(css(under)) : .lined(css(ink)), shape(of: frame, part), frame)
     }
 
+    /// What a symbol that stands alone is drawn in: the colour there is most of that isn't what it stands on.
+    func symbol(in place: CGRect) -> String? {
+        let ground = most(grid(place.insetBy(dx: place.width / 5, dy: place.height / 5), step: 2)), ink = grid(place, step: 1).filter { far(at($0.0, $0.1), ground) > 60 }
+        // A round ground has corners of its card round it: only the middle is asked.
+        let inner = place.insetBy(dx: place.width / 5, dy: place.height / 5)
+        let own = ink.filter { inner.contains(CGPoint(x: CGFloat($0.0) / scale, y: CGFloat($0.1) / scale)) }
+        return own.count < 6 ? nil : css(most(own))
+    }
+
     private func css(_ colour: Colour) -> String { String(format: "#%02X%02X%02X", colour.r, colour.g, colour.b) }
 
     /// How far in each line of its first corner begins, held to how far it does for each corner that iOS would draw.
-    private func shape(of frame: CGRect, _ part: (CGFloat, CGFloat) -> CGFloat) -> SiteButtonLook.Shape {
+    private func shape(of frame: CGRect, _ part: (CGFloat, CGFloat) -> CGFloat) -> SiteFace.Shape {
         let half = min(frame.width, frame.height) / 2, lines = max(1, Int(min(half, 30) * scale) - 1), step = 1 / scale
         let start = (frame.minY * scale).rounded(.up) / scale, side = (frame.minX * scale).rounded(.down) / scale
         let seen = (0..<lines).map { line -> (y: CGFloat, inset: CGFloat) in
