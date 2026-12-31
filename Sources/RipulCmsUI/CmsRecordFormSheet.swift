@@ -5245,7 +5245,8 @@ struct CmsRecordChoicePicker: View {
                               placeholder: input.placeholder, autoOpen: autoOpen && !fixed && !disabled, ownList: input.autoOpen == true,
                               adding: query?.create?.ask.map { .init(ask: $0, listParams: params, added: $added) })
         case "iconGrid", "colorGrid":
-            CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled)
+            CmsChoiceGrid(runtime: runtime, input: input, options: options, picture: picture, selection: $selection, disabled: disabled,
+                          chosenColour: input.tile?.color.flatMap { formValues[$0]?.displayString })
         case "chips":
             CmsChipsChoicePicker(
                 theme: theme,
@@ -5406,6 +5407,8 @@ struct CmsFormChoice: Identifiable, Equatable {
     var icon: String? = nil
     var color: String? = nil
     var dot: Bool? = nil
+    /// The heading it stands under in a grid of many.
+    var group: String? = nil
     /// How it says that a plan has to open it (the input's `unavailable`), on one that this person's plan doesn't have.
     var mark: [String: CmsJSON]? = nil
     var id: String { value }
@@ -5427,7 +5430,8 @@ struct CmsFormChoice: Identifiable, Equatable {
 extension CmsFormChoice {
     init(column: CmsColumnChoice) {
         self.init(value: column.value, label: column.label ?? column.value,
-                  description: column.description, row: [:], icon: column.icon, color: column.color, dot: column.dot)
+                  description: column.description, row: [:], icon: column.icon, color: column.color, dot: column.dot,
+                  group: column.group.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 

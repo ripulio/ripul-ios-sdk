@@ -695,14 +695,17 @@ public struct CmsColumnChoice: Codable, Equatable {
     public var color: String? = nil
     /// Draw a small coloured dot beside the choice label when `color` is set.
     public var dot: Bool? = nil
+    /// The heading it stands under in a grid of many (`choiceStyle: "iconGrid"`).
+    public var group: String? = nil
     public init(value: String, label: String? = nil, description: String? = nil,
-                icon: String? = nil, color: String? = nil, dot: Bool? = nil) {
+                icon: String? = nil, color: String? = nil, dot: Bool? = nil, group: String? = nil) {
         self.value = value
         self.label = label
         self.description = description
         self.icon = icon
         self.color = color
         self.dot = dot
+        self.group = group
     }
 }
 

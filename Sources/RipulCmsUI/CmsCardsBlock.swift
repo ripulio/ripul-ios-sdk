@@ -1146,7 +1146,7 @@ struct CmsCardFace: View {
                             buttonIcon(b, colour: b.look == "filled" ? style.color("buttons", "onColor") : (customText ?? btnColour),
                                        size: style.number("buttons", "size") + 2)
                         }
-                        else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol) }
+                        else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol).frame(height: style.number("buttons", "size")) }
                         Text(b.label)
                             .lineLimit(equalWidth ? 1 : nil)
                             .minimumScaleFactor(equalWidth ? 0.8 : 1)
@@ -1209,6 +1209,7 @@ struct CmsCardButtonStyle: ButtonStyle {
         let labelColor = textColor ?? (look == "filled" ? style.color("buttons", "onColor") : colour)
         let shape = RoundedRectangle(cornerRadius: min(style.number("buttons", "cornerRadius"), 999), style: .continuous)
         return configuration.label
+            .labelStyle(CmsCardButtonLabel(line: style.number("buttons", "size")))
             .modifier(CmsScaledFont(theme: style.theme, size: style.number("buttons", "size"),
                                     weight: CmsTypography.weight(css: Double(style.number("buttons", "weight"))), relativeTo: .body))
             .foregroundStyle(labelColor)
@@ -1225,6 +1226,18 @@ struct CmsCardButtonStyle: ButtonStyle {
             // Words alone stand close to what is over them, and are still as easy to press as the rest.
             .contentShape(look == "plain" ? AnyShape(Rectangle().inset(by: -4)) : AnyShape(shape))
             .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// A symbol and the words beside it. The words say how tall the button is: a tall symbol (Share's) made its button taller than the next one.
+private struct CmsCardButtonLabel: LabelStyle {
+    let line: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.frame(height: line)
+            configuration.title
+        }
     }
 }
 

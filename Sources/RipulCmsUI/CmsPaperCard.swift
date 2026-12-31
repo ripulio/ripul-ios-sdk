@@ -42,3 +42,26 @@ extension View {
         background { RoundedRectangle(cornerRadius: radius ?? theme.cardRadius, style: .continuous).fill(theme.paper).cmsCardShadow(theme.cardShadow) }
     }
 }
+
+extension CmsRuntime {
+    /// How the site's cards look, for a block that draws a card or a card's words of its own. Nil where the site says nothing of its cards: such
+    /// a block then looks as it always has.
+    var siteCards: CmsResolvedCardStyle? {
+        guard let name = themeConfig?.defaultCardStyle, CmsCardStyles.exists(name, config: themeConfig) else { return nil }
+        return CmsResolvedCardStyle(config: themeConfig, block: nil, theme: theme)
+    }
+}
+
+/// Words in one of a card style's looks (`title`, `body`, `eyebrow`), growing with the person's text size.
+struct CmsCardWords: ViewModifier {
+    let style: CmsResolvedCardStyle
+    let look: String
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(CmsScaledFont(theme: style.theme, size: style.number(look, "size"),
+                                    weight: CmsTypography.weight(css: Double(style.number(look, "weight"))),
+                                    relativeTo: look == "title" ? .headline : .body))
+            .foregroundStyle(style.color(look, "color"))
+    }
+}

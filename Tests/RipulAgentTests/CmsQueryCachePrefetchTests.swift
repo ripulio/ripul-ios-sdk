@@ -712,6 +712,72 @@ final class CmsQueryCachePrefetchTests: XCTestCase {
         }
     }
 
+    /// Back to a period before another had been read: what was on its way for the other never takes its place. A month showed one day's rows.
+    func testWhatWasOnItsWayForAnotherPeriodDoesNotReplaceTheOnePutBack() async {
+        let runtime = makeRuntime()
+        runtime.queryDefs = ["visits": CmsQueryDef(
+            slug: "visits", sql: "SELECT * FROM visits WHERE day >= @from AND day < @to",
+            paramSources: ["from": CmsQueryParamSource(debounceMs: 0, parameter: .init(id: "period", kind: "datePredicate", projection: "range", toParam: "to"))]
+        )]
+        var held: CheckedContinuation<Void, Never>?, hold = true
+        runtime.queryExecutor = { _, _, params in
+            let from = self.paramText(params, "from")
+            if from.hasSuffix("31"), hold { await withCheckedContinuation { held = $0 } }
+            return CmsQueryResult(rows: [["from": .string(from)]], schema: [])
+        }
+        func period(_ start: String) {
+            runtime.setParameter("period", value: .object(["operator": .string("between"), "start": .string(start), "end": .string("2037-12-31")]))
+        }
+        func shown() -> String? {
+            guard case .ok(let result) = runtime.state(for: "visits") else { return nil }
+            return result.rows.first?["from"]?.stringValue
+        }
+        period("2037-12-01")
+        runtime.ensureLoaded("visits")
+        await waitUntil { shown() == "2037-12-01" }
+        period("2037-12-31")
+        await waitUntil { held != nil }
+        period("2037-12-01")
+        held?.resume()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(shown(), "2037-12-01")
+        // Asked for again, it is read again: nothing is left thinking that it is on its way.
+        hold = false
+        period("2037-12-31")
+        await waitUntil { shown() == "2037-12-31" }
+        XCTAssertEqual(shown(), "2037-12-31")
+    }
+
+    /// A record's details go while another's are read. Back to the first before those came, it is read again and stays.
+    func testARecordPutBackBeforeAnotherCameIsShownAgain() async {
+        let runtime = makeRuntime()
+        runtime.queryDefs = ["job_hub": CmsQueryDef(
+            slug: "job_hub", sql: "SELECT * FROM job_hub WHERE id = @id",
+            paramSources: ["id": CmsQueryParamSource(sourceQuerySlug: "my_jobs", column: "id", debounceMs: 0, optional: false)]
+        )]
+        var held: CheckedContinuation<Void, Never>?
+        runtime.queryExecutor = { _, _, params in
+            let id = self.paramText(params, "id")
+            if id == "B" { await withCheckedContinuation { held = $0 } }
+            return CmsQueryResult(rows: [["id": .string(id)]], schema: [])
+        }
+        func shown() -> String? {
+            guard case .ok(let result) = runtime.state(for: "job_hub") else { return nil }
+            return result.rows.first?["id"]?.stringValue
+        }
+        runtime.setSelectedRows("my_jobs", rows: [["id": .string("A")]])
+        runtime.ensureLoaded("job_hub")
+        await waitUntil { shown() == "A" }
+        runtime.setSelectedRows("my_jobs", rows: [["id": .string("B")]])
+        await waitUntil { held != nil }
+        XCTAssertNil(shown())
+        runtime.setSelectedRows("my_jobs", rows: [["id": .string("A")]])
+        await waitUntil { shown() == "A" }
+        held?.resume()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(shown(), "A")
+    }
+
     func testSelfFoldAndFilterParamChangesKeepListRowsVisibleWhileEntityDetailClears() async {
         let runtime = makeRuntime()
         runtime.queryDefs = [

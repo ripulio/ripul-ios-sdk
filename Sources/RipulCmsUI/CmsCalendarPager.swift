@@ -15,7 +15,9 @@ enum CmsCalendarPaging {
         init?(height: Double?, inset: CGFloat, minimumRow: CGFloat) {
             guard let height, height.isFinite, height > 0 else { return nil }
             self.inset = inset
-            self.height = max(CGFloat(height), 6 * minimumRow + 2 * inset)
+            // In a month of six weeks a site's own height may bring them a point closer than they stand by themselves, and no more:
+            // a day's marks would lie on the day under it.
+            self.height = max(CGFloat(height), 6 * (minimumRow - 1) + 2 * inset)
         }
 
         func step(_ weeks: Int) -> CGFloat { (height - 2 * inset) / CGFloat(max(1, weeks)) }

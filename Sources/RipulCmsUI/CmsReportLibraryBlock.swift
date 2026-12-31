@@ -59,7 +59,7 @@ struct CmsReportLibraryBlockView: View {
         }()
         VStack(alignment: .leading, spacing: 12) {
             let heading = props.string("heading") ?? "Pay period reports"
-            if !heading.isEmpty { Text(heading).font(runtime.theme.font(exactly: 18, weight: .bold)) }
+            if !heading.isEmpty { Text(heading).font(runtime.theme.font(exactly: 18, weight: .bold)).foregroundStyle(runtime.theme.ink) }
             if let intro = props.string("intro"), !intro.isEmpty {
                 Text(intro).font(runtime.theme.font(exactly: 13.5, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
@@ -77,7 +77,9 @@ struct CmsReportLibraryBlockView: View {
                         .overlay(RoundedRectangle(cornerRadius: runtime.theme.cardRadius)
                             .strokeBorder(runtime.theme.primary.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                 } else {
-                    ForEach(reports) { card($0) }
+                    ForEach(reports) { kept in
+                        if let cards = runtime.siteCards { card(kept, as: cards) } else { card(kept) }
+                    }
                 }
             } else if !querySlug.isEmpty {
                 ProgressView().frame(maxWidth: .infinity).padding(20)
@@ -105,11 +107,56 @@ struct CmsReportLibraryBlockView: View {
         }
     }
 
+    private func title(_ k: Kept) -> String {
+        k.report.title.isEmpty ? (periodLabel.isEmpty ? "Report" : "\(periodLabel) report") : k.report.title
+    }
+
+    private func reconciled(_ date: Date) -> String {
+        "Reconciled \(date.formatted(CmsCalendar.style.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))))"
+    }
+
+    /// A report as one of the site's own cards: their words, their buttons, and each figure across from its name.
+    private func card(_ k: Kept, as style: CmsResolvedCardStyle) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: style.number("text", "gap")) {
+                Text(style.flag("eyebrow", "uppercase") ? period(k).uppercased() : period(k))
+                    .tracking(style.number("eyebrow", "letterSpacing")).modifier(CmsCardWords(style: style, look: "eyebrow"))
+                Text(title(k)).modifier(CmsCardWords(style: style, look: "title"))
+                if let saved = k.savedAt { Text(reconciled(saved)).modifier(CmsCardWords(style: style, look: "body")) }
+            }
+            if !k.report.stats.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(Array(k.report.stats.enumerated()), id: \.offset) { _, stat in
+                        CmsNameAndFigure(name: stat.label, figure: stat.value, style: style)
+                    }
+                }
+            }
+            CmsSideBySide(spacing: style.number("buttons", "gap")) {
+                Button { open = k } label: { Label("Open full report", systemImage: "doc.richtext") }
+                    .buttonStyle(CmsCardButtonStyle(look: "filled", style: style, accent: nil))
+                if k.report.table != nil {
+                    CmsSpreadsheetButton(report: k.report) { Label("Spreadsheet", systemImage: "tablecells") }
+                        .buttonStyle(CmsCardButtonStyle(look: "outlined", style: style, accent: nil))
+                }
+            }
+        }
+        .padding(style.number("surface", "padding"))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cmsPaperCard(runtime.theme, radius: style.number("surface", "cornerRadius"))
+        .overlay {
+            if style.number("surface", "border", "width") > 0 {
+                RoundedRectangle(cornerRadius: style.number("surface", "cornerRadius"), style: .continuous)
+                    .strokeBorder(style.color("surface", "border", "color"), lineWidth: style.number("surface", "border", "width"))
+            }
+        }
+        .cmsInspectorID("Cms.reportLibrary.report")
+    }
+
     private func card(_ k: Kept) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(period(k).uppercased())
                 .font(runtime.theme.font(exactly: 11.5, weight: .bold)).tracking(1).foregroundColor(runtime.theme.textSecondary)
-            Text(k.report.title.isEmpty ? (periodLabel.isEmpty ? "Report" : "\(periodLabel) report") : k.report.title).font(runtime.theme.font(exactly: 15, weight: .bold))
+            Text(title(k)).font(runtime.theme.font(exactly: 15, weight: .bold)).foregroundStyle(runtime.theme.ink)
             if !k.report.stats.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -123,7 +170,7 @@ struct CmsReportLibraryBlockView: View {
                 }
             }
             if let saved = k.savedAt {
-                Text("Reconciled \(saved.formatted(CmsCalendar.style.day().month(.abbreviated).year().locale(Locale(identifier: "en_GB"))))")
+                Text(reconciled(saved))
                     .font(runtime.theme.font(exactly: 12, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             }
             HStack(spacing: 8) {
@@ -143,5 +190,29 @@ struct CmsReportLibraryBlockView: View {
         .cmsPaperCard(runtime.theme)
         .overlay(RoundedRectangle(cornerRadius: runtime.theme.cardRadius, style: .continuous).strokeBorder(runtime.theme.divider))
         .cmsInspectorID("Cms.reportLibrary.report")
+    }
+}
+
+/// A figure across from what it is, as a card's lines are; under it where larger text leaves no room beside.
+private struct CmsNameAndFigure: View {
+    let name: String
+    let figure: String
+    let style: CmsResolvedCardStyle
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) { said; Spacer(minLength: 0); value }
+            VStack(alignment: .leading, spacing: 2) { said; value }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var said: some View { Text(name).modifier(CmsCardWords(style: style, look: "body")) }
+    private var value: some View {
+        Text(figure)
+            .modifier(CmsScaledFont(theme: style.theme, size: style.number("body", "size"),
+                                    weight: CmsTypography.weight(css: Double(style.number("figures", "valueWeight"))), relativeTo: .body))
+            .foregroundStyle(style.color("figures", "valueColor"))
     }
 }

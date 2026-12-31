@@ -153,6 +153,8 @@ struct CmsRaisedLabel: View {
 
 /// `choiceStyle: "iconGrid"` and `"colorGrid"`: every choice in sight at once, eight to a line, as its icon or its colour. Choices
 /// with pictures of their own (the query's `imageColumn`) are larger, six to a line, and a long list of them starts folded.
+/// With `look: "tiles"` they are as large as an app's own icons: each icon on a tile, a colour with a tick on it, as many to a line as there is
+/// room for. Those that say which heading they belong under (`group`) stand under it, and a great many of them have a search over them.
 struct CmsChoiceGrid: View {
     let runtime: CmsRuntime
     let input: CmsActionInputDef
@@ -160,10 +162,31 @@ struct CmsChoiceGrid: View {
     var picture: CmsColumnPresentation? = nil
     @Binding var selection: String
     let disabled: Bool
+    /// What another input of the form holds as the icon's colour (`tile.color`): the chosen icon's tile is in it, as the thing itself will be.
+    var chosenColour: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var unfolded = false
+    @State private var sought = ""
+    @FocusState private var searching: Bool
+    @ScaledMetric(relativeTo: .body) private var tileSide: CGFloat = 56
 
     private var pictures: Bool { input.choiceStyle == "iconGrid" && picture != nil }
+    private var tiles: Bool { input.look == "tiles" && !pictures }
+    /// More than anybody takes in at a glance.
+    static let searchedFrom = 48
+
+    /// The choices under their headings, each where it is first met; those with none come first. A search finds one by its name, and all of a
+    /// heading's by the heading's.
+    static func headed(_ options: [CmsFormChoice], sought: String = "") -> [(heading: String?, options: [CmsFormChoice])] {
+        let words = sought.trimmingCharacters(in: .whitespacesAndNewlines)
+        var order: [String] = [], under: [String: [CmsFormChoice]] = [:]
+        for option in options where words.isEmpty || [option.label, option.group ?? ""].contains(where: { $0.localizedCaseInsensitiveContains(words) }) {
+            let heading = option.group ?? ""
+            if under[heading] == nil { order.append(heading) }
+            under[heading, default: []].append(option)
+        }
+        return (order.filter(\.isEmpty) + order.filter { !$0.isEmpty }).map { ($0.isEmpty ? nil : $0, under[$0] ?? []) }
+    }
     private var across: Int { typeSize.isAccessibilitySize ? (pictures ? 4 : 5) : (pictures ? 6 : 8) }
 
     /// Three lines of a list that has more than four, with the chosen one among them wherever it is.
@@ -175,10 +198,76 @@ struct CmsChoiceGrid: View {
     }
 
     var body: some View {
+        if tiles { tiled.disabled(disabled) } else { lines }
+    }
+
+    private var tiled: some View {
+        let parts = Self.headed(options, sought: sought)
+        return VStack(alignment: .leading, spacing: 18) {
+            if options.count > Self.searchedFrom {
+                VStack(alignment: .leading, spacing: 10) {
+                    heading(input.displayLabel)
+                    #if os(iOS)
+                    CmsFormSearchField(theme: runtime.theme, text: $sought, focus: $searching, id: "Cms.recordForm.grid.search")
+                    #endif
+                }
+            }
+            ForEach(parts.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 10) {
+                    if let words = parts[i].heading ?? (options.count > Self.searchedFrom ? nil : input.displayLabel) { heading(words) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: input.choiceStyle == "iconGrid" ? tileSide : 40), spacing: 12)], spacing: 12) {
+                        ForEach(parts[i].options) { tile($0) }
+                    }
+                }
+            }
+            if parts.isEmpty {
+                Text("Nothing is called “\(sought)”.").font(runtime.theme.words(.subheadline)).foregroundStyle(runtime.theme.textSecondary)
+            }
+        }
+    }
+
+    private func heading(_ words: String) -> some View {
+        Text(words).font(runtime.theme.font(size: 15, weight: .semibold, relativeTo: .subheadline)).foregroundStyle(runtime.theme.textSecondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func tile(_ option: CmsFormChoice) -> some View {
+        let theme = runtime.theme, chosen = option.value == selection, own = runtime.color(chosenColour)
+        return Button { selection = option.value } label: {
+            if input.choiceStyle == "iconGrid" {
+                let icon = option.icon ?? option.value
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(chosen ? own ?? theme.formSelected(theme.accent) : theme.surfaceMuted)
+                    .frame(height: tileSide)
+                    .overlay {
+                        Image(systemName: CmsNavIcon.symbol(for: icon) ?? icon).font(.system(size: tileSide * 0.4, weight: .medium))
+                            .foregroundStyle(!chosen ? theme.ink : own == nil ? theme.primaryContrast : .white) // theme-exempt: on a colour that is data
+                            .accessibilityHidden(true)
+                    }
+            } else {
+                Circle().fill(runtime.color(option.color ?? option.value) ?? theme.surfaceMuted)
+                    .frame(height: 40)
+                    .overlay {
+                        if chosen {
+                            Circle().stroke(theme.ink, lineWidth: 3)
+                            Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white) // theme-exempt: on a colour that is data
+                                .accessibilityHidden(true)
+                        }
+                    }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .cmsInspectorID("Cms.recordForm.grid." + option.value)
+    }
+
+    private var lines: some View {
         let theme = runtime.theme
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: across)
         let shown = pictures && !unfolded ? Self.folded(options, across: across, chosen: selection) : options
-        VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 12) {
             CmsRaisedLabel(input: input, theme: theme)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(shown) { option in

@@ -50,4 +50,20 @@ final class CmsSiteInkAndIconsTests: XCTestCase {
         XCTAssertNil(CmsCalendarReportKey(try json(#"{ "title": "Key", "icon": "info", \#(groups) }"#), fill: nil)?.picture)
         XCTAssertNil(CmsCalendarReportKey(try json(#"{ "title": "Key", \#(groups) }"#), fill: nil)?.picture)
     }
+
+    /// A block that draws a card or its words by itself (a kept report, a document) follows the site's cards, and only where the site has some.
+    func testABlocksOwnCardFollowsTheSitesCards() throws {
+        let runtime = CmsRuntime(cmsId: "cms_cards", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        func say(_ text: String) throws { runtime.themeConfig = try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(text.utf8)) }
+        runtime.themeConfig = nil
+        XCTAssertNil(runtime.siteCards)
+        try say(#"{ "cardStyles": { "ours": { "base": "elevated" } } }"#)
+        XCTAssertNil(runtime.siteCards, "it has styles, and names none for every card")
+        try say(#"{ "defaultCardStyle": "theirs", "cardStyles": { "ours": { "base": "elevated" } } }"#)
+        XCTAssertNil(runtime.siteCards, "a name of no style")
+        try say(#"{ "defaultCardStyle": "ours", "cardStyles": { "ours": { "base": "elevated", "title": { "size": 17 }, "surface": { "padding": 14 } } } }"#)
+        XCTAssertEqual(runtime.siteCards?.name, "ours")
+        XCTAssertEqual(runtime.siteCards?.number("title", "size"), 17)
+        XCTAssertEqual(runtime.siteCards?.number("surface", "padding"), 14)
+    }
 }

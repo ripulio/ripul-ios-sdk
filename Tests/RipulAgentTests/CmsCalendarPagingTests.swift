@@ -17,7 +17,8 @@ final class CmsCalendarPagingTests: XCTestCase {
         }
         XCTAssertNil(P.FixedGrid(height: nil, inset: 4, minimumRow: 50))
         XCTAssertNil(P.FixedGrid(height: .infinity, inset: 4, minimumRow: 50))
-        XCTAssertEqual(P.FixedGrid(height: 220, inset: 4, minimumRow: 50)?.step(6), 50)
+        XCTAssertEqual(P.FixedGrid(height: 220, inset: 4, minimumRow: 50)?.step(6), 49, "a point closer than they stand by themselves, and no more")
+        XCTAssertEqual(P.FixedGrid(height: 296, inset: 0, minimumRow: 50)?.height, 296)
     }
 
     func testDayPanelPreservesTheTappedWeekWithAndWithoutAHostedPager() {

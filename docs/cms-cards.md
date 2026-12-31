@@ -136,6 +136,8 @@ The native card can show a trailing text action using `accessory.look`. Set it t
 
 **On a page of the cards' own colour** a card is seen by its shadow alone. A block that draws a white card of its own there has the shadow of the site's cards too (`CmsPortalTheme.cardShadow`, from the default card style; SDK 0.10.29): settings (`deviceSetting`), a section or any block whose frame is `color.paper` with corners, a record's block, the report and file libraries and activity threads. Where the page has another colour, or the site's cards have no shadow, they are as they were. A new block with a card of its own uses `cmsPaperCard`, and a setting `cmsSettingCard`.
 
+**Blocks with a card of their own** (31 December 2026, SDK 0.10.33). A kept report (`reportLibrary`) and a document (`document`) follow the site's `defaultCardStyle` where it has one: a report has the cards' corners, shadow, line and room, its period and title in the `eyebrow` and `title` looks, each figure across from its name, and its buttons as cards have them, filled and outlined; a document has its title and its Share, Preview and Save so. A site that names no default card style sees both as before. In the engine: `CmsRuntime.siteCards`, `CmsCardWords`, `CmsCardButtonStyle`.
+
 ## The section carousel
 
 A container whose layout is `carousel` (a section's `childrenLayout: carousel`) is now paged, not stacked. It uses the same `CmsPagedCarousel` with page dots, one block per page, and its height follows the page on show.

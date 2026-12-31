@@ -480,7 +480,8 @@ struct CmsActionButtonBlockView: View {
         let symbol = CmsButtonMenu.symbolName(props.object("media")?.string("symbol") ?? props.string("icon"))
         let image = props.object("media")?.string("image")
         let isGlyph = props.object("media")?.bool("template") == true
-        let accent = runtime.theme.color(role: .primary)
+        // As the button itself is coloured: `color`, the site's own colour where it names none.
+        let accent = tint
         Group {
             switch chrome {
             case .block:

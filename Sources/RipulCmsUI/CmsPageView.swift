@@ -983,7 +983,7 @@ struct CmsPageBody: View {
                         } action: { floatingFrame = $0 }
                         .padding(.horizontal, runtime.theme.controls.floatingInset)
                         .padding(.top, 16)
-                        .padding(.bottom, runtime.theme.controls.floatingInset + barLift)
+                        .padding(.bottom, runtime.theme.controls.floatingInset + runtime.theme.controls.floatingLift + barLift)
                 }
             }
         }
@@ -1114,7 +1114,7 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
                             .modifier(CmsBlockPlaceModifier(blockId: floating.id))
                             .padding(.horizontal, runtime.theme.controls.floatingInset)
                             .padding(.top, 16)
-                            .padding(.bottom, runtime.theme.controls.floatingInset + barLift)
+                            .padding(.bottom, runtime.theme.controls.floatingInset + runtime.theme.controls.floatingLift + barLift)
                     }
                 }
                 #else

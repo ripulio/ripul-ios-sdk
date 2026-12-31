@@ -196,6 +196,21 @@ final class CmsRecordFormTests: XCTestCase {
         }
     }
 
+    /// A great many icons stand under headings of their own, and a search finds one by its name or all of a heading's by the heading's.
+    func testAGridsChoicesStandUnderTheirHeadings() throws {
+        let written = try JSONDecoder().decode(CmsColumnOptions.self, from: Data(#"""
+        { "strict": true, "choices": [
+          { "value": "fork.knife", "label": "Fork and knife", "group": "Food & hospitality" }, { "value": "auto", "label": "Automatic" },
+          { "value": "bag.fill", "label": "Bag", "group": "Retail" }, { "value": "mug.fill", "label": "Mug", "group": "Food & hospitality" }, { "value": "none", "group": "" } ] }
+        """#.utf8))
+        let options = written.choices.map(CmsFormChoice.init(column:))
+        func said(_ sought: String) -> [String] { CmsChoiceGrid.headed(options, sought: sought).map { ($0.heading ?? "-") + ": " + $0.options.map(\.value).joined(separator: " ") } }
+        XCTAssertEqual(said(""), ["-: auto none", "Food & hospitality: fork.knife mug.fill", "Retail: bag.fill"])
+        XCTAssertEqual(said(" mug "), ["Food & hospitality: mug.fill"])
+        XCTAssertEqual(said("food"), ["Food & hospitality: fork.knife mug.fill"])
+        XCTAssertEqual(said("spaceship"), [])
+    }
+
     func testAmountMenuReordersRegisteredChoicesWithoutChangingReceiptKinds() throws {
         let field = try JSONDecoder().decode(CmsActionInputDef.self, from: Data(#"""
         {"name":"charges","type":"list","listEditor":"charges","amountMenu":[

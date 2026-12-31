@@ -37,12 +37,16 @@ struct CmsDocumentBlockView: View {
         let slug = block.props.string("querySlug") ?? ""
         let row = runtime.selectedRow(slug) ?? [:]
         if let request = Self.request(block.props, row: row) {
-            let resources = runtime.client.resources
+            let resources = runtime.client.resources, cards = runtime.siteCards
             VStack(alignment: .leading, spacing: 12) {
-                if let title = block.props.string("title") { Text(title).font(runtime.theme.font(.headline, weight: .semibold)) }
-                HStack {
-                    ForEach(CmsDocumentAction.allCases, id: \.self) { action in
-                        CmsDocumentButton(action: action) {
+                if let title = block.props.string("title") {
+                    if let cards { Text(title).modifier(CmsCardWords(style: cards, look: "title")) }
+                    else { Text(title).font(runtime.theme.font(.headline, weight: .semibold)).foregroundStyle(runtime.theme.ink) }
+                }
+                CmsSideBySide(spacing: cards?.number("buttons", "gap") ?? 8) {
+                    // As the site's cards have their buttons: the one most come for filled, the others in outline.
+                    ForEach(cards == nil ? CmsDocumentAction.allCases : [.share, .preview, .save], id: \.self) { action in
+                        CmsDocumentButton(action: action, look: cards.map { .init(look: action == .share ? "filled" : "outlined", style: $0, accent: nil) }) {
                             try await resources.fetch(request)
                         } label: { Label(action.rawValue, systemImage: action.icon) }
                     }
@@ -98,6 +102,8 @@ private enum CmsDocumentAction: String, CaseIterable {
 private struct CmsDocumentButton<Content: View>: View {
     typealias File = CmsSessionResources.Presentation
     let action: CmsDocumentAction
+    /// As a card's button, where the site has cards of its own.
+    var look: CmsCardButtonStyle?
     let prepare: () async throws -> File
     @ViewBuilder let label: () -> Content
     @State private var presented: File?
@@ -110,8 +116,12 @@ private struct CmsDocumentButton<Content: View>: View {
         presented = nil
     }
 
+    @ViewBuilder private func dressed(_ button: some View) -> some View {
+        if let look { button.buttonStyle(look) } else { button }
+    }
+
     var body: some View {
-        Button {
+        dressed(Button {
             guard task == nil, presented == nil else { return }
             task = Task { @MainActor in
                 defer { task = nil }
@@ -125,7 +135,7 @@ private struct CmsDocumentButton<Content: View>: View {
             }
         } label: {
             if task == nil { label() } else { ProgressView() }
-        }
+        })
         .disabled(task != nil || presented != nil)
         .ripulAlert("This document couldn’t be opened. Refresh and try again.", isPresented: $failed) {}
         .cmsSheet(item: $presented, onDismiss: finish) { file in

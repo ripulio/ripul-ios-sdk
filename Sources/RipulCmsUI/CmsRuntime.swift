@@ -1965,10 +1965,11 @@ public final class CmsRuntime: ObservableObject {
             }
             if appliedParamsHash[querySlug] != hash {
                 startRun(querySlug, params: params, hash: hash)
-            } else if staleTimeSeconds(for: querySlug) > 0,
-                      let hit = cachedEntry(for: querySlug, hash: hash),
-                      !hit.isFresh {
-                startRun(querySlug, params: params, hash: hash)
+            } else {
+                dropOtherRun(querySlug, hash: hash)
+                if staleTimeSeconds(for: querySlug) > 0, let hit = cachedEntry(for: querySlug, hash: hash), !hit.isFresh {
+                    startRun(querySlug, params: params, hash: hash)
+                }
             }
         default:
             return
@@ -2015,6 +2016,18 @@ public final class CmsRuntime: ObservableObject {
 
     private func isLatestRun(_ slug: String, _ n: Int) -> Bool { runNumbers[slug] == n }
 
+    /// What the read on its way was asked for with, by query (the hash of its params), until its rows are painted.
+    private var runHashes: [String: String] = [:]
+
+    /// What is shown is what is wanted again, so a read on its way for something else is of no use: a week, and then the month it was on
+    /// before the week had come. Left to land, the week's rows were shown as the month's (found on Android, 31 December 2026).
+    private func dropOtherRun(_ querySlug: String, hash: String) {
+        guard let other = runHashes[querySlug], other != hash else { return }
+        runHashes[querySlug] = nil
+        _ = nextRun(querySlug)
+        setPreview(querySlug, nil)
+    }
+
     /// True when `querySlug` is bound to a required, single-row parent entity
     /// (for example a master→detail query bound to `@id` from a parent list).
     /// Switching to an uncached entity clears the prior entity's rows so the wrong
@@ -2043,6 +2056,7 @@ public final class CmsRuntime: ObservableObject {
             publishResolved(querySlug, base: hit.entry.result, hash: hash)
             if hit.isFresh || !connectivity.isOnline {
                 _ = nextRun(querySlug)
+                runHashes[querySlug] = nil
                 schedulePrefetches(forParent: querySlug, rows: hit.entry.result.rows)
                 scheduleAdjacentPeriodPrefetches(for: querySlug, params: params)
                 scheduleBootPrefetchesIfNeeded()
@@ -2065,6 +2079,7 @@ public final class CmsRuntime: ObservableObject {
         }
 
         let run = nextRun(querySlug)
+        runHashes[querySlug] = hash
         let epoch = invalidationEpoch[querySlug, default: 0]
         if !silentRevalidation, let policy, let session, previewReads.insert(querySlug).inserted {
             Task { [weak self] in
@@ -2140,6 +2155,7 @@ public final class CmsRuntime: ObservableObject {
                 guard let self, self.isLatestRun(querySlug, run),
                       self.invalidationEpoch[querySlug, default: 0] == epoch,
                       session?.isActive != false else { return }
+                self.runHashes[querySlug] = nil
                 self.setPreview(querySlug, nil)
                 switch answer {
                 case .success(let result):
@@ -3664,7 +3680,11 @@ public final class CmsRuntime: ObservableObject {
             break // selection change can't affect a static query
         case .ready(let params):
             let hash = Self.stableHash(params)
-            guard hash != appliedParamsHash[querySlug] else { return }
+            if hash == appliedParamsHash[querySlug] {
+                if case .ok = queryStorage[querySlug] { return dropOtherRun(querySlug, hash: hash) }
+                // Its rows went as another was asked for (a record's details): asked for again, unless that is on its way.
+                if runHashes[querySlug] == hash { return }
+            }
             startRun(querySlug, params: params, hash: hash)
         }
     }
