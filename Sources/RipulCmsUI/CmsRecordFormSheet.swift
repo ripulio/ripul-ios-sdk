@@ -545,6 +545,8 @@ struct CmsRecordFormSheet: View {
     @Environment(\.dynamicTypeSize) private var presetTextSize
     /// The room a capsule has on a form's row.
     @ScaledMetric(relativeTo: .body) private var capsuleRow = 40.0
+    /// The circle a card's number stands on, as large as the number is for whoever reads it.
+    @ScaledMetric(relativeTo: .body) private var numberCircle = 28.0
     /// The copy picked or just kept, and the values it gave: it is the form's until one of them changes.
     @State private var selectedPreset: (id: String, values: CmsFormPresets.Row)?
     @State private var keepingPreset = false
@@ -2190,18 +2192,20 @@ struct CmsRecordFormSheet: View {
 
     @ViewBuilder
     private func progressBadge(number: Int, done: Bool) -> some View {
+        let side = max(26, numberCircle - 2)
         if done {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 24))
+                .font(.system(size: side - 2))
                 .foregroundStyle(runtime.theme.success)
-                .frame(width: 26, height: 26)
+                .frame(width: side, height: side)
                 .accessibilityLabel("Done")
                 .cmsInspectorID("Cms.recordForm.badgeDone")
         } else {
             Text(String(number))
                 .font(runtime.theme.font(size: 13, weight: .semibold))
                 .foregroundStyle(runtime.theme.accent)
-                .frame(width: 26, height: 26)
+                .fixedSize()
+                .frame(width: side, height: side)
                 .overlay(Circle().stroke(runtime.theme.accent, lineWidth: 1.5))
                 .accessibilityHidden(true)
                 .cmsInspectorID("Cms.recordForm.badge")
@@ -2213,7 +2217,8 @@ struct CmsRecordFormSheet: View {
         return HStack(spacing: 10) {
             Text(String(number))
                 .font(runtime.theme.font(size: 15, weight: .bold)).foregroundStyle(.white)
-                .frame(minWidth: 28, minHeight: 28).background(runtime.theme.primary, in: Circle())
+                .fixedSize()
+                .frame(minWidth: max(28, numberCircle), minHeight: max(28, numberCircle)).background(runtime.theme.primary, in: Circle())
             Text(title).font(runtime.theme.font(size: 17, weight: .semibold)).foregroundStyle(runtime.theme.textPrimary)
         }
         .accessibilityElement(children: .combine)
@@ -2288,7 +2293,7 @@ struct CmsRecordFormSheet: View {
         return Button(action: save) {
             Group {
                 if running && !ending { ProgressView().tint(.white) }
-                else { Text(label).font(runtime.theme.font(size: 17, weight: .semibold)).multilineTextAlignment(.center) }
+                else { Text(label).font(runtime.theme.font(size: 17, weight: .semibold)).multilineTextAlignment(.center).cmsWholeWords(label) }
             }
             .foregroundStyle(runtime.theme.formSaveInk)
             .padding(.horizontal, compact ? 24 : 0)
@@ -2395,7 +2400,8 @@ struct CmsRecordFormSheet: View {
                 Button {
                     if leavingAsks && (hold.isOn || form?.discardMessage != nil) { requestDiscard() } else { close() }
                 } label: {
-                    Text("Cancel").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    // At its own width: a row shares itself out evenly, and with large text the other button had a word broken beside it.
+                    Text("Cancel").fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
                 .font(runtime.theme.font(size: 17, weight: raisedCards ? .semibold : .medium))
                 .foregroundStyle(runtime.theme.part(.formCancel) ?? runtime.theme.warning)
@@ -2630,9 +2636,8 @@ struct CmsRecordFormSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let heading = section.heading {
                     if numberedCards && !section.collapsible {
-                        HStack(spacing: 8) {
-                            numberedHeading(heading, index: index)
-                            Spacer(minLength: 0)
+                        CmsSideBySide(spacing: 8) {
+                            numberedHeading(heading, index: index).frame(maxWidth: .infinity, alignment: .leading)
                             savedStarts(in: section)
                         }
                     } else if section.collapsible {

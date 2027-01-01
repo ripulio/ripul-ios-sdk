@@ -9,6 +9,27 @@ import RipulCmsCore
 /// page titles, bleeding blocks, groups open by default, the floating button,
 /// and the built-in `{today}` and `{timeOfDay}` slots.
 final class CmsLeversTests: XCTestCase {
+    /// A pushed page's header stays while the page has room under it (B202): the Money manager's is over half of a small iPhone, and one
+    /// that isn't kept scrolls away, all but Back.
+    func testAPushedPagesHeaderStaysWhileThePageHasRoom() {
+        // An iPhone 13 mini, an iPhone SE, and an iPhone SE whose display is zoomed.
+        XCTAssertTrue(CmsPinnedGeometry.canKeep(header: 433, viewport: 812, largeText: false))
+        XCTAssertTrue(CmsPinnedGeometry.canKeep(header: 403, viewport: 667, largeText: false))
+        XCTAssertFalse(CmsPinnedGeometry.canKeep(header: 403, viewport: 568, largeText: false))
+        // At the largest text sizes a row under it is as tall as three.
+        XCTAssertFalse(CmsPinnedGeometry.canKeep(header: 433, viewport: 812, largeText: true))
+        XCTAssertTrue(CmsPinnedGeometry.canKeep(header: 422, viewport: 812, largeText: true))
+        // One that has let go comes back with room to spare, so two copies of it a fraction apart can't have it change places for good.
+        XCTAssertTrue(CmsPinnedGeometry.canKeep(header: 592, viewport: 812, largeText: false))
+        XCTAssertFalse(CmsPinnedGeometry.canKeep(header: 592, viewport: 812, largeText: false, isAway: true))
+        XCTAssertTrue(CmsPinnedGeometry.canKeep(header: 580, viewport: 812, largeText: false, isAway: true))
+        // What is left of one that goes is cut off under Back.
+        let header = CGRect(x: 0, y: 0, width: 375, height: 457)
+        XCTAssertEqual(CmsAboveLine(cut: 124).path(in: header).boundingRect.maxY, 124)
+        XCTAssertGreaterThan(CmsAboveLine(cut: nil).path(in: header).boundingRect.maxY, 5_000)
+        XCTAssertLessThan(CmsAboveLine(cut: 124).path(in: header).boundingRect.minX, 0, "its fill goes on under what is kept clear at the sides")
+    }
+
     private func json<T: Decodable>(_ type: T.Type, _ s: String) -> T {
         try! JSONDecoder().decode(type, from: Data(s.utf8))
     }

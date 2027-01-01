@@ -198,9 +198,15 @@ struct CmsPinnedPlaceModifier: ViewModifier {
     @Environment(\.cmsPageMargin) private var margin
     @Environment(\.cmsPinnedHeight) private var pinnedHeight
     @Environment(\.cmsPinnedGeometryReport) private var report
+    @Environment(\.cmsHeaderPart) private var part
 
     func body(content: Content) -> some View {
-        if pinnedId == block.id {
+        if pinnedId == block.id, part == .rest {
+            // Drawn here, in the room the place below would have had, and measured for the one that is fixed over it, which has no more
+            // than a row of it. One that nothing cuts into is followed at its foot there, with no gap.
+            content.padding(.bottom, block.frame?.overlap == nil ? -gap : 0)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [pinnedHeight] in pinnedHeight?.value = $0 }
+        } else if pinnedId == block.id {
             // A top bleed's negative padding leaves its frame where the block
             // would have started; its content starts a margin above, at the
             // top of the page's content, below the status bar.
@@ -294,6 +300,16 @@ final class CmsPinnedPlaceHeight: ObservableObject {
 
     /// A header of this height that gives back this much room: at the top of the screen, and for what cuts into it.
     static func short(_ height: CGFloat, of room: CGFloat) -> CGFloat { min(0, height - room) }
+}
+
+/// What a copy of a page's header is of it. A header too tall to stay over its page (`CmsFixedPageBand`) is drawn twice: in the page, which
+/// it scrolls away with, and fixed at the top, where only Back's row and the fill behind it are drawn, cut off under that row. So all of it
+/// is in one of the two, to press, to be read out and to put in the system's bar.
+enum CmsHeaderPart: Equatable { case whole, row, rest }
+
+extension EnvironmentValues {
+    /// Set by a pushed page on its header (`CmsMastheadBlockView`) and on what scrolls under it.
+    @Entry var cmsHeaderPart: CmsHeaderPart = .whole
 }
 
 private struct CmsPinnedHeightEnvKey: EnvironmentKey { static let defaultValue: CmsPinnedPlaceHeight? = nil }
@@ -412,7 +428,19 @@ struct CmsPinnedGeometry: Equatable {
     /// hero with a small retained strip can still keep the strip visible.
     static func canKeep(_ line: CGFloat?, viewport: CGFloat) -> Bool {
         guard let line else { return true }
-        return viewport > 0 && line <= viewport * 0.52 && viewport - line >= 220
+        return viewport > 0 && line <= viewport * 0.52 && viewport - line >= leastRoom
+    }
+
+    /// What a page needs under what stays at its top: three rows or so.
+    static let leastRoom: CGFloat = 220
+
+    /// A pushed page's header stays for as long as the page has that room, however much of the screen it takes: one with a large figure in
+    /// it is over half of a small iPhone. At the largest text sizes a row is as tall as three, and the half is the page's. One that has let
+    /// go (`isAway`) takes a little more room to come back: its height is then read off another copy of it, and at the very line a
+    /// fraction between the two would have it change places for good.
+    static func canKeep(header line: CGFloat, viewport: CGFloat, largeText: Bool, isAway: Bool = false) -> Bool {
+        let line = isAway ? line + 12 : line
+        return largeText ? canKeep(line, viewport: viewport) : viewport - line >= leastRoom
     }
 
     /// The top of its content: below the status bar's area for a top bleed.
@@ -595,7 +623,25 @@ struct CmsPageSheet: View {
 struct CmsFollowScroll: ViewModifier {
     @ObservedObject var tracker: CmsScrollTracker
     var enabled = true
-    func body(content: Content) -> some View { content.offset(y: enabled ? tracker.scrolled : 0) }
+    /// -1 for something behind a list, to go with it.
+    var by: CGFloat = 1
+    func body(content: Content) -> some View { content.offset(y: enabled ? tracker.scrolled * by : 0) }
+}
+
+/// Tells `tracker` how far the list this is on has been scrolled from its top, while `isOn`. Before iOS 18 nothing says, and it stays 0.
+struct CmsScrollReading: ViewModifier {
+    let tracker: CmsScrollTracker
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { [isOn] scroll in
+                isOn ? max(0, scroll.contentOffset.y + scroll.contentInsets.top) : 0
+            } action: { _, scrolled in
+                if tracker.scrolled != scrolled { tracker.scrolled = scrolled }
+            }
+        } else { content }
+    }
 }
 
 /// Where the list (and its sheet) can be drawn and tapped:
@@ -658,6 +704,16 @@ struct CmsBelowLine: Shape {
         path.addRect(CGRect(x: rect.minX - 1_000, y: top + radius, width: rect.width + 2_000,
                             height: max(0, rect.maxY + 20_000 - top - radius)))
         return path
+    }
+}
+
+/// Everything above a line (all of it when there is none), past the sides and the top as `CmsBelowLine` is past the bottom.
+struct CmsAboveLine: Shape {
+    var cut: CGFloat?
+
+    func path(in rect: CGRect) -> Path {
+        let bottom = cut ?? rect.maxY + 10_000
+        return Path(CGRect(x: rect.minX - 1_000, y: rect.minY - 1_000, width: rect.width + 2_000, height: max(0, bottom - rect.minY + 1_000)))
     }
 }
 

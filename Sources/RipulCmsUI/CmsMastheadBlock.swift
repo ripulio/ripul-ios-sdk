@@ -10,6 +10,10 @@ struct CmsMastheadBlockView: View {
     let block: CmsBlock
     /// A page's header, where the block under it may go on with its gradient.
     var goesOn: CmsJoinedHeights?
+    /// How tall the header is, for a copy with only a part of it to draw.
+    var height: CGFloat?
+    /// Told where its row with Back in it ends, from the header's top.
+    var rowEnds: ((CGFloat) -> Void)?
     @EnvironmentObject var runtime: CmsRuntime
     @Environment(\.openURL) private var openURL
     /// The frame's `overlap`: the band grows by it, under what cuts in.
@@ -39,15 +43,31 @@ struct CmsMastheadBlockView: View {
 
     /// A top bleed: the band runs under the status bar and keeps its text below it.
     @Environment(\.cmsBleed) private var bleed
+    /// The app's own arrow is in the row, and the system's bar is out of sight.
+    private var hasOwnBar: Bool {
+        #if os(iOS)
+        leadingBack != nil
+        #else
+        false
+        #endif
+    }
+    #if os(iOS)
+    @Environment(\.cmsLeadingBack) private var leadingBack
+    #endif
+    @Environment(\.cmsHeaderPart) private var pagePart
+    @Environment(\.cmsJoinedBand) private var joined
 
     var body: some View {
+        // Another masthead further down the page is no part of its header.
+        let part = block.id == CmsMasthead.pageBlockId ? pagePart : .whole
         let style = CmsMasthead.style(runtime.themeConfig, named: block.props.string("style"))
             .placingTitle(block.id == CmsMasthead.pageBlockId ? block.props.string("titlePlacement") : nil)
         let actions = Self.actions(block.props["actions"])
         let record = block.props.object("record")
         let row = record.map { CmsMasthead.headerRow(for: $0, runtime: runtime) } ?? [:]
         let bandText = runtime.theme.color(role: style.text)
-        let offlineBadge: AnyView? = style.titleInBar ? nil : AnyView(
+        // The system's bar has it (`CmsOfflineToolbarContent`), where there is one to see.
+        let offlineBadge: AnyView? = style.titleInBar && !hasOwnBar ? nil : AnyView(
             CmsOfflineStatusButton(
                 runtime: runtime,
                 connectivity: runtime.connectivity,
@@ -68,9 +88,12 @@ struct CmsMastheadBlockView: View {
                         trailingBadge: offlineBadge,
                         bodySlot: slot("body", row: row),
                         bleeds: bleed != nil,
-                        goesOn: goesOn)
+                        goesOn: goesOn ?? (part == .rest ? joined?.heights : nil),
+                        part: part,
+                        height: height,
+                        rowEnds: rowEnds)
             .toolbar {
-                if !actions.isEmpty {
+                if !actions.isEmpty, part != .rest {
                     ToolbarItemGroup(placement: .primaryAction) {
                         ForEach(actions.indices, id: \.self) { i in
                             let action = actions[i]
@@ -196,6 +219,12 @@ struct CmsMastheadBand: View {
     var bleeds = true
     /// Its gradient may go on in the block under it.
     var goesOn: CmsJoinedHeights?
+    /// The whole header, or a copy of a part of it.
+    var part = CmsHeaderPart.whole
+    /// How tall the whole of it is, for one that draws only its `row`.
+    var height: CGFloat?
+    /// Told where the app's own row ends, from the band's top.
+    var rowEnds: ((CGFloat) -> Void)?
 
     /// The title in the system's own bar has that bar over the band, and the bar takes every press on it: a button drawn on the band
     /// there did nothing (25 December 2026). So what goes at the trailing edge is a button of the bar, and stays on the band where the
@@ -311,6 +340,11 @@ struct CmsMastheadBand: View {
         #endif
     }
 
+    /// A copy that scrolls has more of its fill above it, for when the page is pulled down.
+    private var ground: some View {
+        CmsMastheadFill(style: style, theme: theme, goesOn: goesOn, above: part == .rest ? 400 : 0).cmsToScreenSides(bleeds)
+    }
+
     private var useBar: Bool {
         #if os(iOS)
         style.titleInBar && !typeSize.isAccessibilitySize
@@ -330,45 +364,55 @@ struct CmsMastheadBand: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 44, alignment: .center)
+                        // Of the words, which may be taller than the row they stand in.
+                        .onGeometryChange(for: CGFloat.self) { [from = own.map { $0.top + style.padding }] words in from.map { $0 + words.size.height } ?? 0 } action: { rowEnds?($0) }
                 }
                     .padding(.leading, own.map { (joined ? aside : CGFloat(style.padding)) + $0.leading } ?? 68)
                     .padding(.trailing, (closes ? aside : max(trailingInset, style.padding)) + (trailingInBar ? 48 : 0) + (own?.trailing ?? 0))
-                bodySlot?.padding(.horizontal, style.padding)
+                    // The copy in a page keeps the row's room, under the one that is fixed there.
+                    .opacity(part == .rest ? 0 : 1).accessibilityHidden(part == .rest).allowsHitTesting(part != .rest)
+                if part != .row { bodySlot?.padding(.horizontal, style.padding) }
             }
                 .toolbar {
                     // At its own width: a layout fills what it is given, and the bar gives it the whole of the title's (seen on iOS 26).
-                    if trailingInBar, let trailingSlot {
+                    if trailingInBar, part != .rest, let trailingSlot {
                         ToolbarItem(placement: .primaryAction) { trailingSlot.fixedSize(horizontal: true, vertical: false) }
                     }
                 }
                 .padding(.top, own.map { $0.top + style.padding } ?? max(0, topInset - bar))
                 .padding(.bottom, style.padding + extraBottom + (own == nil ? (bar - 44) + 8 : 0))
-                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
+                .frame(height: part == .row ? height : nil, alignment: .top)
+                .background(ground)
                 .cmsInspectorID("Cms.masthead")
         } else if useBar {
             // Keep the native bar and its Back, Save and menu items. The band
             // still paints behind them and provides the cut-in for the first card.
             VStack(spacing: 8) {
-                if let trailingSlot {
-                    HStack { Spacer(); trailingSlot.fixedSize(horizontal: true, vertical: false) }
+                if part != .row {
+                    if let trailingSlot {
+                        HStack { Spacer(); trailingSlot.fixedSize(horizontal: true, vertical: false) }
+                    }
+                    bodySlot
                 }
-                bodySlot
             }
                 .padding(.horizontal, style.padding)
                 .padding(.top, topInset)
                 .padding(.bottom, min(12, style.padding) + extraBottom)
+                .frame(height: part == .row ? height : nil, alignment: .top)
                 .frame(maxWidth: .infinity)
-                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
+                .background(ground)
                 .cmsInspectorID("Cms.masthead")
                 .toolbar {
-                    ToolbarItem(placement: .principal) { barHeading }
+                    if part != .rest { ToolbarItem(placement: .principal) { barHeading } }
                 }
         } else {
             let shared = sharesNavigationRow && style.centred && !typeSize.isAccessibilitySize
                 ? min(CGFloat(style.navigationOverlap), topInset) : 0
             VStack(alignment: style.centred ? .center : .leading, spacing: 8) {
-                titleRow
-                bodySlot
+                if part != .row {
+                    titleRow
+                    bodySlot
+                }
             }
                 .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.centred ? .center : .leading)
                 .padding(.horizontal, shared > 0 || fixedTop != nil ? max(64, style.padding) : style.padding)
@@ -376,7 +420,8 @@ struct CmsMastheadBand: View {
                 .padding(.trailing, ownTitleRow.trailing)
                 .padding(.top, fixedTop ?? ownTitleRow.top - shared + (style.centred ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
-                .background(CmsMastheadFill(style: style, theme: theme, goesOn: goesOn).cmsToScreenSides(bleeds))
+                .frame(height: part == .row ? height : nil, alignment: .top)
+                .background(ground)
                 .cmsInspectorID("Cms.masthead")
         }
     }
@@ -855,8 +900,24 @@ struct CmsMastheadFill: View {
     let theme: CmsPortalTheme
     /// The gradient may go on in the block under it (`CmsJoinedBand`).
     var goesOn: CmsJoinedHeights?
+    /// So much more over its top, as if it had started there.
+    var above: CGFloat = 0
 
     var body: some View {
+        fill.background(alignment: .top) {
+            if above > 0 {
+                // scroll-ok: one over a header, to know the size its gradient is worked out from
+                GeometryReader { place in
+                    let whole = CGSize(width: place.size.width, height: goesOn.flatMap { $0.below > 0 ? $0.above + $0.below : nil } ?? place.size.height)
+                    Rectangle()
+                        .fill(style.fill.map { AnyShapeStyle(theme.color(role: $0)) } ?? AnyShapeStyle(theme.gradient(across: whole, from: -above, height: above)))
+                        .frame(height: above).offset(y: -above)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var fill: some View {
         if let role = style.fill {
             if let run = theme.run(role.rawValue) { Rectangle().fill(CmsPortalTheme.fill(theme.color(role: role), to: run)) } else { theme.color(role: role) }
         } else if let goesOn {
@@ -928,10 +989,31 @@ struct CmsMastheadChrome: ViewModifier {
     @State private var safeSides = EdgeInsets()
     @State private var viewport: CGFloat = 0
     @State private var formInset = CmsMastheadChrome.usualFormInset
+    /// Where the band's own row of Back or Close ends, from the top of the screen.
+    @State private var row: CGFloat = 0
+    /// How far the list has been scrolled, for a band that goes with it. Held, not observed.
+    @State private var scroll = CmsScrollTracker()
+    @State private var isAway = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @Environment(\.cmsLeadingBack) private var leadingBack
     @Environment(\.cmsTrailingClose) private var trailingClose
     #endif
+
+    /// The band has Back or Close in it, and the system's bar is out of sight.
+    private var hasOwnBar: Bool {
+        #if os(iOS)
+        leadingBack != nil || trailingClose != nil
+        #else
+        false
+        #endif
+    }
+
+    private func band(_ part: CmsHeaderPart, topInset: CGFloat, rowEnds: ((CGFloat) -> Void)? = nil) -> some View {
+        CmsMastheadBand(style: style, theme: theme, title: title, subtitle: subtitle, topInset: topInset, extraBottom: style.overlap,
+                        sharesNavigationRow: true, trailingInset: trailingInset, part: part, height: bandHeight + topInset, rowEnds: rowEnds)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height - topInset }) { if part != .row { bandHeight = $0 } }
+    }
 
     /// A system inset grouped list's sides and corners (a Form's cards). Its sides are the system's own margin, which is narrower on a
     /// narrow phone: with one number for all of them, a card there had a step in its sides where the header ends (31 December 2026).
@@ -953,9 +1035,15 @@ struct CmsMastheadChrome: ViewModifier {
         // When the band has text between navigation controls, clipping the
         // scrolling content protects it without painting over the text.
         let shared = style.sharesNavigationRow
-        // A band too tall for the screen, as with very large text, isn't kept: the list goes over it, as on a page.
-        let under = under && (viewport == 0 || CmsPinnedGeometry.canKeep(safeTop + bandHeight - style.overlap, viewport: viewport))
+        // A band too tall for the screen, as with very large text, isn't kept: it goes away with the list, all but its row with Back,
+        // as on a page (`CmsFixedPageBand`).
+        let fits = viewport == 0 || CmsPinnedGeometry.canKeep(header: safeTop + bandHeight - style.overlap, viewport: viewport,
+                                                              largeText: typeSize.isAccessibilitySize, isAway: isAway)
+        let scrollsAway = under && !fits, under = under && fits
+        let staying = hasOwnBar ? max(safeTop, row) : safeTop
         content
+            .modifier(CmsScrollReading(tracker: scroll, isOn: scrollsAway))
+            .onChange(of: scrollsAway, initial: true) { isAway = $1 }
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { safeTop = $0 }
             .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { safeSides = $0 }
             // The whole screen's, keyboard or not.
@@ -970,14 +1058,14 @@ struct CmsMastheadChrome: ViewModifier {
                     CmsBelowLine(cut: safeTop + bandHeight - style.overlap,
                                  radius: rounded ? cutRadius : 0, inset: cutInset ?? formInset, sides: safeSides)
                         .ignoresSafeArea()
-                } else if shared {
-                    CmsBelowLine(cut: safeTop, radius: 0, inset: 0).ignoresSafeArea()
+                } else if shared || scrollsAway {
+                    CmsBelowLine(cut: staying, radius: 0, inset: 0).ignoresSafeArea()
                 } else {
                     Rectangle().ignoresSafeArea()
                 }
             }
             #if os(iOS)
-            .contentShape(CmsBelowLine(cut: leadingBack == nil && trailingClose == nil ? nil : max(0, bandHeight - style.overlap)))
+            .contentShape(CmsBelowLine(cut: hasOwnBar ? max(0, under ? bandHeight - style.overlap : staying - safeTop) : nil))
             #endif
             .scrollContentBackground(.hidden)
             .environment(\.cmsScrollsOver, under ? 0 : max(0, bandHeight - style.overlap - listTopMargin))
@@ -985,10 +1073,13 @@ struct CmsMastheadChrome: ViewModifier {
             .background(alignment: .top) {
                 GeometryReader { geometry in
                     VStack(spacing: 0) {
-                        CmsMastheadBand(style: style, theme: theme, title: title, subtitle: subtitle,
-                                        topInset: geometry.safeAreaInsets.top, extraBottom: style.overlap,
-                                        sharesNavigationRow: true, trailingInset: trailingInset)
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height - geometry.safeAreaInsets.top }) { bandHeight = $0 }
+                        ZStack(alignment: .top) {
+                            if scrollsAway {
+                                band(.rest, topInset: geometry.safeAreaInsets.top).modifier(CmsFollowScroll(tracker: scroll, by: -1))
+                            }
+                            band(scrollsAway ? .row : .whole, topInset: geometry.safeAreaInsets.top) { row = $0 }
+                                .clipShape(CmsAboveLine(cut: scrollsAway ? staying : nil))
+                        }
                         Spacer(minLength: 0)
                     }
                     .ignoresSafeArea(edges: .top)

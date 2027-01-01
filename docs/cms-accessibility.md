@@ -14,7 +14,8 @@ above the default, so look at both.
   "Projecte" over "d", no "£1,874." over "84" (`CmsWholeWords`). Figures that follow one another ("56h 00m") share a line. They shrink
   to the width they have, never to a height: to 60%, or back to their size at the default setting where that is further. It covers
   text nodes with no `minScale` of their own and, from engine 0.10.35, those whose `lines` are enough for them ("Certificates" under a
-  picture, with two lines to it, was "Certificate" over "s"), a card's figures and totals, and a form's heading. A paragraph, a long run
+  picture, with two lines to it, was "Certificate" over "s"), a card's figures and totals, a form's heading and, from engine 0.10.37,
+  its Save button, beside a Cancel that keeps its own width ("Connec" over "t"). A paragraph, a long run
   with no space in it (an address, a code) and a script whose words have no spaces wrap as they always have. Ripul's own screens (the
   host theme) lay theirs out themselves.
 - **A paragraph has all the lines it needs** wherever there is room for them (from engine 0.10.15, `CmsContentColumnLayout`). A row offers
@@ -26,11 +27,15 @@ above the default, so look at both.
   the height it had asked for, and its stacks shared that out in the same way: a home page of cards cut one off at its top and lost the
   end of the one above it. The page takes its own height there now (`CmsPinnedLayers`),
   and a stack of cards gives each card its own (`CmsContentColumnLayout`).
-- **What stands side by side goes one under another at the accessibility sizes**: a card's figures, totals and buttons, a
-  breakdown's label over its amounts, a section's heading over its button, two dates or times in a form's row, a choice's name over
-  what stands at the row's end, a form's heading over its chip.
+- **What stands side by side goes one under another at the accessibility sizes**: a card's figures, totals and buttons (its `equal` ones
+  too, from engine 0.10.37), a breakdown's label over its amounts, a section's heading over its button, two dates or times in a form's
+  row, a choice's name over what stands at the row's end, a form's heading over its chip.
 - **A choice's name takes a second line** from the first size above the default.
-- **A pinned masthead scrolls away** when it would leave too little of the page under it.
+- **A masthead scrolls away with the page** when it would leave too little of it, all but its row with Back
+  ([A header too tall to stay](cms-masthead.md#a-header-too-tall-to-stay)). A tab's own page has done so from the start; the page a tab
+  opens and a form do from engine 0.10.37, where the page had gone over the header's words.
+- **A numbered card's circle is as large as its number**, and what stands at the end of its heading goes under it at the accessibility
+  sizes (from engine 0.10.37).
 - **A `buttonMenu`'s rows stop growing** at the largest ordinary size, since the menu has to fit the screen whole.
 
 ### What a site sets
@@ -58,7 +63,6 @@ The app follows at once. On a phone: Control Centre → Text Size, which can als
   taking another line, and is cut after that.
 - The month's grid keeps its day numbers small, as iOS's own Calendar does. A day's details follow the text size.
 - The web has no text-size setting to follow: a browser's own zoom does this work.
-- A card's `equal` buttons stay side by side here, and one of three words is cut short at the largest sizes. Android stacks them.
 
 ### Android
 
@@ -66,7 +70,10 @@ The same rules since 31 December 2026 (`CmsWholeWords.kt`, and `cmsReadsLarge` f
 words whole in text nodes, a card's figures, totals and buttons, a breakdown, a form's heading and the calendar's weekday names; a card's
 figures and buttons, a breakdown and a choice's row stacked; a tall pinned block let go (`CmsPinnedLayers`), when the clock takes the
 page's own colours; a floating button's menu held at 1.35. A tab's name grows to 1.3 and gives way before it is cut, since Material's
-bar scales it where iOS's doesn't. `adb shell settings put system font_scale 2.0` is the largest there is.
+bar scales it where iOS's doesn't. An icon in a line of words grows with them (`Dp.withWords()`), as one sized by a text style does here. A
+calendar's days grow to 1.15 and no further. A text with a `height` of its own is as tall as its words need: here one that is taller than
+that is cut to "…". And no word is broken in a text with more words than it has `lines` for, which is only cut at its end: here
+"Contracts – 2026" under a folder is "Contr" over "acts". `adb shell settings put system font_scale 2.0` is the largest there is.
 
 ## VoiceOver
 

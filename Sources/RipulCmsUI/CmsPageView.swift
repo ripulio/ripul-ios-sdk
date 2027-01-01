@@ -1178,25 +1178,51 @@ private struct CmsFixedPageBand: ViewModifier {
     @State private var bandHeight: CGFloat = 0
     @State private var viewport: CGFloat = 0
     @State private var sides = EdgeInsets()
+    /// Where the row with Back in it ends, from the top of the screen, when that row is the header's own and not the system's bar.
+    @State private var row: CGFloat = 0
+    @State private var isAway = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    #if os(iOS)
+    @Environment(\.cmsLeadingBack) private var leadingBack
+    #endif
+
+    /// What of the header is never covered nor scrolled away: Back.
+    private var staying: CGFloat {
+        #if os(iOS)
+        leadingBack == nil ? top : max(top, row)
+        #else
+        top
+        #endif
+    }
 
     func body(content: Content) -> some View {
         if let block {
             let overlap = CGFloat(block.frame?.overlap ?? 0)
-            // A band too tall for the screen, as with very large text, isn't kept: what scrolls goes over it.
-            let kept = block.frame?.pinUnder != nil
-                && (viewport == 0 || CmsPinnedGeometry.canKeep(bandHeight - overlap, viewport: viewport))
-            let cut = kept ? max(top, bandHeight - overlap) : top
+            // A band too tall for the screen, as with very large text, isn't kept: it scrolls away with the page, all but its row with
+            // Back. The page went over it until 31 December 2026, headings over its words, and took what was pressed there: Back did
+            // nothing in a tall header on a small iPhone (B202).
+            let isUnder = block.frame?.pinUnder != nil
+            let kept = isUnder && (viewport == 0 || CmsPinnedGeometry.canKeep(header: bandHeight - overlap, viewport: viewport,
+                                                                              largeText: typeSize.isAccessibilitySize, isAway: isAway))
+            let scrollsAway = isUnder && !kept
+            let cut = kept ? max(top, bandHeight - overlap) : staying
+            // What the list gives back of a header's height, for one drawn in it as for the place of one that isn't.
+            let givenBack = top + margin + overlap + gap
             let boundary = CmsBelowLine(cut: cut, radius: kept && block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16, sides: sides)
             content
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
                 .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { sides = $0 }
                 .environment(\.cmsPinnedHeight, place)
                 .environment(\.cmsJoinedBand, next.map { CmsJoinedBand(blockId: $0, heights: joined) })
+                .environment(\.cmsHeaderPart, scrollsAway ? .rest : .whole)
                 .mask { boundary.ignoresSafeArea() }
                 .contentShape(CmsBelowLine(cut: max(0, cut - top)))
+                .onReceive(place.$value) { if scrollsAway, let height = $0.map({ $0 + givenBack }), height != bandHeight { bandHeight = height } }
+                .onChange(of: scrollsAway, initial: true) { isAway = $1 }
                 .background(alignment: .top) {
                     Group {
-                        CmsMastheadBlockView(block: block, goesOn: next == nil ? nil : joined)
+                        CmsMastheadBlockView(block: block, goesOn: next == nil ? nil : joined, height: bandHeight, rowEnds: { row = $0 })
+                            .environment(\.cmsHeaderPart, scrollsAway ? .row : .whole)
                             .modifier(CmsBlockPlaceModifier(blockId: block.id))
                             .environment(\.cmsBleed, .underStatusBar(top))
                             .environment(\.cmsOverlap, overlap)
@@ -1204,10 +1230,12 @@ private struct CmsFixedPageBand: ViewModifier {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured in
                                 bandHeight = measured
                                 joined.above = measured - overlap
+                                guard !scrollsAway else { return }
                                 // Less than nothing where the header ends in the room kept clear at the top, as beside the clock on
                                 // an iPhone Duo held open: what follows starts that much higher.
-                                place.value = measured - top - margin - overlap - gap
+                                place.value = measured - givenBack
                             }
+                            .clipShape(CmsAboveLine(cut: scrollsAway ? cut : nil))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea(edges: .top)

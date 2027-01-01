@@ -688,6 +688,7 @@ struct CmsCardFace: View {
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.cmsOverlap) private var cardOverlap
     @Environment(\.cmsCardBareSurface) private var bareSurface
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The host actions this app handles; a part naming another is left out.
     @Environment(\.cmsCardSheets) private var cardSheets
@@ -1149,7 +1150,7 @@ struct CmsCardFace: View {
                         }
                         else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol).frame(height: style.number("buttons", "size")) }
                         Text(b.label)
-                            .lineLimit(equalWidth ? 1 : nil)
+                            .lineLimit(equalWidth && !typeSize.isAccessibilitySize ? 1 : nil)
                             .minimumScaleFactor(equalWidth ? 0.8 : 1)
                     }
                     .frame(maxWidth: (fullWidth || equalWidth) ? .infinity : nil,
@@ -1162,7 +1163,7 @@ struct CmsCardFace: View {
         }
         return Group {
             if equalWidth {
-                HStack(spacing: style.number("buttons", "gap")) {
+                CmsSideBySide(spacing: style.number("buttons", "gap")) {
                     ForEach(buttons.indices, id: \.self) { i in
                         buildButton(buttons[i]).modifier(CmsPieceMark("button.\(from + i)"))
                     }

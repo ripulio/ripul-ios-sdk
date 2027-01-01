@@ -17,6 +17,18 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
 - **The band** fills with a palette role or the theme's brand gradient (`runtime.theme.gradient`). Its title is `.system(size:weight:)` at the style's size, two lines at most, shrinking to fit.
 - **One gradient with the block under it** (SDK 0.10.34): a header in the gradient, and a calendar right under it that bleeds and has `surface.gradient`, are one sweep from the top of the screen to the calendar's foot. `CmsPageBody.goesOn` names the block, and `CmsFixedPageBand` keeps the two heights (`CmsJoinedHeights`), which only the two fills observe: `CmsMastheadFill` draws the header's part and `CmsGradientGround` the rest. Once the page is scrolled the calendar's part goes up with it, so the two no longer meet exactly; at rest they do. A block that isn't shown, or has no gradient, never says how tall it is, and the header keeps its own.
 
+### A header too tall to stay
+
+A page's header stays where it is for as long as the page has 220 points under it (`CmsPinnedGeometry.canKeep(header:)`, from SDK 0.10.37). At the accessibility text sizes, where one row is as tall as three, it also has to take no more than 52% of the screen. One that can't stay **scrolls away with the page**, as an ordinary first block does, all but its row with Back.
+
+- **Drawn twice** (`CmsFixedPageBand`, `CmsHeaderPart`): in the page, at its own place in the list, and fixed at the top, where only the row that stays and the fill behind it are drawn, cut off under that row (`CmsAboveLine`). At rest the two make the one picture. What the header holds can be pressed, a drag on it scrolls the page, and nothing is worked out per frame. The page's copy says how tall the header is, and one that has let go takes 12 points more than it needs to come back.
+- **What stays** is the row of the app's own arrow, with the title and its button, or the system's bar where Back is the system's (always so at the accessibility sizes), on the header's own fill, so the clock stays readable.
+- **VoiceOver** meets each thing once: the row on the fixed one, the rest on the page's.
+- **A page-form and a host's screen** do the same (`CmsMastheadChrome`). Their header is behind the list and not in it, so it is moved by what the list says it has scrolled, which it says from iOS 18; on iOS 17 the list goes over it.
+- **A header whose style is `over`** stays, and the page goes over it, but never over the app's own row of Back.
+
+Until 0.10.37 the page went over a pushed page's tall header: headings ran across its words, and it took what was pressed there, so Back did nothing. The Money Manager in WAC Next, whose header holds a large ring, did that on an iPhone 13 mini at the usual text size (B202, 31 December 2026).
+
 ## Title beside Back on iOS
 
 Set `masthead.titlePlacement` on a page or `action.form.titlePlacement` on a form to `"navigationBar"` to place the title and subtitle alongside Back on a pushed screen. The band still supplies the colour and overlap. The system bar owns the buttons and the stack. A pushed form passes the placement to its steps and choice pages. Root pages, embedded pages and accessibility text sizes keep the full band. Sheets and forms with `masthead: false` retain their own controls.
@@ -42,6 +54,8 @@ An iOS host can supply its own arrow with `.cmsBackArrow(Image("BackArrow"))` on
 To let people choose, put a `deviceSetting` block in Settings with `setting` set to `backButtonStyle`. Its optional `label`, `nativeLabel` and `arrowLabel` name the control and its two choices. The control appears only when the host supplies artwork.
 
 **Where the app's own arrow stands.** With the title beside it, the system's bar is hidden and the row is the site's: the style's `padding` under the status bar, a row of 44, the `padding` again, then the cut-in. So on an iPhone 16 the title is at 100 points and the band ends at 170, as in WAC's own app. An iPhone Duo held open keeps a strip of 82 points clear for the camera and the clock in its corner, and iOS puts its own bar in that strip, beside them. So does this row, from SDK 0.10.28 (`CmsMastheadBand.ownRow`, `cmsTopChrome`): the header is 118 points there and was 199. `CmsAppView` reads the corner once for all its pages (`WindowTopChrome`, in `RipulUI`), and a long title stops short of the clock.
+
+**The mark for no signal** stands at the end of that row from SDK 0.10.37 (`CmsOfflineStatusButton`: no signal, or changes still to be sent). The system's bar has it, and that bar is hidden behind the app's own arrow, so until then a site with its own arrow never showed it on the pages it opens.
 
 **Close, on one of several to go through** (`review.queueColumn`, from SDK 0.10.31) stands at the other end of that row, a bare cross as far from the side as the arrow is, and the title starts at the style's `padding`: there is nothing to go back to. With the system's own Back, or at the accessibility text sizes, it is a button of the system's bar.
 
