@@ -933,6 +933,15 @@ public struct CmsPortalTheme {
         bodyFace?.font(exactly: size, weight: weight) ?? .system(size: size, weight: weight)
     }
 
+    /// How much of a line's height over the letters' feet its capitals are, in the font a name asks for or the site's own (`CmsLettersOnly`).
+    func capitals(of named: CmsLettering?, weight: Font.Weight) -> CGFloat {
+        #if canImport(UIKit)
+        let font = (face(of: named) ?? bodyFace).flatMap { UIFont(name: $0.name(weight), size: 100) } ?? .systemFont(ofSize: 100)
+        if font.ascender > 0 { return font.capHeight / font.ascender }
+        #endif
+        return 0.73
+    }
+
     #if os(iOS)
     /// The site's family for a UIKit control, or nil when the site names none.
     func uiFont(size: CGFloat, weight: Font.Weight) -> UIFont? {
@@ -1272,6 +1281,8 @@ struct CmsSiteColorScheme: ViewModifier {
         content.modifier(CmsHeldColorScheme(scheme: held, ownsWindow: ownsWindow && phone == nil))
             .environment(\.cmsBadgeInk, runtime.theme.part(.badgeIcon))
             .environment(\.cmsBadgeScale, runtime.theme.badgeScale)
+            // A site asks in the system's own ink. Ripul's own screens ask as the rest of the app does.
+            .environment(\.ripulAlertTint, runtime.themeSource == .host ? nil : .primary)
             .onChange(of: held, initial: true) { _, held in phone?.wear(held) }
     }
 }

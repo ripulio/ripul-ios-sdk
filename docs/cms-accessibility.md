@@ -42,7 +42,7 @@ above the default, so look at both.
 
 | Property | On | What it does |
 |---|---|---|
-| `stackAtLargeText` | `row` | Its children go one under another at the accessibility sizes. A `width` in points on a `stack`, `row` or `text` is dropped then, because it was a column's. A picture keeps its own. So does a box (a `background` or `border`) with no `padding` at its sides, whose width is all the room its words have: give a button side padding and it grows with them |
+| `stackAtLargeText` | `row` | Its children go one under another at the accessibility sizes. A `width` in points on a `stack`, `row` or `text` is dropped then, because it was a column's. A picture keeps its own. So does a box (a `background` or `border`) with no `padding` at its sides, whose width is all the room its words have: give a button side padding and it grows with them. A row with a `minHeight`, which is a card's whole row, has the same room on every side then, the most of its `padding` at any (from engine 0.10.44) |
 | `lines` with `minScale` | `text` | Held to that many lines, and drawn as small as `minScale` (0.5 to 1) to fit them. Before engine 0.10.0 such text also shrank when its stack was a point too short, at every text size, so look at it on the oldest app the site still serves |
 
 A row with a name and an amount in it needs `stackAtLargeText` unless the name may wrap beside the amount.

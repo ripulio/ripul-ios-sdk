@@ -322,6 +322,8 @@ final class CmsParityFeaturesTests: XCTestCase {
         XCTAssertTrue(merged.animateHeight)
         XCTAssertTrue(merged.stopPerCard)
         XCTAssertEqual(merged.initialColumn, "is_current")
+        XCTAssertFalse(merged.hasSmallDots)
+        XCTAssertTrue(CmsCardsProps.Carousel(["loop": .bool(true)], fallback: .init(["dots": .string("small")])).hasSmallDots)
 
         // fromColumn expands a nested array-of-objects column from a summary row into cards, and initialCardID picks the truthy middle row.
         let rowsSpec = CmsCardsProps([

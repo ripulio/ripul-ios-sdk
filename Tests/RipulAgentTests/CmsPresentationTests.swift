@@ -221,6 +221,19 @@ final class CmsPresentationTests: XCTestCase {
         XCTAssertNil(try question(#"{"slug":"a","confirmTitle":"Sure?","confirmMessage":""}"#))
     }
 
+    /// A question with no title of its own is the alert's heading, and what follows it stands under that. It was headed "Confirm".
+    func testAQuestionHeadsItsOwnAlert() {
+        func said(_ message: String, title: String? = nil) -> [String?] {
+            let asks = CmsQuestion(title: title, message: message, label: "Delete")
+            return [asks.heading, asks.detail]
+        }
+        XCTAssertEqual(said("Delete this invoice? It can’t be brought back."), ["Delete this invoice?", "It can’t be brought back."])
+        XCTAssertEqual(said("Are you sure you want to delete this?"), ["Are you sure you want to delete this?", nil])
+        XCTAssertEqual(said("Delete “Who?” for good? It goes today."), ["Delete “Who?” for good?", "It goes today."])
+        XCTAssertEqual(said("It goes for every date to come."), ["Delete", "It goes for every date to come."])
+        XCTAssertEqual(said("Sure? It goes.", title: "Delete this?"), ["Delete this?", "Sure? It goes."])
+    }
+
     /// `open: { page, query, params }`: the row that was pressed goes with it, and from a card with none the params are the record.
     @MainActor
     func testAPageIsOpenedWithItsRecord() throws {

@@ -518,6 +518,16 @@ struct CmsRichListSpec: Equatable {
     var grouping: Grouping?
     var interactions: Interactions?
 
+    /// What a section's heading can be pressed in, with the room over it.
+    static let headingHeight: CGFloat = 44
+
+    /// How far a section's heading in a site's list goes up into the gap over it, which is then part of what is pressed and not room
+    /// besides. Its words, at the foot of it, are never nearer what is over them than the list's own gap.
+    func headingLift(_ entry: CmsRichListEntry, theme: CmsPortalTheme) -> CGFloat {
+        guard fold?.style == "section", !theme.isHostTheme, CmsRichListRow.string(entry.row, grouping?.rowKindColumn) == "fold" else { return 0 }
+        return min(rowGap, Self.headingHeight - 20)
+    }
+
     /// Where a row of a card with two sides keeps the one it doesn't show, for a form opened from it to turn to (`CmsRecordFormRequest.turned`).
     static let otherSide = "__other_side"
 
@@ -857,7 +867,8 @@ struct CmsRichListBlockView: View {
                         runner.perform(swipeAction, row: row, query: querySlug, runtime: runtime, openURL: { openURL($0) })
                     }
                 }
-            }
+            },
+            atWork: runner.atWork
         )
         .equatable()
         .task(id: querySlug) {
@@ -1027,11 +1038,13 @@ private struct CmsRichListBody: View, Equatable {
     let localBulkProgress: String?
     let perform: (CmsCardAction, String, Bool, [String: CmsJSON]) -> Void
     let swipeBuilder: (([String: CmsJSON]) -> GlassSwipeSet)?
+    let atWork: CmsRowAtWork
 
     @StateObject private var swipeCoordinator = CmsSwipeCoordinator()
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.cmsViewportWidth) private var viewportWidth
     @Environment(\.cmsHostRefreshAction) private var hostRefreshAction
     @Environment(\.cmsScrollPerfPath) private var scrollPerfPath
     #if os(iOS)
@@ -1321,13 +1334,17 @@ private struct CmsRichListBody: View, Equatable {
         )
     }
 
-    private var cardCornerRadius: CGFloat {
-        if let layout = spec.rowLayout?.objectValue,
-           let token = layout.string("radius"),
-           let radius = CmsPrimitives.radii[token], radius > 0, radius < 999 {
-            return CGFloat(radius)
-        }
-        return 12
+    private var cardCornerRadius: CGFloat { rowCard?.radius ?? 12 }
+
+    /// A heading over a site's cards starts where their edge looks to, which is in from a round corner. An app's own list keeps its app's look.
+    private var headingInset: CGFloat { theme.isHostTheme ? 0 : ((rowCard?.radius ?? 0) * 0.4).rounded() }
+
+    /// A site's row's own box on this screen, when it has corners: how round they are, and whether it is paper.
+    private var rowCard: (radius: CGFloat, isPaper: Bool)? {
+        guard let written = spec.rowLayout?.objectValue else { return nil }
+        let layout = CmsPrimitives.sized(written, for: viewportWidth)
+        guard let radius = layout.string("radius").flatMap({ CmsPrimitives.radii[$0] }), radius > 0, radius < 999 else { return nil }
+        return (radius, layout.string("background") == "paper")
     }
 
     #if os(iOS)
@@ -1609,10 +1626,8 @@ private struct CmsRichListBody: View, Equatable {
         #if canImport(UIKit)
         .background {
             // A site's own cards on paper stand off the page. An app's own list keeps its app's look.
-            if !isFold, !theme.isHostTheme, effectiveSurface == "cards", let layout = spec.rowLayout?.objectValue,
-               layout.string("background") == "paper", let token = layout.string("radius"),
-               let radius = CmsPrimitives.radii[token], radius > 0, radius < 999 {
-                CmsCardElevation(radius: CGFloat(radius), look: cardShadow).allowsHitTesting(false)
+            if !isFold, !theme.isHostTheme, effectiveSurface == "cards", let card = rowCard, card.isPaper {
+                CmsCardElevation(radius: card.radius, look: cardShadow).allowsHitTesting(false)
             }
         }
         #endif
@@ -1626,7 +1641,7 @@ private struct CmsRichListBody: View, Equatable {
                     font: theme.font(.caption, weight: .semibold),
                     coordinator: swipeCoordinator
                 ) {
-                    tappedRow
+                    tappedRow.modifier(CmsRowAtWorkLook(atWork: atWork, key: CmsSwipeRowKey.of(entry.row)))
                 }
             } else {
                 tappedRow
@@ -1713,12 +1728,14 @@ private struct CmsRichListBody: View, Equatable {
                     VStack(spacing: spec.rowGap) {
                         ForEach(entries) { entry in
                             cardsRowCell(entry: entry, hasRowTap: hasRowTap)
+                                .padding(.top, entry.id == entries.first?.id ? 0 : -spec.headingLift(entry, theme: theme))
                         }
                     }
                 } else {
                     LazyVStack(spacing: spec.rowGap) {
                         ForEach(entries) { entry in
                             cardsRowCell(entry: entry, hasRowTap: hasRowTap)
+                                .padding(.top, entry.id == entries.first?.id ? 0 : -spec.headingLift(entry, theme: theme))
                         }
                     }
                 }
@@ -2245,7 +2262,8 @@ private struct CmsRichListBody: View, Equatable {
                 row: entry.row,
                 foldSpec: spec.fold,
                 titleColumn: spec.title.textColumn,
-                theme: theme
+                theme: theme,
+                inset: headingInset
             ) {
                 if let foldTap = spec.interactions?.foldTap {
                     motion.arm(entry.id)
@@ -2303,7 +2321,8 @@ private struct CmsRichListBody: View, Equatable {
                 row: entry.row,
                 foldSpec: spec.fold,
                 titleColumn: spec.title.textColumn,
-                theme: theme
+                theme: theme,
+                inset: headingInset
             ) {
                 if let foldTap = spec.interactions?.foldTap {
                     motion.arm(entry.id)
@@ -2739,6 +2758,8 @@ private struct CmsRichListFoldRow: View {
     let foldSpec: CmsRichListSpec.Fold?
     let titleColumn: String
     let theme: CmsPortalTheme
+    /// How far in from the rows' edges a section's heading stands, and its arrow.
+    var inset: CGFloat = 0
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2767,7 +2788,7 @@ private struct CmsRichListFoldRow: View {
                     }
                 }
                 .font(words(.regular, section: section))
-                .modifier(FoldRowFrame(section: section, theme: theme))
+                .modifier(FoldRowFrame(section: section, theme: theme, inset: inset))
             } else {
                 Label { Text(labelText) } icon: { glyph(icon) }
                     .font(words(.medium, section: false))
@@ -2786,14 +2807,16 @@ private struct CmsRichListFoldRow: View {
     private struct FoldRowFrame: ViewModifier {
         let section: Bool
         let theme: CmsPortalTheme
+        var inset: CGFloat = 0
 
         func body(content: Content) -> some View {
             content
                 .foregroundStyle(theme.textSecondary)
-                .padding(.leading, section ? 0 : 6)
+                .padding(.leading, section ? inset : 6)
+                .padding(.trailing, section ? inset : 0)
                 .padding(.bottom, section ? 0 : 2)
                 // A section's heading stands on its own rows, with the room over it, and can be pressed in all of it.
-                .frame(maxWidth: .infinity, minHeight: section ? 44 : nil, alignment: .bottomLeading)
+                .frame(maxWidth: .infinity, minHeight: section ? CmsRichListSpec.headingHeight : nil, alignment: .bottomLeading)
                 .contentShape(Rectangle())
         }
     }

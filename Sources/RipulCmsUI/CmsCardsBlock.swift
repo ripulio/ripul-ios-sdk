@@ -132,14 +132,14 @@ struct CmsCardsBlockView: View {
             loadQueries(props)
             if !coordinated { closed = CmsCardsClosedStore.closed(cmsId: runtime.cmsId, blockId: blockKey) }
         }
-        .ripulAlert(confirm?.title ?? "Confirm", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
+        .ripulAlert(confirm?.heading ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button(confirm?.cancel ?? "Cancel", role: .cancel) {}
             Button(confirm?.label ?? "Run", role: confirm?.destructive == true ? .destructive : nil) {
                 guard let c = confirm else { return }
                 if let host = c.host { runHost(host, params: c.params, card: c.card) } else { execute(c.slug, params: c.params, card: c.card, pending: c.pending) }
             }
         } message: {
-            Text(confirm?.message ?? "")
+            if let detail = confirm?.detail { Text(detail) }
         }
         .cmsSheet(isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })) {
             if let ask = asking {
@@ -448,7 +448,7 @@ struct CmsCardsBlockView: View {
 
     // MARK: Actions
 
-    private struct Confirm {
+    private struct Confirm: CmsAsks {
         var slug: String
         var params: [String: CmsJSON]
         var card: CmsCardInstance
@@ -544,7 +544,7 @@ struct CmsCardsBlockView: View {
             }
         case .openHost(let name, let params, let asks):
             if let asks, !held {
-                confirm = Confirm(slug: "", params: params, card: card, title: asks.title ?? label, label: asks.label ?? label,
+                confirm = Confirm(slug: "", params: params, card: card, title: asks.title, label: asks.label ?? label,
                                   message: asks.message, destructive: true, host: name)
             } else {
                 runHost(name, params: params, card: card)
@@ -1425,7 +1425,7 @@ struct CmsPagedCarousel<Page: View>: View {
                     if ids.count > 1 && options.indicator != "none" {
                         ZStack {
                             if options.indicator != "count" {
-                                CmsPageDots(count: ids.count, current: displayIndex, style: style) { i in
+                                CmsPageDots(count: ids.count, current: displayIndex, style: style, isSmall: options.hasSmallDots) { i in
                                     withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[i] }
                                 }
                                 .fixedSize()
@@ -1442,7 +1442,9 @@ struct CmsPagedCarousel<Page: View>: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.bottom, 10)
+                        // The system's dots have room of their own over them and under them.
+                        .padding(.top, options.hasSmallDots ? 4 : 0)
+                        .padding(.bottom, options.hasSmallDots ? 18 : 10)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("Card \(displayIndex + 1) of \(ids.count)")
                     }
@@ -1463,7 +1465,7 @@ struct CmsPagedCarousel<Page: View>: View {
                     if ids.count > 1 && options.indicator != "none" {
                         HStack(spacing: 8) {
                             if options.indicator != "count" {
-                                CmsPageDots(count: ids.count, current: displayIndex, style: style) { i in
+                                CmsPageDots(count: ids.count, current: displayIndex, style: style, isSmall: options.hasSmallDots) { i in
                                     withAnimation(shouldAnimateHeight ? .easeInOut(duration: 0.28) : nil) { current = ids[i] }
                                 }
                                 .fixedSize()
@@ -1569,23 +1571,31 @@ struct CmsPageDots: View {
     let count: Int
     let current: Int
     let style: CmsResolvedCardStyle
+    /// Six points across and as far apart, in place of the system's.
+    var isSmall = false
     let select: (Int) -> Void
 
     var body: some View {
         #if canImport(UIKit)
-        CmsPageControl(count: count, current: current,
-                       dot: UIColor(style.color("carousel", "dot")),
-                       active: UIColor(style.color("carousel", "dotActive")),
-                       select: select)
+        if isSmall { dots(6) } else {
+            CmsPageControl(count: count, current: current,
+                           dot: UIColor(style.color("carousel", "dot")),
+                           active: UIColor(style.color("carousel", "dotActive")),
+                           select: select)
+        }
         #else
+        dots(isSmall ? 6 : 7)
+        #endif
+    }
+
+    private func dots(_ size: CGFloat) -> some View {
         HStack(spacing: 6) {
             ForEach(0..<count, id: \.self) { i in
                 Circle()
                     .fill(i == current ? style.color("carousel", "dotActive") : style.color("carousel", "dot"))
-                    .frame(width: 7, height: 7)
+                    .frame(width: size, height: size)
             }
         }
-        #endif
     }
 }
 

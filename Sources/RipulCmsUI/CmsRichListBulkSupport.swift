@@ -465,13 +465,13 @@ struct CmsFloatingButtonVisibilityGate<Content: View>: View {
 /// bulk action confirmation/execution, and offline-queued single-row swipe discard.
 @MainActor
 final class CmsRichListLocalBulkState: ObservableObject {
-    struct PendingConfirm: Identifiable {
+    struct PendingConfirm: Identifiable, CmsAsks {
         let id = UUID()
         let action: CmsRichListBatchActionSpec
         let entries: [(id: String, row: [String: CmsJSON])]
-        let title: String
+        var title: String? { nil }
         let message: String
-        let confirmLabel: String
+        let label: String
         let destructive: Bool
         let querySlug: String
         let runtime: CmsRuntime
@@ -676,9 +676,8 @@ final class CmsRichListLocalBulkState: ObservableObject {
             pendingConfirm = PendingConfirm(
                 action: action,
                 entries: entries,
-                title: confirmLabel,
                 message: message,
-                confirmLabel: confirmLabel,
+                label: confirmLabel,
                 destructive: destructive,
                 querySlug: querySlug,
                 runtime: runtime
@@ -780,7 +779,7 @@ struct CmsRichListBulkAlertModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .ripulAlert(
-                bulk.pendingConfirm?.title ?? "Confirm",
+                bulk.pendingConfirm?.heading ?? "",
                 isPresented: Binding(
                     get: { bulk.pendingConfirm != nil },
                     set: { if !$0 { bulk.pendingConfirm = nil } }
@@ -788,11 +787,11 @@ struct CmsRichListBulkAlertModifier: ViewModifier {
                 presenting: bulk.pendingConfirm
             ) { confirm in
                 Button("Cancel", role: .cancel) { bulk.pendingConfirm = nil }
-                Button(confirm.confirmLabel, role: confirm.destructive ? .destructive : nil) {
+                Button(confirm.label, role: confirm.destructive ? .destructive : nil) {
                     bulk.runConfirmed(blockId: blockId, stateRow: stateRow)
                 }
             } message: { confirm in
-                Text(confirm.message)
+                if let detail = confirm.detail { Text(detail) }
             }
             .ripulAlert(
                 bulk.pendingOfflineDiscard?.label ?? "Delete",
@@ -914,6 +913,56 @@ final class CmsSwipeCoordinator: ObservableObject {
     }
 }
 
+/// A row whose swipe is being carried out: paler, until the page shows what it did.
+struct CmsRowAtWorkLook: ViewModifier {
+    @ObservedObject var atWork: CmsRowAtWork
+    let key: String
+
+    func body(content: Content) -> some View {
+        content.opacity(atWork.key == key ? 0.45 : 1)
+    }
+}
+
+/// A button a swipe shows. With words alone it is as iOS 26 has its own: the system's small letters on a round-cornered box no wider than
+/// they need. With a symbol over them it is the card's own shape, in the site's letters.
+struct CmsSwipeButton: View {
+    let action: GlassSwipeAction
+    let cornerRadius: CGFloat
+    let font: Font
+
+    /// As iOS's own are.
+    private static let (least, corner): (CGFloat, CGFloat) = (62, 16)
+    private static let pictured: CGFloat = 78
+
+    static func width(of action: GlassSwipeAction) -> CGFloat {
+        guard action.systemImage == nil else { return pictured }
+        #if canImport(UIKit)
+        let words = (action.label as NSString).size(withAttributes: [.font: UIFont.preferredFont(forTextStyle: .footnote)]).width
+        #else
+        let words = CGFloat(action.label.count) * 7
+        #endif
+        return max(least, (words + 24).rounded(.up))
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: action.systemImage == nil ? max(cornerRadius, Self.corner) : cornerRadius, style: .continuous)
+        VStack(spacing: 4) {
+            if let icon = action.systemImage {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            Text(action.label)
+                .font(action.systemImage == nil ? .footnote : font) // theme-exempt: iOS's own swipe button, in the system's letters
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .frame(width: Self.width(of: action))
+        .frame(maxHeight: .infinity)
+        .background(action.tint, in: shape)
+        .contentShape(shape)
+    }
+}
+
 /// Wraps a `surface: "cards"` row inside a page-scrolling list (`LazyVStack` or
 /// `CmsRichListVirtualHost`) with smooth horizontal swipe-to-reveal action buttons
 /// without interfering with vertical scroll or triggering offscreen rounded clips.
@@ -930,20 +979,15 @@ struct CmsSwipeRevealRow<Content: View>: View {
     @State private var offset: CGFloat = 0
     @State private var dragStartOffset: CGFloat = 0
 
-    private var buttonWidth: CGFloat { 78 }
-    private var buttonGap: CGFloat { 6 }
-    private var edgeGap: CGFloat { 8 }
+    private var hasSymbols: Bool { swipeSet.all.contains { $0.systemImage != nil } }
+    private var buttonGap: CGFloat { hasSymbols ? 6 : 10 }
+    private var edgeGap: CGFloat { hasSymbols ? 8 : 12 }
+    private var trailingWidth: CGFloat { width(of: swipeSet.trailing) }
+    private var leadingWidth: CGFloat { width(of: swipeSet.leading) }
 
-    private var trailingWidth: CGFloat {
-        let count = swipeSet.trailing.count
-        guard count > 0 else { return 0 }
-        return CGFloat(count) * buttonWidth + CGFloat(max(0, count - 1)) * buttonGap + edgeGap
-    }
-
-    private var leadingWidth: CGFloat {
-        let count = swipeSet.leading.count
-        guard count > 0 else { return 0 }
-        return CGFloat(count) * buttonWidth + CGFloat(max(0, count - 1)) * buttonGap + edgeGap
+    private func width(of actions: [GlassSwipeAction]) -> CGFloat {
+        guard !actions.isEmpty else { return 0 }
+        return actions.reduce(0) { $0 + CmsSwipeButton.width(of: $1) } + CGFloat(actions.count - 1) * buttonGap + edgeGap
     }
 
     private var canSwipe: Bool {
@@ -1049,20 +1093,7 @@ struct CmsSwipeRevealRow<Content: View>: View {
                     closeAnimated()
                     btn.run()
                 } label: {
-                    VStack(spacing: 4) {
-                        if let icon = btn.systemImage {
-                            Image(systemName: icon)
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        Text(btn.label)
-                            .font(font)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: buttonWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(btn.tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    CmsSwipeButton(action: btn, cornerRadius: cornerRadius, font: font)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(btn.label)

@@ -77,7 +77,7 @@ struct CmsFloatingDateSet: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(tint)
+                .foregroundStyle(theme.part(.formValue) ?? tint)
                 .cmsInspectorID("Cms.recordForm.dateSet.done")
                 .padding(.bottom, 4)
             }

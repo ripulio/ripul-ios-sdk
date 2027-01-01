@@ -158,8 +158,8 @@ struct CmsBreakdownCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            (Text(item.label).font(font(.semibold)).foregroundColor(accent ?? .primary)
-             + Text(item.caption.map { " · " + $0 } ?? "").foregroundColor(.secondary))
+            (Text(item.label).font(font(.semibold)).foregroundColor(accent ?? theme.textPrimary)
+             + Text(item.caption.map { " · " + $0 } ?? "").foregroundColor(theme.textSecondary))
                 .accessibilityAddTraits(.isHeader)
             if let room {
                 // More than half a screen of them: the lines scroll, and what they come to stays in sight under them. Until 1 January 2027 a
@@ -173,6 +173,7 @@ struct CmsBreakdownCard: View {
         }
         .multilineTextAlignment(.leading)
         .font(font(.regular))
+        .foregroundStyle(theme.textPrimary)
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
         .frame(idealWidth: 358, maxWidth: 358)
@@ -232,7 +233,7 @@ struct CmsBreakdownCard: View {
 
     /// Under the names, and clear of the figures where rules run between them.
     @ViewBuilder private func noteRow(_ note: String) -> some View {
-        let words = Text(note).foregroundStyle(.secondary).font(theme.font(.footnote)).padding(.leading, indent).frame(maxWidth: .infinity, alignment: .leading)
+        let words = Text(note).foregroundStyle(theme.textSecondary).font(theme.font(.footnote)).padding(.leading, indent).frame(maxWidth: .infinity, alignment: .leading)
         if isRuled { GridRow { words } } else { words }
     }
 

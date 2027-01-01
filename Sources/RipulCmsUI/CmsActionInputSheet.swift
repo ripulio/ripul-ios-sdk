@@ -134,11 +134,11 @@ struct CmsActionInputSheet: View {
                     }
                 }
             }
-            .ripulAlert(question?.title ?? "Confirm", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            .ripulAlert(question?.heading ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
                 Button(question?.cancel ?? "Cancel", role: .cancel) {}
                 Button(question?.label ?? "Save", role: question?.destructive == true ? .destructive : nil) { if let params = pending { run(params) } }
             } message: {
-                Text(question?.message ?? "")
+                if let detail = question?.detail { Text(detail) }
             }
             .ripulAlert(
                 pendingConflict?.conflict.message ?? "Conflict",
@@ -336,7 +336,7 @@ struct CmsActionInputSheet: View {
             let dates = input.dayPickerDates()
             CmsDatePickerRow(input: input, form: nil, selection: binding.binding,
                              suggestion: dates.suggestion, lower: lower, upper: dates.latest,
-                             tint: runtime.theme.primary)
+                             tint: runtime.theme.primary).lettered(runtime.theme)
             if !input.isRequired, binding.wrappedValue != nil {
                 Button("Clear") { binding.wrappedValue = nil }
             }
@@ -352,7 +352,7 @@ struct CmsActionInputSheet: View {
             if input.isRequired || binding.wrappedValue != nil {
                 CmsDatePickerRow(label: input.isRequired ? label : "", selection: binding.unwrapped, lower: lower,
                                  dateOnly: components == [.date], style: style, tint: runtime.theme.primary,
-                                 timeOnly: components == [.hourAndMinute]) { carried.settle() }
+                                 timeOnly: components == [.hourAndMinute]) { carried.settle() }.lettered(runtime.theme)
             }
         } else if input.isRequired {
             datePicker(label, selection: binding.unwrapped, from: lower, components: components)

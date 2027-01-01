@@ -205,11 +205,9 @@ public struct CmsLettering: Hashable, Sendable {
     /// The screens a token has a size of its own for, narrowest first (`sizeBelow`: the size on one narrower than so many points, by that
     /// width). What no screen or no text can have is left out.
     static func narrow(_ token: CmsJSON) -> [(below: Double, size: Double)] {
-        (token.objectValue?["sizeBelow"]?.objectValue ?? [:]).compactMap { width, size in
-            guard width.range(of: "^[1-9][0-9]{2,3}$", options: .regularExpression) != nil, let below = Double(width),
-                  let size = size.doubleValue, sizes.contains(size) else { return nil }
-            return (below, size)
-        }.sorted { $0.below < $1.below }
+        CmsThemeTokens.below(token.objectValue?["sizeBelow"]).compactMap { below, said in
+            said.doubleValue.flatMap { sizes.contains($0) ? (below, $0) : nil }
+        }
     }
 
     /// A theme's meanings, or its parts, as a screen this wide has them: each with a size for one as narrow is that large. Nil where
@@ -236,6 +234,17 @@ public struct CmsLettering: Hashable, Sendable {
 
 /// The part of a site's theme that is names linked to names, and the way through them.
 public struct CmsThemeTokens: Equatable, Sendable {
+    /// What a `sizeBelow` says, by the screens it says it for, narrowest first: what is so on one narrower than that many points. A width
+    /// no screen has is left out. The web's `belowWidths`.
+    package static func below(_ sizeBelow: CmsJSON?) -> [(below: Double, said: CmsJSON)] {
+        (sizeBelow?.objectValue ?? [:]).compactMap { width, said in
+            let digits = Array(width.utf8)
+            guard digits.count == 3 || digits.count == 4, digits[0] != UInt8(ascii: "0"), digits.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+                  let below = Double(width) else { return nil }
+            return (below, said)
+        }.sorted { $0.below < $1.below }
+    }
+
     /// What a meaning or a part links to. `dark` unset is the light link.
     public struct Link: Equatable, Sendable {
         public var light: String?

@@ -636,6 +636,8 @@ struct CmsCardsProps: Equatable {
     struct Carousel: Equatable {
         /// `dots` | `count` | `both` | `none`.
         var indicator: String = "both"
+        /// Dots of six points close under the cards' words (`dots: "small"`), in place of the system's.
+        var hasSmallDots: Bool = false
         /// `card` | `tallest`.
         var height: String = "card"
         var peek: CGFloat = 0
@@ -666,6 +668,7 @@ struct CmsCardsProps: Equatable {
 
         init(_ o: [String: CmsJSON], fallback: Carousel = Carousel()) {
             indicator = o.string("indicator").flatMap { ["dots", "count", "both", "none"].contains($0) ? $0 : nil } ?? fallback.indicator
+            hasSmallDots = o.string("dots").map { $0 == "small" } ?? fallback.hasSmallDots
             height = o.string("height").flatMap { ["card", "tallest"].contains($0) ? $0 : nil } ?? fallback.height
             peek = o.double("peek").map { CGFloat($0) } ?? fallback.peek
             autoplayMs = o.double("autoplayMs").map { Int($0) } ?? fallback.autoplayMs

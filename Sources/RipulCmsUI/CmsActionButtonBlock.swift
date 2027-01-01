@@ -818,11 +818,11 @@ struct CmsActionButtonBlockView: View {
             primaryLabel: props.string("label") ?? "Add",
             run: runMenuItem))
         .modifier(CmsRecordFormPresenter(runtime: runtime, request: $rowForm))
-        .ripulAlert(question?.title ?? "Confirm", isPresented: $confirming) {
+        .ripulAlert(question?.heading ?? "", isPresented: $confirming) {
             Button(question?.cancel ?? "Cancel", role: .cancel) {}
             Button(question?.label ?? "Run", role: question?.destructive == true ? .destructive : nil) { execute() }
         } message: {
-            Text(question?.message ?? "")
+            if let detail = question?.detail { Text(detail) }
         }
         .cmsSheet(isPresented: $asking) {
             let def = runtime.mutationDefs[mutationSlug]

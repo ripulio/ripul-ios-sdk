@@ -31,7 +31,7 @@ struct CmsFilePicking: ViewModifier {
     func body(content: Content) -> some View {
         content
             .ripulConfirmationDialog(title ?? "Add attachment", isPresented: Binding(get: { choosing && asks && !shoots }, set: { choosing = $0 }),
-                                     titleVisibility: .hidden) {
+                                     titleVisibility: title == nil ? .hidden : .visible) {
                 if CmsCamera.isAvailable { Button("Take a photo") { camera = true } }
                 Button(forAnswer ? "Choose a photo" : "Upload a photo") { photos = true }
                 Button(pictures || forAnswer ? "Choose a file" : "Upload PDF") { files = true }

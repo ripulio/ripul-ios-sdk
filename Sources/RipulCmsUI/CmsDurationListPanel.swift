@@ -171,7 +171,7 @@ struct CmsDurationListPanel: View {
     var body: some View {
         // scroll-ok: covers the window while the list is open; nothing scrolls it
         GeometryReader { view in
-            let frame = Self.panelFrame(anchor: anchor, available: view.size, contentHeight: contentHeight ?? 268)
+            let frame = Self.panelFrame(anchor: anchor, available: view.size, contentHeight: contentHeight ?? 272)
             CmsPopoverPanel(source: anchor, frame: frame, radius: 26, options: spec.popover ?? .init(),
                             defaultStyle: .material, defaultAnimation: .none, measured: contentHeight != nil,
                             canDismiss: canDismiss, dismiss: { commit(rows, removed) }) { finish in
@@ -203,9 +203,10 @@ struct CmsDurationListPanel: View {
     private var tint: Color { theme.formValue(theme.accent) }
 
     private func panel(finish: @escaping () -> Void) -> some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 0) {
             HStack {
-                Text(input.displayLabel).font(theme.lettered(.formLabel, theme.font(.headline, weight: .semibold))).cmsFormLabel(theme)
+                // What the panel is for, and no field's name.
+                Text(input.displayLabel).font(theme.font(.headline, weight: .semibold))
                 Spacer()
                 CmsSystemSegments(theme: theme, label: input.displayLabel,
                                   options: [.init(value: "off", label: spec.offLabel, row: [:]),
@@ -213,22 +214,24 @@ struct CmsDurationListPanel: View {
                                   selection: Binding(get: { enabled ? "on" : "off" }, set: { enabled = $0 == "on" }))
                     .frame(maxWidth: 155)
             }
-            CmsFormLine(theme: theme)
+            .frame(minHeight: 46)
+            line
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                itemRow(index, row)
-                CmsFormLine(theme: theme)
+                itemRow(index, row).frame(minHeight: 48)
+                line
             }
             HStack {
                 ForEach(spec.presets, id: \.self) { minutes in
                     Button { add(minutes) } label: {
-                        Text(CmsFormText.duration(Double(minutes))).font(theme.font(.subheadline, weight: .medium))
+                        Text(CmsFormText.duration(Double(minutes))).font(theme.font(.subheadline, weight: .semibold))
                             .frame(maxWidth: .infinity, minHeight: 34)
                             .foregroundStyle(tint)
                             .background(tint.opacity(0.14), in: Capsule())
                     }
                 }
             }
-            disclosure("Custom", icon: "slider.horizontal.3", open: $custom)
+            .padding(.top, 6)
+            disclosure("Custom", icon: "slider.horizontal.3", open: $custom).padding(.top, 10)
             if custom {
                 customControls.onDisappear {
                     typing = false
@@ -236,13 +239,14 @@ struct CmsDurationListPanel: View {
                 }
             }
             if let window {
-                disclosure("Set time", icon: "clock", open: $timed)
+                disclosure("Set time", icon: "clock", open: $timed).padding(.top, 10)
                 if timed { timeControls(window) }
             }
             if let reason = error ?? problem {
                 Text(reason).font(theme.lettered(.formError, theme.font(.footnote))).foregroundStyle(theme.formError(Color.ripul(.danger)))
+                    .padding(.vertical, 6)
             }
-            CmsFormLine(theme: theme)
+            line
             HStack {
                 Text("Total \(CmsFormText.duration(Double(spec.minutes(rows))))").font(theme.font(.subheadline)).foregroundStyle(.secondary)
                 Spacer()
@@ -254,8 +258,9 @@ struct CmsDurationListPanel: View {
                 .disabled(unfinished || problem != nil)
                 .opacity(unfinished || problem != nil ? 0.45 : 1)
             }
+            .frame(minHeight: 48)
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .ripulAlert(question?.text ?? "", isPresented: $asking) {
             if let question {
                 Button(question.onLabel) { answer(true, question, finish: finish) }
@@ -272,6 +277,11 @@ struct CmsDurationListPanel: View {
         }
     }
 
+    /// Between its parts, a little wider than what they hold.
+    private var line: some View {
+        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.horizontal, -2)
+    }
+
     private func disclosure(_ label: String, icon: String, open: Binding<Bool>) -> some View {
         Button { open.wrappedValue.toggle() } label: {
             HStack {
@@ -281,7 +291,7 @@ struct CmsDurationListPanel: View {
                 Image(systemName: open.wrappedValue ? "chevron.up" : "chevron.down")
                     .font(.caption.bold()).foregroundStyle(.secondary)
             }
-            .frame(minHeight: 48).contentShape(Rectangle())
+            .frame(minHeight: 50).contentShape(Rectangle())
         }
     }
 
@@ -433,7 +443,7 @@ struct CmsDurationListPanel: View {
                                                 set: { if !$0 { choosingEnd = nil } }), tint: tint,
                             popoverSize: CmsFloatingDatePicker.popoverSize) {
             CmsFloatingDatePicker(label: label, selection: $proposed, lower: nil,
-                                  dateOnly: false, timeOnly: justTime) {
+                                  dateOnly: false, timeOnly: justTime, theme: theme) {
                 var minute = CmsCalendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed
                 if timeOnly { minute = CmsTimeOnly.moment(minute, current: nil, after: isEnd ? start ?? window.lowerBound : window.lowerBound.addingTimeInterval(-60)) }
                 choosingEnd = nil

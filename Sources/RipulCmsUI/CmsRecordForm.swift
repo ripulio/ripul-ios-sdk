@@ -191,7 +191,7 @@ public struct CmsFormDef: Codable, Equatable {
 
     /// Generic form submit confirmation: when `field == equals`, shows an alert whose confirm button
     /// can optionally set fields (`onConfirmSet`) before proceeding with submit, while cancel proceeds unchanged.
-    public struct ConfirmOnSubmitRule: Codable, Equatable {
+    public struct ConfirmOnSubmitRule: Codable, Equatable, CmsAsks {
         public var field: String
         public var equals: CmsJSON
         public var title: String?
@@ -199,6 +199,8 @@ public struct CmsFormDef: Codable, Equatable {
         public var confirmLabel: String
         public var cancelLabel: String
         public var onConfirmSet: [String: CmsJSON]?
+
+        var label: String { confirmLabel }
     }
 
     /// `form.computed: { name: expression }`.

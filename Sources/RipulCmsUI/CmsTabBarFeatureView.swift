@@ -1036,13 +1036,13 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ripulAlert(question?.title ?? label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+            .ripulAlert(question?.heading ?? label, isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
                 Button(question?.cancel ?? "Cancel", role: .cancel) {}
                 Button(question?.label ?? label, role: question?.destructive == true ? .destructive : nil) {
                     if let c = runner.confirm { Task { await runner.execute(c.slug, params: c.params, runtime: runtime) } }
                 }
             } message: {
-                Text(question?.message ?? "")
+                if let detail = question?.detail { Text(detail) }
             }
             .cmsSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
                 if let ask = runner.asking {

@@ -25,6 +25,8 @@ struct CmsFloatingDatePicker: View {
     let dateOnly: Bool
     /// A time of day (`type: "time"`): the time wheels alone.
     var timeOnly: Bool = false
+    /// Whose letters Date and Done are in, and whose answers' colour Done is (`form.value`). None, the system's in the popover's tint.
+    var theme: CmsPortalTheme? = nil
     let done: () -> Void
 
     /// Its width, for a popover to look for a side with room for the whole of it, Done included, and open as a sheet
@@ -45,8 +47,10 @@ struct CmsFloatingDatePicker: View {
                 picker("Date", [.date]).datePickerStyle(.graphical).labelsHidden()
                     .frame(minHeight: CmsCalendarGrid.minimumHeight(at: Self.popoverSize.width - 32), alignment: .top)
             } else {
-                LabeledContent("Date") {
+                LabeledContent {
                     picker("Date", [.date]).datePickerStyle(.compact).labelsHidden()
+                } label: {
+                    Text("Date").font(theme?.font(size: 15, weight: .regular) ?? .body)
                 }
                 #if os(iOS)
                 picker("Time", [.hourAndMinute]).datePickerStyle(.cmsWheel).labelsHidden()
@@ -59,11 +63,12 @@ struct CmsFloatingDatePicker: View {
             // Done as a popover's is: plain words in the accent, centred under a hairline.
             Divider()
             Button(action: done) {
-                Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44)
+                Text("Done").font(theme?.font(size: 17, weight: .semibold) ?? .body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.tint)
+            .foregroundStyle(theme?.part(.formValue).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
             .cmsInspectorID("Cms.datePicker.done")
         }
         .frame(width: Self.popoverSize.width)
@@ -138,6 +143,8 @@ public struct CmsDatePickerRow: View {
     private var placeholder: String?
     /// `look: "underline"`: its name over the day and a line under it, as the form's other answers over a line.
     private var underlined: CmsPortalTheme?
+    /// Whose letters and colours its picker's buttons have.
+    private var theme: CmsPortalTheme?
     @State private var presented: CmsDatePickerStyle?
     @State private var edit: CmsDayEdit?
 
@@ -169,6 +176,13 @@ public struct CmsDatePickerRow: View {
 
     @Environment(\.cmsFormInk) private var ink
     @Environment(\.font) private var font
+
+    /// Its picker's buttons in the site's letters, Done in the colour of its answers and Cancel in a form's.
+    func lettered(_ theme: CmsPortalTheme) -> Self {
+        var copy = self
+        copy.theme = theme
+        return copy
+    }
 
     func underlined(_ theme: CmsPortalTheme?) -> Self {
         var row = self
@@ -233,7 +247,7 @@ public struct CmsDatePickerRow: View {
                 editor
             } else {
                 CmsFloatingDatePicker(label: label, selection: $selection, lower: lower, dateOnly: dateOnly,
-                                      timeOnly: timeOnly, done: close)
+                                      timeOnly: timeOnly, theme: theme, done: close)
             }
         }
         .cmsSheet(isPresented: showing(.sheet), size: .fitted) {
@@ -266,16 +280,17 @@ public struct CmsDatePickerRow: View {
                 Divider()
                 HStack {
                     Button(role: .cancel, action: close) {
-                        Text("Cancel").frame(minWidth: 44, minHeight: 44)
+                        Text("Cancel").font(theme?.font(size: 17, weight: .regular) ?? .body).frame(minWidth: 44, minHeight: 44)
                     }
+                    .foregroundStyle(theme?.part(.formCancel).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
                     Spacer()
                     Button {
                         if let day = edit?.confirmed { selection = day }
                         close()
                     } label: {
-                        Text("Done").frame(minWidth: 44, minHeight: 44)
+                        Text("Done").font(theme?.font(size: 17, weight: .semibold) ?? .body.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
                     }
-                    .fontWeight(.semibold)
+                    .foregroundStyle(theme?.part(.formValue).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
                     .cmsInspectorID("Cms.datePicker.done")
                 }
                 .buttonStyle(.borderless)

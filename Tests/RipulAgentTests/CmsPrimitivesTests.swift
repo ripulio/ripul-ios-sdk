@@ -34,7 +34,7 @@ final class CmsPrimitivesTests: XCTestCase {
             }
             let caps = c["capabilities"] as? [String]
             let got = CmsPrimitives.resolve(json(c["tree"]), row: json(c["row"])?.objectValue, rows: rows,
-                                            supports: caps.map { list in { list.contains($0) } })
+                                            supports: caps.map { list in { list.contains($0) } }, width: (c["width"] as? NSNumber)?.doubleValue)
             if let expect = c["expect"] as? [String: Any] {
                 guard let root = got.root else { XCTFail("\(name): nothing resolved"); continue }
                 XCTAssertEqual(NSDictionary(dictionary: root.caseJSON), NSDictionary(dictionary: expect), name)
@@ -82,6 +82,38 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertEqual(plain?.springLoads, false)
         XCTAssertEqual(plain?.dropsBetween, false)
         XCTAssertEqual(root(["action": action, "between": true], ["name": "Customers"])?.dropsBetween, true)
+    }
+
+    /// The web's test has the same tree.
+    func testTheWidthsATreeIsDrawnAgainAt() {
+        let tree = json(["kind": "row", "sizeBelow": ["420": ["gap": "sm"]], "when": ["rows": "alerts"], "children": [
+            ["kind": "text", "text": "Payday", "sizeBelow": ["380": ["style": "footnote"], "wide": ["style": "title"], "90": ["style": "title"], "0420": ["style": "title"]]],
+            ["kind": "repeat", "rows": "r", "child": ["kind": "text", "text": "{name}", "sizeBelow": ["600": ["style": "body"]]]],
+        ]])
+        XCTAssertEqual(CmsPrimitives.reads(tree).widths, [380, 420, 600])
+        XCTAssertEqual(CmsPrimitives.reads(tree).queries, ["alerts", "r"])
+        XCTAssertEqual(CmsPrimitives.reads(json(["kind": "text", "text": "Plain"])).widths, [])
+    }
+
+    /// Words that take only their letters' room begin at their capitals and end where the last of them stand, one line or several.
+    func testABoxThatIsOnlyItsLetters() {
+        let one = CmsLettersOnly.box(first: 23, last: 23, capitals: 0.708), two = CmsLettersOnly.box(first: 10, last: 24, capitals: 0.7)
+        XCTAssertEqual(one.top, 6.716, accuracy: 0.001)
+        XCTAssertEqual(one.height, 16.284, accuracy: 0.001)
+        XCTAssertEqual(two.top, 3, accuracy: 0.001)
+        XCTAssertEqual(two.height, 21, accuracy: 0.001)
+    }
+
+    /// A card's whole row (it has a least height) is as far from every edge once its parts are one under another. Any other row is as it was.
+    func testACardsRowHasTheSameRoomOnEverySideOnceStacked() {
+        func room(_ more: [String: CmsJSON]) -> EdgeInsets? {
+            CmsPrimitives.resolve(.object(["kind": .string("row"), "stackAtLargeText": .bool(true), "children": .array([.object(["kind": .string("text"), "text": .string("8h")])])]
+                .merging(more) { $1 })).root?.roomWhenStacked
+        }
+        let sides = CmsJSON.object(["leading": .string("xs"), "trailing": .string("md"), "y": .string("xxs")])
+        XCTAssertEqual(room(["minHeight": .number(66), "padding": sides]), EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 0))
+        XCTAssertEqual(room(["padding": sides]), EdgeInsets())
+        XCTAssertEqual(room(["minHeight": .number(66)]), EdgeInsets())
     }
 
     func testCutsPastTheDepthLimit() {

@@ -9,6 +9,28 @@ import SwiftUI
 // same title, message and buttons in a panel of SwiftUI's own buttons, which a click presses; a
 // button closes it, as an alert's does. Everywhere else they are the system's, as before.
 
+private struct RipulAlertTintKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
+public extension EnvironmentValues {
+    /// The colour of an alert's buttons, and of a dialog's, where it isn't the page's tint. A site's pages ask in the system's own ink, as any
+    /// other app's alerts do, and a button that deletes is red in either.
+    var ripulAlertTint: Color? {
+        get { self[RipulAlertTintKey.self] }
+        set { self[RipulAlertTintKey.self] = newValue }
+    }
+}
+
+/// What is put up over a page takes the tint of the view it hangs on.
+private struct RipulAlertTint: ViewModifier {
+    let tint: Color?
+
+    func body(content: Content) -> some View {
+        if let tint { content.tint(tint) } else { content }
+    }
+}
+
 private enum RipulAlertKind {
     case alert
     case dialog(Visibility)
@@ -178,6 +200,7 @@ public extension View {
 /// An alert or dialog with its buttons built already, as SwiftUI's own take them.
 private struct RipulAlertModifier<A: View, M: View>: ViewModifier {
     @Environment(\.ripulPointerMenuPresenter) private var presenter
+    @Environment(\.ripulAlertTint) private var tint
     @State private var id = UUID()
     let kind: RipulAlertKind
     let title: Text
@@ -197,19 +220,25 @@ private struct RipulAlertModifier<A: View, M: View>: ViewModifier {
         } else {
             switch kind {
             case .alert:
-                if let message {
-                    content.alert(title, isPresented: isPresented) { actions } message: { message }
-                } else {
-                    content.alert(title, isPresented: isPresented) { actions }
-                }
+                if let tint { content.background { alert(on: Color.clear).tint(tint) } } else { alert(on: content) }
             case .dialog(let visibility):
                 content.background {
                     if isPresented.wrappedValue {
                         RipulDeferredConfirmationDialog(title: title, visibility: visibility,
                                                         isPresented: isPresented, actions: actions, message: message)
+                            .modifier(RipulAlertTint(tint: tint))
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func alert<V: View>(on host: V) -> some View {
+        if let message {
+            host.alert(title, isPresented: isPresented) { actions } message: { message }
+        } else {
+            host.alert(title, isPresented: isPresented) { actions }
         }
     }
 }
@@ -217,6 +246,7 @@ private struct RipulAlertModifier<A: View, M: View>: ViewModifier {
 /// An alert or dialog about `data`, shown while there is some.
 private struct RipulAlertPresentingModifier<A: View, M: View, T>: ViewModifier {
     @Environment(\.ripulPointerMenuPresenter) private var presenter
+    @Environment(\.ripulAlertTint) private var tint
     @State private var id = UUID()
     let kind: RipulAlertKind
     let title: Text
@@ -239,11 +269,7 @@ private struct RipulAlertPresentingModifier<A: View, M: View, T>: ViewModifier {
         } else {
             switch kind {
             case .alert:
-                if let message {
-                    content.alert(title, isPresented: isPresented, presenting: data, actions: actions, message: message)
-                } else {
-                    content.alert(title, isPresented: isPresented, presenting: data, actions: actions)
-                }
+                if let tint { content.background { alert(on: Color.clear).tint(tint) } } else { alert(on: content) }
             case .dialog(let visibility):
                 content.background {
                     if isPresented.wrappedValue, let data {
@@ -251,9 +277,19 @@ private struct RipulAlertPresentingModifier<A: View, M: View, T>: ViewModifier {
                                                         isPresented: isPresented,
                                                         actions: actions(data),
                                                         message: message?(data))
+                            .modifier(RipulAlertTint(tint: tint))
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func alert<V: View>(on host: V) -> some View {
+        if let message {
+            host.alert(title, isPresented: isPresented, presenting: data, actions: actions, message: message)
+        } else {
+            host.alert(title, isPresented: isPresented, presenting: data, actions: actions)
         }
     }
 }

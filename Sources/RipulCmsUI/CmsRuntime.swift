@@ -547,6 +547,8 @@ public final class CmsRuntime: ObservableObject {
     package private(set) var platform = CmsThemePlatform.ios
     /// How wide the screen is that its pages are drawn on, once one of them has said (`updateWidth`).
     private var pageWidth: CGFloat?
+    /// The widths at which a layout drawn here changes size.
+    private var layoutWidths: Set<Double> = []
     private var fontsSub: AnyCancellable?
     /// What this site calls its product, its assistant, clocking in and clocking out. Set by the loader.
     @Published public internal(set) var words = CmsSiteWords()
@@ -631,10 +633,20 @@ public final class CmsRuntime: ObservableObject {
     @MainActor
     package func updateWidth(_ width: CGFloat) {
         guard width > 0, pageWidth != width else { return }
+        let was = pageWidth ?? width
         pageWidth = width
-        guard let now = siteTheme?.on(platform).at(width: width), now.semantic != themeConfig?.semantic || now.components != themeConfig?.components else { return }
-        themeConfig = now
-        rebuildTheme()
+        if let now = siteTheme?.on(platform).at(width: width), now.semantic != themeConfig?.semantic || now.components != themeConfig?.components {
+            themeConfig = now
+            rebuildTheme()
+        } else if layoutWidths.contains(where: { (was < $0) != (width < $0) }) {
+            objectWillChange.send()
+        }
+    }
+
+    /// Something drawn here has another size on a screen narrower than these (a layout's `sizeBelow`).
+    @MainActor
+    func sizesChange(at widths: [Double]) {
+        layoutWidths.formUnion(widths)
     }
 
     /// Draw the theme as another platform has it: its fonts, and what the site says is different there.

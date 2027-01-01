@@ -35,9 +35,10 @@ package struct CmsPrimitiveTree: View {
     var pendingAliases: Set<String> = []
     let perform: (CmsCardAction, [String: CmsJSON]?) -> Void
     @EnvironmentObject private var runtime: CmsRuntime
+    @Environment(\.cmsViewportWidth) private var viewportWidth
 
     package var body: some View {
-        let slugs = CmsPrimitives.querySlugs(tree)
+        let (slugs, widths) = CmsPrimitives.reads(tree)
         let depsVersions = slugs.map { runtime.queryVersion(for: $0) }
             + (rowHostQuery.map { [runtime.queryVersion(for: $0)] } ?? [])
         CmsPrimitiveTreeBody(
@@ -50,6 +51,7 @@ package struct CmsPrimitiveTree: View {
             pendingAliases: pendingAliases,
             depsVersions: depsVersions,
             themeVersion: runtime.themeVersion,
+            under: widths.first { viewportWidth < $0 },
             hostActions: Set(runtime.hostActions.keys),
             hasCatchAllHostAction: runtime.onHostAction != nil,
             hostSlots: runtime.hostSlots,
@@ -61,6 +63,7 @@ package struct CmsPrimitiveTree: View {
         .equatable()
         .task(id: slugs) {
             for slug in slugs { runtime.ensureLoaded(slug) }
+            runtime.sizesChange(at: widths)
         }
     }
 
@@ -111,6 +114,8 @@ private struct CmsPrimitiveTreeBody: View, Equatable {
     let pendingAliases: Set<String>
     let depsVersions: [Int]
     let themeVersion: Int
+    /// The narrowest of the tree's own widths (`sizeBelow`) that the screen is under. Nil where every size is as written.
+    let under: Double?
     let hostActions: Set<String>
     let hasCatchAllHostAction: Bool
     let hostSlots: [String: @MainActor ([String: CmsJSON]) -> AnyView]
@@ -122,6 +127,7 @@ private struct CmsPrimitiveTreeBody: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.depsVersions == rhs.depsVersions,
               lhs.themeVersion == rhs.themeVersion,
+              lhs.under == rhs.under,
               lhs.queryWaiting == rhs.queryWaiting,
               lhs.pendingAliases == rhs.pendingAliases,
               lhs.hasCatchAllHostAction == rhs.hasCatchAllHostAction,
@@ -153,7 +159,7 @@ private struct CmsPrimitiveTreeBody: View, Equatable {
             return queryWaiting && CmsPrimitives.rowValue(rowSnap, col) == nil && CmsCards.slotWaitsOnQuery(col)
         } : nil
         let result = CmsPrimitives.resolve(tree, row: row, rows: rows, slot: slot, format: CmsPrimitiveTree.format,
-                                           queryWaiting: queryWaiting, slotPending: slotPending)
+                                           width: under.map { $0 - 1 }, queryWaiting: queryWaiting, slotPending: slotPending)
         if let root = result.root {
             CmsPrimitiveView(
                 node: root,
@@ -441,7 +447,7 @@ private struct CmsPrimitiveInteractiveBody: View {
                     .accessibilityHint("Opens a larger view with zoom")
             } else if !tapMenuItems.isEmpty {
                 RipulMenu {
-                    MenuIcons { CmsPrimitiveMenuRows(entries: tapMenuItems, row: node.row, perform: perform) }
+                    MenuIcons { CmsPrimitiveMenuRows(entries: tapMenuItems, row: node.row, perform: perform) }.tint(Color.primary)
                 } label: {
                     drawn.contentShape(Rectangle())
                 }
@@ -753,6 +759,7 @@ struct CmsPrimitiveDrawnBody: View {
             if node.stackAtLargeText {
                 CmsStackAtLargeTextRow(
                     spacing: CGFloat(node.gap ?? 0),
+                    room: node.roomWhenStacked,
                     verticalAlignment: vertical(node.align),
                     items: node.children ?? [],
                     theme: theme,
@@ -1032,13 +1039,16 @@ struct CmsPrimitiveDrawnBody: View {
                 colored.lineLimit(node.lines)
             }
         }
-        let scaled = Group {
+        let sized = Group {
             if let minScale = node.minScale {
                 // To the width it has. In a box of its own it may shrink to that; a stack a point too short is no reason to.
                 limited.minimumScaleFactor(CGFloat(minScale)).fixedSize(horizontal: false, vertical: node.lines != nil && !boxed)
             } else {
                 limited
             }
+        }
+        let scaled = Group {
+            if node.trim { CmsLettersOnly(capitals: theme.capitals(of: named, weight: weight)) { sized } } else { sized }
         }
         if pureWaiting {
             scaled.redacted(reason: .placeholder)
@@ -1847,6 +1857,41 @@ private struct CmsPrimitiveAccessibility: ViewModifier {
     }
 }
 
+/// Words in a box that is their letters and no more (`trim`): from the top of their capitals to the line the last of them stand on.
+struct CmsLettersOnly: Layout {
+    /// How much of a line's height over the letters' feet its capitals are.
+    let capitals: CGFloat
+
+    /// Where the box begins in the words' own, and how tall it is.
+    static func box(first: CGFloat, last: CGFloat, capitals: CGFloat) -> (top: CGFloat, height: CGFloat) {
+        let top = first * (1 - capitals)
+        return (top, max(0, last - top))
+    }
+
+    private func box(_ words: LayoutSubview, _ proposal: ProposedViewSize) -> (width: CGFloat, top: CGFloat, height: CGFloat) {
+        let all = words.dimensions(in: proposal), box = Self.box(first: all[.firstTextBaseline], last: all[.lastTextBaseline], capitals: capitals)
+        return (all.width, box.top, box.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let words = subviews.first else { return .zero }
+        let box = box(words, .init(width: proposal.width, height: nil))
+        return CGSize(width: box.width, height: box.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let words = subviews.first else { return }
+        let room = ProposedViewSize(width: bounds.width, height: nil)
+        words.place(at: CGPoint(x: bounds.minX, y: bounds.minY - box(words, room).top), anchor: .topLeading, proposal: room)
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard let words = subviews.first, guide == .firstTextBaseline || guide == .lastTextBaseline else { return nil }
+        let all = words.dimensions(in: .init(width: bounds.width, height: nil))
+        return bounds.minY + all[guide] - all[.firstTextBaseline] * (1 - capitals)
+    }
+}
+
 /// A node's words in the site's type, or in Ripul's own on its own screens.
 struct CmsPrimitiveFont: ViewModifier {
     let theme: CmsPortalTheme
@@ -2133,11 +2178,22 @@ private struct CmsOptClip: ViewModifier {
 
 // MARK: - Zero-hitch generic surfaces, grids, sparklines, and meters
 
+extension CmsPrimitive {
+    /// What a row with a least height of its own, which is a card's whole row, needs more of at each side once its parts are one under another:
+    /// the most it has at any. That height was its room above and under, and its parts are taller than it by then.
+    var roomWhenStacked: EdgeInsets {
+        guard minHeight != nil, let own = padding else { return EdgeInsets() }
+        let most = max(own.top, own.bottom, own.leading, own.trailing)
+        return EdgeInsets(top: most - own.top, leading: most - own.leading, bottom: most - own.bottom, trailing: most - own.trailing)
+    }
+}
+
 /// Isolated `@Environment(\.dynamicTypeSize)` reader used ONLY for rows with
 /// `stackAtLargeText: true` so the ~250 plain primitives on Home never register
 /// Dynamic Type graph subscriptions.
 private struct CmsStackAtLargeTextRow: View {
     let spacing: CGFloat
+    let room: EdgeInsets
     let verticalAlignment: VerticalAlignment
     let items: [CmsPrimitive]
     let theme: CmsPortalTheme
@@ -2166,6 +2222,7 @@ private struct CmsStackAtLargeTextRow: View {
                     CmsPrimitiveView(node: child, theme: theme, hostActions: hostActions, hasCatchAllHostAction: hasCatchAllHostAction, hostSlots: hostSlots, standalone: standalone, perform: perform)
                 }
             }
+            .padding(room)
         } else {
             HStack(alignment: verticalAlignment, spacing: spacing) {
                 CmsPrimitiveChildList(items: items) { child in

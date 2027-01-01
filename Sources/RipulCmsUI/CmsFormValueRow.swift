@@ -70,7 +70,7 @@ struct CmsFormValueRow: View {
             .buttonStyle(.plain)
             .cmsAnchoredPopover(isPresented: $open, tint: tint, popoverSize: CmsFloatingDatePicker.popoverSize) {
                 CmsFloatingDatePicker(label: input.displayLabel, selection: $date, lower: nil, dateOnly: false,
-                                      timeOnly: input.asksTimeOnly) {
+                                      timeOnly: input.asksTimeOnly, theme: theme) {
                     open = false
                 }
             }

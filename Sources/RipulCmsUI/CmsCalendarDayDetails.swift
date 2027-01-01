@@ -292,10 +292,16 @@ struct CmsCalendarDayDetailsView: View {
         let name = row.string(tiles.iconColumn)
         let own = accessory.flatMap { it in (row.string(it.column)?.isEmpty ?? true) ? nil : it.color }
         let local = own == nil ? name.flatMap { badgeImages[$0] } : nil
+        // A ground for its picture (`imageBackground`) is a frame round it, and round the symbol that stands in for one.
+        let ground = own == nil ? tiles.imageBackground.flatMap { runtime.color($0) } : nil
+        let side: CGFloat = ground == nil ? 54 : 42, corner: CGFloat = ground == nil ? 10 : 4
         return VStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(own?.opacity(0.14) ?? (local == nil ? color : Color.white))
+                .fill(ground ?? own?.opacity(0.14) ?? (local == nil ? color : Color.white))
                 .frame(width: 54, height: 54)
+                .overlay {
+                    if ground != nil, local == nil { RoundedRectangle(cornerRadius: corner, style: .continuous).fill(color).frame(width: side, height: side) }
+                }
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(.white.opacity(0.55), lineWidth: 1)
@@ -305,14 +311,14 @@ struct CmsCalendarDayDetailsView: View {
                         local.resizable().scaledToFit().padding(6)
                     } else if let name, !name.isEmpty {
                         Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
-                            .resizable().scaledToFit().fontWeight(.semibold).frame(width: 25, height: 25)
+                            .resizable().scaledToFit().fontWeight(.semibold).frame(width: side * 25 / 54, height: side * 25 / 54)
                     } else {
                         Text(CmsCalendarDecorations.markerInitial(label)).font(runtime.theme.font(.title3, weight: .bold))
                     }
                 }
                 .foregroundStyle(own ?? badgeInk ?? CmsDayLook.autoText(on: color))
                 .overlay {
-                    if own == nil { CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: 54, radius: 10) }
+                    if own == nil { CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: side, radius: corner) }
                 }
             // Smaller only where they are too wide: a row a point short of their height drew every one of them smaller (1 January 2027).
             Text(title).font(runtime.theme.font(exactly: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)

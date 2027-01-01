@@ -551,7 +551,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
     }
 
     private func addMenu(_ calculation: CmsAmountList.Calculation?) -> some View {
-        RipulMenu {
+        RipulMenu { Group {
             if let menu = spec.menu(amountMenu, calculation: calculation) {
                 ForEach(menu.indices, id: \.self) { index in
                     switch menu[index] {
@@ -572,7 +572,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
                 additionalActions
                 ForEach(spec.flatOptions.filter { $0.presentation == .named }) { action($0, nil) }
             }
-        } label: {
+        }.tint(Color.primary) } label: {
             Text("＋ Add")
                 .font(theme.font(size: 14, weight: .medium))
                 .foregroundStyle(theme.accent)

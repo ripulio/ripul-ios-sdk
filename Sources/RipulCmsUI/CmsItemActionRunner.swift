@@ -43,7 +43,7 @@ struct CmsSafariSheetView: UIViewControllerRepresentable {
 /// the mutation's), its success message, and a failure said.
 @MainActor
 final class CmsItemActionRunner: ObservableObject {
-    struct Confirm {
+    struct Confirm: CmsAsks {
         var slug: String
         var params: [String: CmsJSON]
         var title: String?
@@ -69,12 +69,15 @@ final class CmsItemActionRunner: ObservableObject {
     #endif
     /// The mutation a press started, until the page shows what it did.
     @Published private(set) var working: String?
+    /// The row whose swipe it was, for that row alone to show.
+    let atWork = CmsRowAtWork()
+    private var swiped: String?
 
     /// A swipe action on a row: asks first when it says to.
     func perform(_ swipe: CmsSwipe.Action, row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) {
         perform(swipe.action, label: swipe.label, confirm: swipe.confirm, confirmTitle: swipe.confirmTitle,
                 confirmLabel: swipe.confirmLabel, destructive: swipe.confirmsInRed(runtime.themeConfig),
-                row: row, query: query, runtime: runtime, openURL: openURL)
+                row: row, query: query, swiped: row.map(CmsSwipeRowKey.of), runtime: runtime, openURL: openURL)
     }
 
     /// Any card-shaped action for a row (a swipe's, or a primitives node's tap). A mutation it runs at once is returned,
@@ -82,7 +85,9 @@ final class CmsItemActionRunner: ObservableObject {
     @discardableResult
     func perform(_ action: CmsCardAction, label: String, held: Bool = false, confirm ownConfirm: String? = nil,
                  confirmTitle: String? = nil, confirmLabel: String? = nil, destructive: Bool = false,
-                 row: [String: CmsJSON]?, query: String?, runtime: CmsRuntime, openURL: (URL) -> Void) -> Task<String?, Never>? {
+                 row: [String: CmsJSON]?, query: String?, swiped: String? = nil, runtime: CmsRuntime,
+                 openURL: (URL) -> Void) -> Task<String?, Never>? {
+        self.swiped = swiped
         switch action {
         case .openPage(let page, let params, let other):
             runtime.choose(other, from: query, row: row, params: params)
@@ -147,7 +152,7 @@ final class CmsItemActionRunner: ObservableObject {
             }
         case .openHost(let name, let params, let asks):
             if let asks, !held {
-                confirm = Confirm(slug: "", params: params, title: asks.title ?? label, message: asks.message,
+                confirm = Confirm(slug: "", params: params, title: asks.title, message: asks.message,
                                   label: asks.label ?? label, destructive: true, host: name, row: row)
             } else {
                 runtime.invokeCardHostAction(name, params: params, row: row)
@@ -208,7 +213,12 @@ final class CmsItemActionRunner: ObservableObject {
     func execute(_ slug: String, params: [String: CmsJSON], runtime: CmsRuntime, reportFailure: Bool = true,
                  shownBy query: String? = nil) async -> String? {
         working = slug
-        defer { working = nil }
+        let row = swiped
+        if let row { withAnimation(.easeOut(duration: 0.15)) { atWork.key = row } }
+        defer {
+            working = nil
+            if atWork.key == row { withAnimation(.easeOut(duration: 0.2)) { atWork.key = nil } }
+        }
         let shown = query.flatMap { runtime.mutationDefs[slug]?.invalidateQueries?.contains($0) == true ? $0 : nil }
         let before = shown.map { runtime.rowsShown($0) }
         let outcome = await runtime.runMutation(slug, params: params)
@@ -216,7 +226,10 @@ final class CmsItemActionRunner: ObservableObject {
             if reportFailure { failure = message }
             return message
         }
-        if let message = runtime.mutationDefs[slug]?.successMessage, !message.isEmpty { showNote(message) }
+        if let message = runtime.mutationDefs[slug]?.successMessage, !message.isEmpty {
+            // A swipe's is said at the foot of the page, where a form's is: the foot of its list may be many screens down.
+            if row == nil { showNote(message) } else { runtime.showNotice(message) }
+        }
         if let shown, let before { await runtime.rows(shown, differFrom: before) }
         return nil
     }
@@ -228,6 +241,12 @@ final class CmsItemActionRunner: ObservableObject {
             withAnimation { if note == message { note = nil } }
         }
     }
+}
+
+/// The row something is being done to by its swipe.
+@MainActor
+final class CmsRowAtWork: ObservableObject {
+    @Published fileprivate(set) var key: String?
 }
 
 /// What a card or a button says for a moment: with a tick where something was done (copied, saved), as the runtime's own notice has one, and without
@@ -253,7 +272,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ripulAlert(runner.confirm?.title ?? runner.confirm?.label ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
+            .ripulAlert(runner.confirm?.heading ?? "", isPresented: Binding(get: { runner.confirm != nil }, set: { if !$0 { runner.confirm = nil } })) {
                 Button(runner.confirm?.cancel ?? "Cancel", role: .cancel) {}
                 Button(runner.confirm?.label ?? "OK", role: runner.confirm?.destructive == true ? .destructive : nil) {
                     guard let c = runner.confirm else { return }
@@ -261,7 +280,7 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
                     else { Task { await runner.execute(c.slug, params: c.params, runtime: runtime, shownBy: c.query) } }
                 }
             } message: {
-                Text(runner.confirm?.message ?? "")
+                if let detail = runner.confirm?.detail { Text(detail) }
             }
             .cmsSheet(isPresented: Binding(get: { runner.asking != nil }, set: { if !$0 { runner.asking = nil } })) {
                 if let ask = runner.asking {

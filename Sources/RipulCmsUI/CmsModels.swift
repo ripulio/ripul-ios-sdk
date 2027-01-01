@@ -515,8 +515,35 @@ public struct CmsCardView: Codable, Equatable {
     public var card: CmsJSON?
 }
 
+/// Something that is asked before it runs. `label` is the button that goes ahead.
+protocol CmsAsks {
+    var title: String? { get }
+    var message: String { get }
+    var label: String { get }
+}
+
+extension CmsAsks {
+    /// Where its question ends: at the mark, and not one inside a name.
+    private var mark: String.Index? {
+        message.indices.first { at in
+            let next = message.index(after: at)
+            return message[at] == "?" && (next == message.endIndex || message[next].isWhitespace)
+        }
+    }
+
+    /// What heads the alert: its own title, or else the question itself, or for words that ask nothing what the button says.
+    var heading: String { title ?? mark.map { String(message[...$0]) } ?? label }
+
+    /// What is said under that. Of a question that is the heading, whatever follows it.
+    var detail: String? {
+        guard title == nil, let mark else { return message }
+        let rest = message[message.index(after: mark)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest.isEmpty ? nil : rest
+    }
+}
+
 /// A question asked before something runs.
-struct CmsQuestion: Equatable {
+struct CmsQuestion: Equatable, CmsAsks {
     var title: String?
     var message: String
     /// The button that goes ahead, and the one that leaves things as they are.
@@ -639,7 +666,7 @@ public struct CmsMutationDef: Codable, Equatable {
     public var name: String?
     public var paramSources: [String: CmsQueryParamSource]?
     public var confirmMessage: String?
-    /// The question's title, its button, and the button that leaves things as they are ("Confirm", what was pressed, "Cancel").
+    /// The question's title, its button, and the button that leaves things as they are (the question itself, what was pressed, "Cancel").
     public var confirmTitle: String?
     public var confirmLabel: String?
     public var cancelLabel: String?

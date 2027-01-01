@@ -193,7 +193,7 @@ private struct CmsRangeClock: View {
             if let h = parts.hour, let m = parts.minute { apply(h * 60 + m) }
         }) {
             CmsFloatingDatePicker(label: title, selection: $selection, lower: nil, dateOnly: false,
-                                  timeOnly: true, done: { open = false })
+                                  timeOnly: true, theme: theme, done: { open = false })
         }
     }
 }

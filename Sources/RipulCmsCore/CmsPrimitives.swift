@@ -159,6 +159,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var lines: Int?
     public var reserveLines = false
     public var minScale: Double?
+    /// Its box is its letters and no more: from the top of its capitals to the line the last of them stand on.
+    public var trim = false
     public var src: String?
     public var asset: String?
     public var chain: [CmsJSON]?
@@ -324,7 +326,7 @@ public enum CmsPrimitives {
 
     public static let space: [String: Double] = ["none": 0, "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32]
     /// `full` is a capsule.
-    public static let radii: [String: Double] = ["none": 0, "sm": 6, "md": 10, "lg": 16, "xl": 24, "full": 9999]
+    public static let radii: [String: Double] = ["none": 0, "xs": 4, "sm": 6, "md": 10, "lg": 16, "xl": 24, "full": 9999]
     /// The radius a layer that clips is given: at most half its shorter side. A SwiftUI shape holds
     /// itself to that, a `CALayer` doesn't, and past it (`full` is 9999) all it holds is clipped away.
     public static func layerRadius(_ radius: Double, width: Double, height: Double) -> Double {
@@ -386,6 +388,7 @@ public enum CmsPrimitives {
         "primitive.segmentedColumn@1",
         "primitive.widthColumn@1",
         "primitive.surface@1",
+        "primitive.sizeBelow@1",
         "primitive.hover@1",
         "primitive.menuRows@1",
         "primitive.menu@1",
@@ -647,11 +650,13 @@ public enum CmsPrimitives {
     /// - `supports`: whether this renderer has a capability (default: `capabilities`).
     /// - `slot`: a slot's text, the column's value in the format (default: the value as text).
     /// - `format`: an expression's value in a format (default: as text).
+    /// - `width`: how wide the screen is, for what is smaller on a narrower one (`sizeBelow`; default: every size as written).
     public static func resolve(_ tree: CmsJSON?, row: [String: CmsJSON]? = nil,
                                rows: @escaping (String) -> CmsPrimitiveRows = { _ in .loading },
                                supports: ((String) -> Bool)? = nil,
                                slot: ((String, String?, [String: CmsJSON]) -> String)? = nil,
                                format: ((CmsFormValue, String) -> String)? = nil,
+                               width: Double? = nil,
                                queryWaiting: Bool = false,
                                slotPending: ((String) -> Bool)? = nil) -> Result {
         let resolver = Resolver(
@@ -659,6 +664,7 @@ public enum CmsPrimitives {
             supports: supports ?? { capabilities.contains($0) || featureCapabilities.contains($0) },
             slot: slot,
             format: format,
+            width: width,
             queryWaiting: queryWaiting,
             slotPending: slotPending
         )
@@ -679,9 +685,27 @@ public enum CmsPrimitives {
         return Result(root: root, cut: resolver.cut)
     }
 
+    /// What of a node may be another size on a narrower screen, each as the node itself has it.
+    package static let narrowKeys: Set<String> = ["width", "height", "minHeight", "padding", "radius", "gap", "rowGap", "columns", "minWidth", "size", "thickness", "style"]
+
+    /// The node as a screen this wide has it: what each of its `sizeBelow` says that the screen is under, the narrowest last.
+    package static func sized(_ node: [String: CmsJSON], for width: Double?) -> [String: CmsJSON] {
+        guard let width, let sizeBelow = node["sizeBelow"] else { return node }
+        var own = node
+        for (below, sizes) in CmsThemeTokens.below(sizeBelow).reversed() where width < below {
+            for (key, size) in sizes.objectValue ?? [:] where narrowKeys.contains(key) { own[key] = size }
+        }
+        return own
+    }
+
     /// Every query or view a tree reads: repeats, dynamic menus, and `{ rows }` conditions, fallbacks included.
-    public static func querySlugs(_ tree: CmsJSON?) -> [String] {
+    public static func querySlugs(_ tree: CmsJSON?) -> [String] { reads(tree).queries }
+
+    /// What a tree is drawn again for: the queries and views it reads, and the widths at which something in it changes size (`sizeBelow`),
+    /// narrowest first.
+    package static func reads(_ tree: CmsJSON?) -> (queries: [String], widths: [Double]) {
         var out: [String] = []
+        var widths: Set<Double> = []
         func add(_ q: String?) {
             if let q, !q.isEmpty, !out.contains(q) { out.append(q) }
         }
@@ -704,6 +728,7 @@ public enum CmsPrimitives {
         }
         func walk(_ n: CmsJSON?) {
             guard let o = n?.objectValue else { return }
+            if let sizeBelow = o["sizeBelow"] { widths.formUnion(CmsThemeTokens.below(sizeBelow).map(\.below)) }
             if o.string("kind") == "repeat" { add(o.string("rows")) }
             cond(o.object("when"))
             cond(o.object("disabled"))
@@ -724,7 +749,7 @@ public enum CmsPrimitives {
             walk(o["child"]); walk(o["empty"]); walk(o["fallback"])
         }
         walk(tree)
-        return out
+        return (out, widths.sorted())
     }
 
     private final class Resolver {
@@ -732,6 +757,7 @@ public enum CmsPrimitives {
         let supports: (String) -> Bool
         let slot: ((String, String?, [String: CmsJSON]) -> String)?
         let format: ((CmsFormValue, String) -> String)?
+        let width: Double?
         let queryWaiting: Bool
         let slotPending: ((String) -> Bool)?
         var count = 0
@@ -739,11 +765,12 @@ public enum CmsPrimitives {
 
         init(rows: @escaping (String) -> CmsPrimitiveRows, supports: @escaping (String) -> Bool,
              slot: ((String, String?, [String: CmsJSON]) -> String)?, format: ((CmsFormValue, String) -> String)?,
-             queryWaiting: Bool, slotPending: ((String) -> Bool)?) {
+             width: Double?, queryWaiting: Bool, slotPending: ((String) -> Bool)?) {
             self.rows = rows
             self.supports = supports
             self.slot = slot
             self.format = format
+            self.width = width
             self.queryWaiting = queryWaiting
             self.slotPending = slotPending
         }
@@ -773,10 +800,11 @@ public enum CmsPrimitives {
 
         /// One node (or, for a repeat, several) in its parent's place.
         package func resolve(_ raw: CmsJSON?, key: String, row: [String: CmsJSON]?, depth: Int) -> [CmsPrimitive] {
-            guard let n = raw?.objectValue else { return [] }
+            guard let written = raw?.objectValue else { return [] }
             if depth > CmsPrimitives.maxDepth { cut += 1; return [] }
-            if !drawable(n) { return n["fallback"] != nil ? resolve(n["fallback"], key: "\(key)~", row: row, depth: depth) : [] }
-            if !CmsPrimitives.holds(n["when"], row: row, rows: rows, queryWaiting: queryWaiting) { return [] }
+            if !drawable(written) { return written["fallback"] != nil ? resolve(written["fallback"], key: "\(key)~", row: row, depth: depth) : [] }
+            if !CmsPrimitives.holds(written["when"], row: row, rows: rows, queryWaiting: queryWaiting) { return [] }
+            let n = CmsPrimitives.sized(written, for: width)
             let kind = n.string("kind")!
 
             if kind == "repeat" {
@@ -1136,6 +1164,7 @@ public enum CmsPrimitives {
                 node.lines = n.double("lines").flatMap { $0 >= 1 ? Int($0) : nil }
                 node.reserveLines = n.bool("reserveLines") == true
                 node.minScale = n.double("minScale").flatMap { $0 >= 0.5 && $0 < 1 ? $0 : nil }
+                node.trim = n.bool("trim") == true
                 node.align = CmsPrimitives.oneOf(n["align"], ["leading", "center", "trailing"]) ?? "leading"
                 node.fontFamily = n.string("fontFamily") == "code" ? "code" : nil
                 node.monospacedDigits = n.bool("monospacedDigits") == true
@@ -1648,6 +1677,7 @@ extension CmsPrimitive {
         if let v = lines { o["lines"] = v }
         if reserveLines { o["reserveLines"] = true }
         if let v = minScale { o["minScale"] = v }
+        if trim { o["trim"] = true }
         if let v = src { o["src"] = v }
         if let v = asset { o["asset"] = v }
         if let v = chain { o["chain"] = v.map(plain) }

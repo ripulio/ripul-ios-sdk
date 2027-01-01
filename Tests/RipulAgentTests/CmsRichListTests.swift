@@ -341,6 +341,33 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(CmsRichListSpec(props: ["rowGap": .number(900)]).rowGap, 40)
     }
 
+    /// With words alone a swipe's button is as wide as they need, and never less than iOS's own; with a symbol over them they are all alike.
+    func testASwipesButtonIsAsWideAsItsWords() {
+        func width(_ label: String, symbol: String? = nil) -> CGFloat { CmsSwipeButton.width(of: .init(id: label, label: label, systemImage: symbol, tint: .red) {}) }
+        XCTAssertEqual(width("Edit"), 62)
+        XCTAssertGreaterThan(width("Cancel holiday"), width("Approve"))
+        XCTAssertEqual([width("Edit", symbol: "pencil"), width("Cancel holiday", symbol: "xmark")], [78, 78])
+    }
+
+    /// A week's heading in a site's list has the gap over it among its own 44 points, and the first has none to have.
+    @MainActor
+    func testTheGapOverASectionsHeadingIsPartOfIt() {
+        let entries: [CmsRichListEntry] = ["fold", "item", "fold", "item"].enumerated().map { i, kind in
+            .init(id: "r\(i)", row: ["row_kind": .string(kind)], slice: nil, showsGroupDivider: false, hidesOuterBottomSeparator: false)
+        }
+        func tops(style: String = "section", gap: Double = 10, source: CmsThemeSource = .site) -> [CGFloat] {
+            let spec = CmsRichListSpec(props: ["surface": .string("cards"), "rowGap": .number(gap), "grouping": .object(["rowKindColumn": .string("row_kind")]),
+                                               "row": .object(["title": .object(["textColumn": .string("job")]), "fold": .object(["style": .string(style)])])])
+            let theme = CmsPortalTheme(config: nil, effectiveDark: false, source: source)
+            return CmsRichListVirtualLayoutEngine.build(entries: entries, sectionColumn: nil, effectiveSurface: spec.surface, rowGap: spec.rowGap,
+                                                        headingLift: { spec.headingLift($0, theme: theme) }, hasPagination: false, defaultRowHeight: 44).engine.originsY
+        }
+        XCTAssertEqual(Array(tops().prefix(4)), [0, 54, 98, 152], "the second heading starts where the row over it ends")
+        XCTAssertEqual(Array(tops(gap: 40).prefix(4)), [0, 84, 144, 228], "and its words are never nearer it than the gap")
+        XCTAssertEqual(Array(tops(style: "fold").prefix(4)), [0, 54, 108, 162], "a fold that is no heading is a row as the others")
+        XCTAssertEqual(Array(tops(source: .host).prefix(4)), [0, 54, 108, 162], "as is one in an app's own list")
+    }
+
     func testVirtualLayoutEngineBinarySearchHeightUpdatesAndSeeding() {
         let entries: [CmsRichListEntry] = (0..<450).map { i in
             .init(
