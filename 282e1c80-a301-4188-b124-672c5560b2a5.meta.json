@@ -2,18 +2,6 @@
   "commits": [
     {
       "repo": "web-clock",
-      "sha": "3f6084b85a23cf93ce5947cb8417160e1a1059c8",
-      "subject": "feat(cms): a year's chart shows each month's kinds side by side",
-      "timestamp": "2026-12-23T22:19:42.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "756e40d1325f44c74ea8672ea54667728a149aa6",
-      "subject": "feat(cms): a year's chart shows each month's kinds side by side",
-      "timestamp": "2026-12-23T22:19:43.000Z"
-    },
-    {
-      "repo": "web-clock",
       "sha": "15e064825aa6bb3f07fba89abd082005082c63f1",
       "subject": "feat(cms): a host action can ask first",
       "timestamp": "2026-12-23T22:28:49.000Z"
@@ -5999,9 +5987,21 @@
       "sha": "d93f023c786a5c2227e79bb6dd0ec08ae86f10fc",
       "subject": "chore: the SDK at 0.10.49",
       "timestamp": "2027-01-01T23:24:15.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "94588f8217ec30e2e49fe66146acc4fc7f7f6f17",
+      "subject": "Live: lists that fold, the allowance in a sentence, wac's shadow on the kinds of overtime (layout v435, controls v25)",
+      "timestamp": "2027-01-01T23:39:23.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "9c70f57f071535beb048e437e6de1a7b3359f05b",
+      "subject": "Live: lists that fold, the allowance in a sentence, wac's shadow on the kinds of overtime (layout v435, controls v25)",
+      "timestamp": "2027-01-01T23:39:24.000Z"
     }
   ],
-  "composerGoal": "Next build: folds, bold figures, shadows",
+  "composerGoal": "Payslip margins, then small details",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
@@ -6248,10 +6248,18 @@
       "firstSeenAt": "2027-01-01T08:07:20.472Z",
       "lastSeenAt": "2027-01-01T08:40:56.932Z",
       "toolName": "Write"
+    },
+    {
+      "editCount": 4,
+      "fileName": "look_43.py",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/wac_next_ios/2/cms/layout/next/look_43.py",
+      "firstSeenAt": "2027-01-01T23:50:55.905Z",
+      "lastSeenAt": "2027-01-01T23:50:56.590Z",
+      "toolName": "Write"
     }
   ],
-  "goal": "Closing what still differs between WAC Next and wac's own app; next build: bold figures in sentences, lists that fold, shadows on the overtime tiles",
-  "goalSetAt": "2027-01-01T23:06:34.021Z",
+  "goal": "Closing what still differs between WAC Next and wac's own app; next: the payslip with wac's margins, then the last small engine details",
+  "goalSetAt": "2027-01-01T23:53:36.300Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7557,6 +7565,20 @@
       "kind": "delivered",
       "title": "Home's planned hours leave holidays out, and the payday form is as in wac (live)",
       "updatedAt": "2027-01-01T22:49:01.580Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs94464",
+        "ts": 1798845061305
+      },
+      "at": "2027-01-01T23:41:51.426Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T23:41:51.434Z",
+      "detail": "Money Manager's past bills fold, the allowance form says what is left in one sentence, and the kinds of overtime rule have wac's shadow. On the install page, with its pages live; 885 page tests pass on the live site.",
+      "id": "ms_mydn081u_owuc",
+      "kind": "delivered",
+      "title": "WAC Next build 202701012326: lists that fold, the allowance in a sentence",
+      "updatedAt": "2027-01-01T23:41:51.434Z"
     }
   ],
   "modelHistory": [],
@@ -7640,5 +7662,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T23:39:29.152Z"
+  "updatedAt": "2027-01-01T23:53:44.184Z"
 }
