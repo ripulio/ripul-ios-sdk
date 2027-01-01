@@ -123,8 +123,9 @@ List { … }
   - The navigation bar is hidden, and the band runs under the status bar with its title below it.
   - The list's first section starts the style's `overlap` up into the band.
   - A strip of the band's fill covers the bars, so rows that scroll up go under the band's colour and never under the status bar uncovered.
-- **The theme:** inside `CmsAppView`, host tabs get the site's theme (`cmsSiteTheme`). Elsewhere the built-in style draws in the system's colours.
-- **WAC Next's Account** uses it.
+- **The theme:** inside `CmsAppView`, host tabs get the site's theme (`cmsSiteTheme`). Elsewhere the built-in style draws in the system's colours. Give a screen outside one its theme with `.cmsSiteTheme(config)`: its header then also knows where the clock is, and on an open iPhone Duo stands beside it as the site's pages do.
+- **`back:`** puts the app's own arrow (`cmsBackArrow`) in the band, beside the title where the style has it there (`barTitleLeading`) and over it at the largest text sizes, for a screen the system's bar doesn't lead back from: a step of signing in, say (from engine 0.10.45). **`page:`** is the colour round the cards of a screen that isn't a grouped list, such as a `ScrollView` of its own cards.
+- **WAC Next's sign-in pages** use it.
 
 ## The band and the status bar (fixed 30 October 2026, after Peter's phone)
 

@@ -1833,17 +1833,17 @@ private struct CmsAppTabsView: View {
                         }
                         .equatable()
                     }
-                    .cmsSiteTheme(runtime.drawnTheme)
+                    .environment(\.cmsSiteTheme, runtime.drawnTheme)
                 } else {
                     rootView
-                        .cmsSiteTheme(runtime.drawnTheme)
+                        .environment(\.cmsSiteTheme, runtime.drawnTheme)
                 }
             case .host(let host):
                 NavigationStack(path: hostPathBinding(tab.id)) {
                     host.content()
                 }
                 // The host's own screens can draw in the site's list style.
-                .cmsSiteTheme(runtime.drawnTheme)
+                .environment(\.cmsSiteTheme, runtime.drawnTheme)
             case .feature:
                 if let slug = roots.featureSlug {
                     pageStack(slug, tabID: tab.id, isVisible: isVisible)
@@ -1902,7 +1902,7 @@ private struct CmsAppTabsView: View {
             screen.content(ctx)
                 .environment(\.screenIsShown, isVisible)
                 .environment(\.cmsShellChrome, chrome)
-                .cmsSiteTheme(runtime.drawnTheme)
+                .environment(\.cmsSiteTheme, runtime.drawnTheme)
         } else if let shell = page(route.pageSlug), CmsAppSection.isSectionShell(shell, siteShellId: loader.shellPageId) {
             CmsAppSectionListView(
                 shell: shell,

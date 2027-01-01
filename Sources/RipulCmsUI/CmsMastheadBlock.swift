@@ -340,6 +340,19 @@ struct CmsMastheadBand: View {
         #endif
     }
 
+    /// The app's own arrow over a title too large to stand beside it, in the room iOS's bar would have.
+    @ViewBuilder private var arrowRow: some View {
+        #if os(iOS)
+        if let leadingBack {
+            leadingBack.foregroundStyle(theme.color(role: style.text))
+                .padding(.leading, -Self.arrowInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { [top = ownTitleRow.top] in top + $0.size.height } action: { rowEnds?($0) }
+                .opacity(part == .rest ? 0 : 1).accessibilityHidden(part == .rest).allowsHitTesting(part != .rest)
+        }
+        #endif
+    }
+
     /// A copy that scrolls has more of its fill above it, for when the page is pulled down.
     private var ground: some View {
         CmsMastheadFill(style: style, theme: theme, goesOn: goesOn, above: part == .rest ? 400 : 0).cmsToScreenSides(bleeds)
@@ -409,6 +422,7 @@ struct CmsMastheadBand: View {
             let shared = sharesNavigationRow && style.centred && !typeSize.isAccessibilitySize
                 ? min(CGFloat(style.navigationOverlap), topInset) : 0
             VStack(alignment: style.centred ? .center : .leading, spacing: 8) {
+                arrowRow
                 if part != .row {
                     titleRow
                     bodySlot
@@ -418,7 +432,7 @@ struct CmsMastheadBand: View {
                 .padding(.horizontal, shared > 0 || fixedTop != nil ? max(64, style.padding) : style.padding)
                 .padding(.leading, ownTitleRow.leading)
                 .padding(.trailing, ownTitleRow.trailing)
-                .padding(.top, fixedTop ?? ownTitleRow.top - shared + (style.centred ? 0 : style.padding))
+                .padding(.top, fixedTop ?? ownTitleRow.top - shared + (style.centred || joined ? 0 : style.padding))
                 .padding(.bottom, style.padding + extraBottom)
                 .frame(height: part == .row ? height : nil, alignment: .top)
                 .background(ground)
@@ -1088,9 +1102,10 @@ struct CmsMastheadChrome: ViewModifier {
                 .background((pageFill ?? theme.groupedGround).ignoresSafeArea())
             }
             // What scrolls up goes under the band's colour at the status and
-            // navigation bars, never under the bars uncovered.
+            // navigation bars, never under the bars uncovered. Not where it is cut off above already: a strip of a gradient
+            // isn't the top of the whole one, and showed as a step in it.
             .overlay(alignment: .top) {
-                if !shared {
+                if !shared, !under, !scrollsAway {
                     Color.clear.frame(height: 0)
                         .background(CmsMastheadFill(style: style, theme: theme).ignoresSafeArea(edges: [.top, .horizontal]))
                         .allowsHitTesting(false)
@@ -1119,9 +1134,12 @@ public extension View {
     /// `scroll` (`over` or `under`) and `cut` (`rounded` or `straight`) override
     /// the style's: `under` cuts the list at the cut-in line, so it scrolls under
     /// the band rather than over it, as WAC's screens do.
+    ///
+    /// `back` is for a screen somebody came to from another: the app's own arrow (`cmsBackArrow`), or iOS's, in the band, beside the title
+    /// where the style puts it there. `page` is the colour round the cards of a screen that isn't a grouped list.
     func cmsSiteMasthead(_ title: String, subtitle: String? = nil, style: String? = nil,
-                         scroll: String? = nil, cut: String? = nil) -> some View {
-        modifier(CmsHostMasthead(title: title, subtitle: subtitle, style: style, scroll: scroll, cut: cut))
+                         scroll: String? = nil, cut: String? = nil, page: Color? = nil, back: (() -> Void)? = nil) -> some View {
+        modifier(CmsHostMasthead(title: title, subtitle: subtitle, style: style, scroll: scroll, cut: cut, page: page, back: back))
     }
 }
 
@@ -1131,13 +1149,19 @@ private struct CmsHostMasthead: ViewModifier {
     let style: String?
     let scroll: String?
     let cut: String?
+    let page: Color?
+    let back: (() -> Void)?
     @Environment(\.cmsSiteTheme) private var config
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.cmsBackArrow) private var arrow
     /// Set by `cmsListStyle` around this modifier: where its cards sit, for the rounded cut.
     @Environment(\.cmsListStyle) private var listStyle
 
     func body(content: Content) -> some View {
-        let resolved = CmsMasthead.style(config, named: style)
+        let named = CmsMasthead.style(config, named: style)
+        // Beside its arrow as on a page of the site's, and under it where the letters are too large for both.
+        let resolved = back != nil && named.barTitleLeading && !typeSize.isAccessibilitySize ? named.placingTitle("navigationBar") : named
         let how = CmsMasthead.scrolling(resolved, scroll: scroll, cut: cut)
         let cards = listStyle?.layout == .cards
         content
@@ -1147,10 +1171,9 @@ private struct CmsHostMasthead: ViewModifier {
                                         under: how.under, rounded: how.rounded,
                                         cutInset: cards ? 16 : nil,
                                         cutRadius: cards ? (listStyle?.cornerRadius ?? 10) : CmsMastheadChrome.formRadius,
-                                        pageFill: cards ? listStyle?.pageBackground : nil))
-            #if os(iOS)
+                                        pageFill: page ?? (cards ? listStyle?.pageBackground : nil)))
+            .environment(\.cmsLeadingBack, back.map { AnyView(CmsBandArrow(image: arrow, action: $0)) })
             .toolbar(.hidden, for: .navigationBar)
-            #endif
     }
 }
 #endif

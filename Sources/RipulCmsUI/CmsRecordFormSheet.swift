@@ -378,7 +378,7 @@ public extension CmsActionForm {
     /// Use the record form in the host's navigation stack for a local draft,
     /// or set presentation to sheet when presenting it as a sheet's content.
     /// Callbacks get validated values before mutation parameter encoding.
-    /// A refusal keeps the draft open. Back belongs to the enclosing stack.
+    /// A refusal keeps the draft open. Back belongs to the enclosing stack, or is onBack's on a page nothing pushed.
     /// Supply onDelete only for an existing item. The form confirms removal.
     /// Bounded timestamp rows use the system picker, showing the date only
     /// when the interval spans days. Feedback must have no side effects.
@@ -389,12 +389,13 @@ public extension CmsActionForm {
                             canSave: @escaping ([String: CmsJSON]) -> Bool = { _ in true },
                             feedback: (([String: CmsJSON]) -> LocalFeedback)? = nil,
                             onDelete: (() -> String?)? = nil,
+                            onBack: (() -> Void)? = nil,
                             onClose: @escaping () -> Void,
                             onSave: @escaping ([String: CmsJSON]) -> String?) -> some View {
         var action = CmsActionConfigDef(inputs: inputs)
         action.form = form
         let definition = CmsMutationDef(slug: "local", name: form.title, action: action)
-        let editor = LocalEditor(timestampBounds: timestampBounds, canSave: canSave, feedback: feedback)
+        let editor = LocalEditor(timestampBounds: timestampBounds, canSave: canSave, feedback: feedback, back: onBack)
         let deletion: (([String: CmsJSON]) async -> String?)? = onDelete.map { remove in { _ in remove() } }
         return CmsRecordFormSheet(runtime: runtime, mutation: definition, inputs: inputs, values: values,
                                   onSave: { onSave($0) }, localEditor: editor, onDelete: deletion,
@@ -406,6 +407,7 @@ public extension CmsActionForm {
         let timestampBounds: [String: ClosedRange<Date>]
         let canSave: ([String: CmsJSON]) -> Bool
         let feedback: (([String: CmsJSON]) -> LocalFeedback)?
+        var back: (() -> Void)?
 
         func check(_ values: [String: CmsJSON]) -> LocalFeedback {
             for (key, range) in timestampBounds {
@@ -1716,7 +1718,7 @@ struct CmsRecordFormSheet: View {
                                     words: mastheadStyle.lightStatusBar ? bandText : nil,
                                     busy: position == 0 && running,
                                     confirm: position == 0 && (interceptBack || reviewItem != nil || updates?.review != nil) ? exitReview : nil,
-                                    back: position > 0 ? { stepBack(from: position) } : nil))
+                                    back: position > 0 ? { stepBack(from: position) } : localEditor?.back))
         .modifier(CmsTitleRowClose(runtime: runtime, shown: presentation == .page && reviewItem?.progress != nil,
                                    joinsTitle: mastheadStyle.leadingTitle && form?.mastheadOff != true && (!showSubmit || inlineSave),
                                    words: mastheadStyle.lightStatusBar ? bandText : nil, busy: running, close: exitReview))
@@ -5840,16 +5842,7 @@ public struct CmsChoiceListScreen: View {
 
     /// The site's arrow, as its pages have it.
     private var closeArrow: some View {
-        Button { dismiss() } label: {
-            Group {
-                if let arrow { arrow.renderingMode(.template).resizable().scaledToFit().flipsForRightToLeftLayoutDirection(true).frame(width: 16, height: 16) }
-                else { Image(systemName: "arrow.backward").font(.headline.bold()) }
-            }
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Back")
-        .cmsInspectorID("Cms.recordForm.choiceBack")
+        CmsBandArrow(image: arrow, identifier: "Cms.recordForm.choiceBack") { dismiss() }
     }
 
     private func ownHeader(_ style: CmsMasthead.Style) -> some View {

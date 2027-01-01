@@ -47,10 +47,27 @@ extension EnvironmentValues {
     }
 }
 
+/// What `CmsAppView` says to everything in it, for a screen that has none round it, as before anybody has signed in.
+private struct CmsHostTheme: ViewModifier {
+    let config: CmsPortalThemeConfig?
+    @Environment(\.cmsTopChrome) private var given
+    @State private var found = CmsHostTheme.last
+    /// The last a window said, so that the next such screen has it in its first frame.
+    @MainActor private static var last = WindowTopChromeClearance()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.cmsSiteTheme, config)
+            .environment(\.cmsTopChrome, given.statusBar == nil ? found : given)
+            .background { if given.statusBar == nil { WindowTopChrome { (found, Self.last) = ($0, $0) } } }
+    }
+}
+
 extension View {
-    /// Give this screen a CMS site's theme (`CmsAppView` does this for its host tabs).
+    /// Give this screen a CMS site's theme (`CmsAppView` does this for its host tabs). Outside a `CmsAppView` a header on it learns where
+    /// the clock is from here too.
     public func cmsSiteTheme(_ config: CmsPortalThemeConfig?) -> some View {
-        environment(\.cmsSiteTheme, config)
+        modifier(CmsHostTheme(config: config))
     }
 
     /// Draw this `List` in the site's list style: `name` when given (a

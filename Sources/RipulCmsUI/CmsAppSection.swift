@@ -163,7 +163,7 @@ struct CmsAppSectionListView: View {
         .modifier(CmsHostScrollEdgeEffectModifier(hide: true))
         .navigationTitle(CmsAppSection.title(of: shell))
         .navigationBarTitleDisplayMode(.inline)
-        .cmsSiteTheme(runtime.drawnTheme)
+        .environment(\.cmsSiteTheme, runtime.drawnTheme)
         .cmsInspectorID("Cms.appSection.list")
     }
 

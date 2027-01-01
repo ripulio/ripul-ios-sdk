@@ -99,6 +99,26 @@ private extension View {
     }
 }
 
+/// Back in the page's own band: the app's arrow, or iOS's in its place.
+struct CmsBandArrow: View {
+    let image: Image?
+    var identifier = "Cms.masthead.backArrow"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let image { image.renderingMode(.template).resizable().scaledToFit().flipsForRightToLeftLayoutDirection(true).frame(width: 16, height: 16) }
+                else { Image(systemName: "arrow.backward").font(.headline.bold()) }
+            }
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+        .cmsInspectorID(identifier)
+    }
+}
+
 /// Applies only to pushed destinations. A form's discard guard wins in both styles.
 struct CmsNavigationBack: ViewModifier {
     /// Whether the system's Back is a bare arrow in the app's tint, and not on glass of its own.
