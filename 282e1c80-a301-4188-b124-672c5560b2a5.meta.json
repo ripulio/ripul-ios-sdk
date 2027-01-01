@@ -1,18 +1,6 @@
 {
   "commits": [
     {
-      "repo": "web-clock",
-      "sha": "96fc17feae747c697e2b6a13e18c5bf25a59ca8a",
-      "subject": "feat(cms): check_site and set_function say when a function uses something no engine has",
-      "timestamp": "2026-12-23T16:17:48.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "658460c08158ef8159e002d6baf01e612fa49767",
-      "subject": "chore(WACNext): the Job list's old function is gone from the live site",
-      "timestamp": "2026-12-23T16:18:46.000Z"
-    },
-    {
       "repo": "wac_next_ios",
       "sha": "c301ced192934ae8bfe2bdb217878a64013562e5",
       "subject": "docs(memories): what the phone's engine turns away, and what the site tests are for",
@@ -5999,6 +5987,18 @@
       "sha": "bda0d4fae3efff2e5c89b53dcec52f4caeef0c73",
       "subject": "Release v0.10.46 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-01T16:15:50.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "be72f3da1d71e16027ea60cda4618721c3aa1b18",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.46",
+      "timestamp": "2027-01-01T16:15:55.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b06eb399dafb4464403baf675045f2952c13299a",
+      "subject": "Engine 0.10.46: a form's link says what the form it opens has loaded; the keyboard stays as Save appears",
+      "timestamp": "2027-01-01T16:16:05.000Z"
     }
   ],
   "composerGoal": "Last checks on the new build",
@@ -7560,5 +7560,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T16:16:10.268Z"
+  "updatedAt": "2027-01-01T16:17:35.879Z"
 }
