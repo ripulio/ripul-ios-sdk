@@ -167,7 +167,9 @@ struct CmsNavigationBack: ViewModifier {
                 .environment(\.cmsLeadingBack, joined ? arrow.map { AnyView(button($0)) } : nil)
                 .modifier(CmsStableNavigationBar())
                 .navigationBarBackButtonHidden((arrow != nil && !joined) || busy || confirm != nil)
-                .cmsHideBarForInlineBack(joined)
+                // One view either way. A form that shows Save once something is changed has its bar back then, and with a view for each the
+                // page was made again at the first key: the keyboard went, and where it had been scrolled to (1 January 2027).
+                .toolbar(joined ? .hidden : .automatic, for: .navigationBar)
                 .toolbar {
                     if let arrow, !joined {
                         if #available(iOS 26, *) {

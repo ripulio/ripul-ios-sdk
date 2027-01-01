@@ -68,8 +68,11 @@ public struct CmsFormDef: Codable, Equatable {
     public struct Link: Codable, Equatable {
         public var icon: String?
         public var title: String
-        /// The line under it, a template over the form's values.
+        /// The line under it, a template over the form's values. Where it opens a form that reads its own record (`load`), over that record:
+        /// what is changed there is said here, and again once it has been.
         public var detail: String?
+        /// What a `field` says while there is nothing in `detail`, as an input's own does.
+        public var placeholder: String?
         /// `field`: drawn as one of the form's own, `title` its name over `detail`. `destructive`: words in red in the middle. A row of a list without.
         public var look: String?
         public var open: Open?

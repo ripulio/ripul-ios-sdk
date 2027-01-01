@@ -1534,6 +1534,26 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(CmsRecordFormRequest.values(term.spec, row: term.row)["by"], .string("{term}"), "what somebody typed is not a slot")
     }
 
+    /// A link to a form that reads its own record: this form says whose it is, and the other's values stay templates over what it reads. Its
+    /// line is over that record too, nothing until it has come, and blank where there is nothing in it.
+    @MainActor
+    func testALinkToAFormWithARecordOfItsOwn() throws {
+        let values = CmsFormValues(inputs: [json(CmsActionInputDef.self, #"{"name":"name","type":"string"}"#)], computed: [], draft: ["name": .text("Cafe")])
+        let spec = try XCTUnwrap(CmsRowFormSpec(json(CmsJSON.self, #"""
+        { "mutationSlug": "place", "load": { "querySlug": "places", "params": { "job": "{id}", "called": "{name}" } }, "values": { "address": "{address}", "name": "{title}" } }
+        """#)))
+        let runtime = CmsRuntime(cmsId: "halls", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        let request = try XCTUnwrap(CmsRecordFormRequest.linked(spec, from: values, record: ["id": .number(3), "name": .string("Old")], runtime: runtime))
+        XCTAssertEqual(request.spec.values, ["address": "{address}", "name": "{title}"])
+        XCTAssertEqual(CmsRecordFormRequest.params(try XCTUnwrap(request.spec.load), row: request.row), ["job": "3", "called": "Cafe"])
+
+        let read = { (rows: [[String: CmsJSON]]) -> CmsRuntime.QueryState in .ok(CmsQueryResult(rows: rows, schema: [])) }
+        XCTAssertNil(CmsRecordFormSheet.words("{symbol}{rate}", from: .loading))
+        XCTAssertEqual(CmsRecordFormSheet.words("{symbol}{rate}", from: read([["symbol": .string("£"), "rate": .string("12.50")], ["rate": .string("9")]])), "£12.50")
+        XCTAssertEqual(CmsRecordFormSheet.words("At {address}", from: read([["address": .null]])), "")
+        XCTAssertEqual(CmsRecordFormSheet.words("At {address}", from: read([])), "")
+    }
+
     /// A layout on a form is drawn from what the form holds now, as a card's is from its row: what is chosen, its label and its own columns,
     /// and what was worked out. One whose `when` doesn't hold is nothing.
     func testALayoutOnAFormShowsWhatIsChosen() throws {

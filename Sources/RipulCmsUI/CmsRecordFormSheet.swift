@@ -142,9 +142,8 @@ struct CmsRecordFormRequest: Identifiable {
         return nil
     }
 
-    /// What a form's link opens, its `values` filled from that form as it stands. One slot alone is the value itself, as on a card's row.
-    @MainActor
-    static func linked(_ spec: CmsRowFormSpec, from values: CmsFormValues, record: [String: CmsJSON], runtime: CmsRuntime) -> CmsRecordFormRequest? {
+    /// A form as it stands, as the row that what it leads to is opened on: its record, what has been entered over that, and what is worked out.
+    static func row(from values: CmsFormValues, record: [String: CmsJSON]) -> [String: CmsJSON] {
         var row = record.merging(CmsActionForm.showValues(values.inputs, draft: values.draft)) { $1 }
         for def in values.computed {
             switch values.value(def.name) {
@@ -153,6 +152,20 @@ struct CmsRecordFormRequest: Identifiable {
             case .blank: row[def.name] = nil
             }
         }
+        return row
+    }
+
+    /// What a form asks its record with (`load`), from the row it is opened on.
+    static func params(_ load: CmsRowFormSpec.Load, row: [String: CmsJSON]) -> [String: String] {
+        load.params.mapValues { CmsFormText.fill($0) { name, _ in row[name].map { CmsCards.text($0) } ?? "" } }
+    }
+
+    /// What a form's link opens, its `values` filled from that form as it stands. One slot alone is the value itself, as on a card's row.
+    @MainActor
+    static func linked(_ spec: CmsRowFormSpec, from values: CmsFormValues, record: [String: CmsJSON], runtime: CmsRuntime) -> CmsRecordFormRequest? {
+        let row = row(from: values, record: record)
+        // One that reads its own record is filled from that. This form only says which.
+        guard spec.load == nil else { return opening(spec, row: row, runtime: runtime) }
         let given = spec.values.mapValues { template in slot(template).flatMap { row[$0] } ?? .string(values.fill(template)) }
         var spec = spec
         // Filled already: a brace somebody typed is not a slot.
@@ -3342,17 +3355,45 @@ struct CmsRecordFormSheet: View {
         }
     }
 
-    @ViewBuilder
+    /// The record of the form a link opens, where that reads its own.
+    private func linkedRecord(_ link: CmsFormDef.Link) -> (slug: String, params: [String: CmsJSON])? {
+        guard let load = CmsRowFormSpec(link.open?.form)?.load else { return nil }
+        return (load.querySlug, CmsRecordFormRequest.params(load, row: CmsRecordFormRequest.row(from: values, record: recordValues)).mapValues(CmsJSON.string))
+    }
+
+    /// What a link says, or nil while that is still being read.
+    private func words(_ link: CmsFormDef.Link) -> String? {
+        guard let record = linkedRecord(link) else { return link.detail.map(values.fill) ?? "" }
+        return Self.words(link.detail ?? "", from: runtime.optionList(record.slug, params: record.params))
+    }
+
+    /// A line over another form's record, as a card's is over its row.
+    static func words(_ template: String, from record: CmsRuntime.QueryState) -> String? {
+        guard case .ok(let read) = record else { return nil }
+        return CmsListRowLayout.fill(template, row: read.rows.first ?? [:]) { CmsCards.presentation($0, columns: []) } ?? ""
+    }
+
     private func linkRow(_ link: CmsFormDef.Link) -> some View {
-        let detail = link.detail.map(values.fill) ?? ""
+        let record = linkedRecord(link)
+        return linkButton(link, words: words(link))
+            .task(id: record.map { String(runtime.optionListGeneration) + ":" + CmsRuntime.optionListKey($0.slug, params: $0.params) }) {
+                if let record { runtime.ensureOptionList(record.slug, params: record.params) }
+            }
+    }
+
+    @ViewBuilder
+    private func linkButton(_ link: CmsFormDef.Link, words: String?) -> some View {
+        let detail = words ?? ""
         switch link.look {
         case "field":
+            let empty = words?.isEmpty == true ? link.placeholder : nil
             Button { follow(link) } label: {
-                CmsUnderlinedValue(theme: theme, label: link.title, value: detail, tint: theme.formValue(theme.accent),
-                                   mark: link.open?.copy == nil ? "chevron.right" : "doc.on.doc")
+                CmsUnderlinedValue(theme: theme, label: link.title, value: empty ?? (detail.isEmpty ? " " : detail),
+                                   tint: empty == nil ? theme.formValue(theme.accent) : theme.formHint(theme.textSecondary),
+                                   mark: link.open?.copy == nil ? "chevron.right" : "doc.on.doc", lines: nil)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(detail.isEmpty ? link.title : "\(link.title), \(detail)")
+            .accessibilityLabel((empty ?? detail).isEmpty ? link.title : "\(link.title), \(empty ?? detail)")
             .accessibilityHint(link.open?.copy == nil ? "" : "Copies it")
             .cmsInspectorID("Cms.recordForm.link")
         case "destructive":
@@ -6400,14 +6441,11 @@ struct CmsRecordFormPresenter: ViewModifier {
                 deleteLabel: request.spec.deleteLabel,
                 editLabel: request.spec.editLabel,
                 load: request.spec.load.map { load in
-                    let params = load.params.mapValues { template -> CmsJSON in
-                        CmsParameterKinds.typedParam(CmsFormText.fill(template) { name, _ in request.row[name].map { CmsCards.text($0) } ?? "" },
-                                                     type: "string")
-                    }
-                    return (slug: load.querySlug, params: params,
-                            fill: { loaded in
-                                loaded.filter { again.contains($0.key) }.merging(CmsRecordFormRequest.values(request.spec, row: loaded)) { $1 }
-                            })
+                    (slug: load.querySlug,
+                     params: CmsRecordFormRequest.params(load, row: request.row).mapValues { CmsParameterKinds.typedParam($0, type: "string") },
+                     fill: { loaded in
+                         loaded.filter { again.contains($0.key) }.merging(CmsRecordFormRequest.values(request.spec, row: loaded)) { $1 }
+                     })
                 },
                 onSave: { params in await run(mutation.slug, params: params) },
                 onDelete: delete.map { def in { values in
@@ -6564,6 +6602,8 @@ struct CmsUnderlinedValue: View {
     let tint: Color
     var image: CmsPlatformImage?
     var mark = "chevron.right"
+    /// Nil for as many as it takes, as an address does.
+    var lines: Int? = 1
     @Environment(\.cmsEvenFields) private var isEven
 
     var body: some View {
@@ -6572,7 +6612,7 @@ struct CmsUnderlinedValue: View {
             HStack(spacing: 6) {
                 if let image { Image(cmsPlatformImage: image).resizable().frame(width: 24, height: 24) }
                 Text(value).font(theme.lettered(.formValue, theme.font(.body, weight: .medium))).foregroundStyle(tint)
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(lines).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 // Its own grey: on a menu's label the system's is a paler tint.
                 Image(systemName: mark).font(.footnote.weight(.semibold)).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
