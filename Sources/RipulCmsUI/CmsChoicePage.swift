@@ -83,6 +83,8 @@ struct CmsChoicePage {
         return inputs.filter { !hidden.contains($0.name) }
     }
 
+    /// What was chosen, in the summary's words. Where everything asked for is answered and the summary names something that isn't ("{day_of_month}" of a
+    /// payday on the month's last day), the last choice made says it.
     func text(_ draft: Draft, explanation: Bool = false) -> String? {
         let fields = visible(draft)
         var labels = CmsActionForm.showValues(fields, draft: draft)
@@ -98,7 +100,10 @@ struct CmsChoicePage {
             let filled = CmsFormSteps.fill(template, values: labels)
             if filled.missing.isEmpty { return filled.value.displayString }
         }
-        return explanation ? nil : labels[selector.name]?.displayString
+        guard !explanation else { return nil }
+        let isAnswered = fields.allSatisfy { labels[$0.name]?.displayString.isEmpty == false }
+        let last = template != nil && isAnswered ? fields.last { $0.options?.choices.isEmpty == false } : nil
+        return labels[last?.name ?? selector.name]?.displayString
     }
 
     func validated(_ draft: Draft) -> CmsActionForm.Validation {

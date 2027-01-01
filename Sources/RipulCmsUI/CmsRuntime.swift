@@ -722,6 +722,8 @@ public final class CmsRuntime: ObservableObject {
     public let queriesDidChange = PassthroughSubject<String, Never>()
     /// Emits each query a mutation invalidated, loaded or not (Home Screen widgets).
     let queryInvalidated = PassthroughSubject<String, Never>()
+    /// The row of the side a form turned to, for the card it was opened from (`row.flip`).
+    let cardTurned = PassthroughSubject<[String: CmsJSON], Never>()
 
     /// Snapshot of all query states on this runtime. Diagnostics views reading the
     /// whole map subscribe to key additions via `queryDirectoryVersion`; display blocks

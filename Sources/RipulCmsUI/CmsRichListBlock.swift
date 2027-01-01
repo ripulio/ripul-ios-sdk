@@ -116,38 +116,38 @@ struct CmsRichListSpec: Equatable {
         }
     }
 
-    /// A card with two sides (`row.flip`): what the other one says, in a column of its own (`sideColumn`: an object, whose values stand over the
-    /// row's) or one column for another (`columnMap`). `{ flip: true }` on a part of the row's design turns it over.
+    /// A card with two sides (`row.flip`). The other one is another row of the list (`sideOf`: a row with something in this column is the other side
+    /// of the row whose key it holds), or other columns of the same one (`columnMap`). `{ flip: true }` on a part of the row's design turns it over.
     struct Flip: Equatable {
         var whenColumn: String?
         var flagKey: String
-        var sideColumn: String?
+        var sideOf: String?
         var columnMap: [String: String]
 
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
             whenColumn = o.nonEmptyString("whenColumn")
             flagKey = o.nonEmptyString("flagKey") ?? "__flipped"
-            sideColumn = o.nonEmptyString("sideColumn")
+            sideOf = o.nonEmptyString("sideOf")
             columnMap = (o.object("columnMap") ?? [:]).compactMapValues(\.stringValue)
         }
 
-        /// Whether this row has another side.
-        func holds(_ row: [String: CmsJSON]) -> Bool {
-            if let whenColumn, !CmsRichListRow.bool(row, whenColumn) { return false }
-            return sideColumn.map { row.object($0)?.isEmpty == false } ?? true
-        }
-
-        /// The row as the side it shows has it, with which side that is.
-        func side(of row: [String: CmsJSON], flipped: Bool) -> [String: CmsJSON] {
-            guard holds(row) else { return row }
-            var shown = row
-            if flipped {
-                for (column, source) in columnMap { if let value = row[source] { shown[column] = value } }
-                if let sideColumn, let other = row.object(sideColumn) { shown.merge(other) { $1 } }
+        /// The rows that are cards of their own, each with its other side. One that says whose other side it is goes with that one. Where that one
+        /// isn't listed, or has another already, it stays a card.
+        func cards(_ rows: [[String: CmsJSON]], rowKey: String) -> [(row: [String: CmsJSON], other: [String: CmsJSON]?)] {
+            func holds(_ row: [String: CmsJSON]) -> Bool { whenColumn.map { CmsRichListRow.bool(row, $0) } ?? true }
+            guard let sideOf else {
+                return rows.map { row in (row, holds(row) ? row.merging(columnMap.compactMapValues { row[$0] }) { $1 } : nil) }
             }
-            shown[flagKey] = .bool(flipped)
-            return shown
+            var alone = Set(rows.filter { CmsRichListRow.string($0, sideOf).isEmpty }.map { CmsRichListRow.string($0, rowKey) })
+            var sides: [String: [String: CmsJSON]] = [:]
+            let cards = rows.filter { row in
+                let owner = CmsRichListRow.string(row, sideOf)
+                guard !owner.isEmpty, alone.remove(owner) != nil else { return true }
+                sides[owner] = row
+                return false
+            }
+            return cards.map { row in (row, CmsRichListRow.string(row, sideOf).isEmpty && holds(row) ? sides[CmsRichListRow.string(row, rowKey)] : nil) }
         }
     }
 
@@ -212,6 +212,12 @@ struct CmsRichListSpec: Equatable {
         var sectionFooterColumn: String?
         var sectionHeaderHidden: Bool
         var disclosure: Disclosure?
+
+        /// The columns that say where among the others a row stands.
+        var columns: [String] {
+            [sliceColumn, joinsNextColumn, rowKindColumn, revealTokenColumn, sectionColumn, sectionTitleColumn, sectionFooterColumn]
+                .compactMap { $0 }.filter { !$0.hasPrefix("=") }
+        }
 
         init?(_ json: CmsJSON?) {
             guard let o = json?.objectValue else { return nil }
@@ -512,14 +518,21 @@ struct CmsRichListSpec: Equatable {
     var grouping: Grouping?
     var interactions: Interactions?
 
-    /// The rows as their cards stand, each on the side it shows. It stays the row it is.
+    /// Where a row of a card with two sides keeps the one it doesn't show, for a form opened from it to turn to (`CmsRecordFormRequest.turned`).
+    static let otherSide = "__other_side"
+
+    /// The rows as their cards stand, each on the side it shows, and which side that is on one with two. It stays the row it is, where it is.
     func showing(_ rows: [[String: CmsJSON]], flipped: Set<String>) -> [[String: CmsJSON]] {
         guard let flip else { return rows }
-        return rows.map { row in
-            let key = row[rowKey]
-            var shown = flip.side(of: row, flipped: flipped.contains(CmsRichListRow.string(row, rowKey)))
-            shown[rowKey] = key
-            return shown
+        let place = [rowKey] + (grouping?.columns ?? [])
+        return flip.cards(rows, rowKey: rowKey).map { row, other in
+            guard var back = other else { return row }
+            var front = row
+            for column in place { back[column] = row[column] }
+            (front[flip.flagKey], back[flip.flagKey]) = (.bool(false), .bool(true))
+            if flipped.contains(CmsRichListRow.string(row, rowKey)) { swap(&front, &back) }
+            front[Self.otherSide] = .object(back)
+            return front
         }
     }
 
@@ -851,6 +864,12 @@ struct CmsRichListBlockView: View {
             if !querySlug.isEmpty { runtime.ensureLoaded(querySlug) }
             if let sq = spec.stateQuery, !sq.isEmpty { runtime.ensureLoaded(sq) }
         }
+        .onReceive(runtime.cardTurned) { row in
+            // A form opened from a card with two sides was turned to the other one's: the card shows the side that was last open.
+            let key = CmsRichListRow.string(row, spec.rowKey)
+            guard let flip = spec.flip, case .bool(let turned)? = row[flip.flagKey], !key.isEmpty else { return }
+            if turned { flipped.insert(key) } else { flipped.remove(key) }
+        }
         .onDisappear {
             pendingTap.cancel()
             if runtime.floatingBatchBar?.id == block.id {
@@ -864,7 +883,7 @@ struct CmsRichListBlockView: View {
 
     private func turnOver(_ row: [String: CmsJSON], spec: CmsRichListSpec) {
         let key = CmsRichListRow.string(row, spec.rowKey)
-        guard let flip = spec.flip, flip.holds(row), !key.isEmpty else { return }
+        guard let flip = spec.flip, row[flip.flagKey] != nil, !key.isEmpty else { return }
         if flipped.remove(key) == nil { flipped.insert(key) }
     }
 

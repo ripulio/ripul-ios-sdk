@@ -103,27 +103,66 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(CmsRichListSpec(props: ["querySlug": .string("jobs")]).title.textColumn, "title", "and what it reads by itself")
     }
 
-    /// A card with another side: turned, it says that over what it says of itself, and it stays the row it is.
-    func testACardShowsItsOtherSide() throws {
-        let props = try JSONDecoder().decode([String: CmsJSON].self, from: Data(#"{"querySlug":"entries","rowKey":"key","row":{"flip":{"sideColumn":"planned"}}}"#.utf8))
-        let rows = try JSONDecoder().decode([[String: CmsJSON]].self, from: Data(#"""
-        [{"key":"a","hours":"4h","pay":"£40","planned":{"key":"x","hours":"5h"}},{"key":"b","hours":"1h"}]
-        """#.utf8))
-        let spec = CmsRichListSpec(props: props)
-        XCTAssertEqual(spec.showing(rows, flipped: []).map { $0["hours"] }, [.string("4h"), .string("1h")])
-        let shown = spec.showing(rows, flipped: ["a", "b"])
-        XCTAssertEqual(shown[0]["hours"], .string("5h"))
-        XCTAssertEqual(shown[0]["pay"], .string("£40"), "what the other side doesn't say stands")
-        XCTAssertEqual(shown[0]["key"], .string("a"), "the row it is")
-        XCTAssertEqual(shown[0]["__flipped"], .bool(true), "a part of its design can be for one side alone")
-        XCTAssertEqual(shown[1], rows[1], "one with no other side has nothing else to show")
+    /// A card whose other side is another row of the list (the website's rules, CalendarAndRichListExtensions.test.ts): the two are one card, which stays the
+    /// row it is, where it is.
+    func testACardShowsTheRowThatIsItsOtherSide() throws {
+        func decoded<T: Decodable>(_ json: String) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+        let spec = CmsRichListSpec(props: try decoded(#"{"querySlug":"entries","rowKey":"key","row":{"flip":{"sideOf":"side_of"}},"grouping":{"sectionColumn":"week"}}"#))
+        let rows: [[String: CmsJSON]] = try decoded(#"""
+        [{"key":"plan","side_of":"a","week":"1","hours":"5h","note":"As planned"},{"key":"a","week":"2","hours":"4h","pay":"£40"},{"key":"b","hours":"1h"},
+         {"key":"again","side_of":"a","hours":"6h"},{"key":"lost","side_of":"nobody","hours":"7h"}]
+        """#)
+        // Each side comes with the other one, for a form opened from it to turn to.
+        func sides(_ flipped: Set<String>) -> [(shown: [String: CmsJSON], back: [String: CmsJSON]?)] {
+            spec.showing(rows, flipped: flipped).map { row in
+                var shown = row
+                let back = shown.removeValue(forKey: CmsRichListSpec.otherSide)?.objectValue
+                return (shown, back)
+            }
+        }
+        let first = sides([]).map(\.shown)
+        XCTAssertEqual(first.map { $0["key"] }, ["a", "b", "again", "lost"].map(CmsJSON.string), "one that says it is another side too, and one whose other isn't listed, are cards of their own")
+        XCTAssertEqual(first.map { $0["__flipped"] }, [.bool(false), nil, nil, nil], "a part of its design can be for a card with two sides, and for one of them")
+        XCTAssertEqual(first[0]["hours"], .string("4h"))
+        let turned = sides(["a", "b", "lost"]).map(\.shown)
+        XCTAssertEqual(turned[0], ["key": .string("a"), "side_of": .string("a"), "week": .string("2"), "hours": .string("5h"), "note": .string("As planned"), "__flipped": .bool(true)],
+                       "all the other row says, in its own place")
+        XCTAssertEqual(Array(turned.dropFirst()), Array(first.dropFirst()), "one with no other side has nothing else to show")
+        XCTAssertEqual(sides([]).map(\.back), [turned[0], nil, nil, nil])
+        XCTAssertEqual(sides(["a"]).map(\.back), [first[0], nil, nil, nil])
+        XCTAssertEqual(spec.showing([rows[1], rows[2]], flipped: ["a"]), [rows[1], rows[2]])
         XCTAssertEqual(CmsRichListSpec(props: ["rowKey": .string("key")]).showing(rows, flipped: ["a"]), rows, "a list whose cards have one side")
         // Column by column, as the website's first flip was written.
-        let mapped = CmsRichListSpec(props: try JSONDecoder().decode([String: CmsJSON].self, from: Data(#"{"rowKey":"key","row":{"flip":{"columnMap":{"hours":"pay"}}}}"#.utf8)))
-        XCTAssertEqual(mapped.showing(rows, flipped: ["a"])[0]["hours"], .string("£40"))
-        XCTAssertEqual(mapped.showing(rows, flipped: ["a"]).map { $0["__flipped"] }, [.bool(true), .bool(false)])
+        let mapped = CmsRichListSpec(props: try decoded(#"{"rowKey":"key","row":{"flip":{"columnMap":{"hours":"pay"},"whenColumn":"pay"}}}"#))
+        XCTAssertEqual(mapped.showing(rows, flipped: ["a", "b"]).map { $0["hours"] }, ["5h", "£40", "1h", "6h", "7h"].map(CmsJSON.string))
+        XCTAssertEqual(mapped.showing(rows, flipped: ["a"]).map { $0["__flipped"] }, [nil, .bool(true), nil, nil, nil])
         guard case .flip? = CmsCardAction(.object(["flip": .bool(true)])) else { return XCTFail("the action that turns it") }
         XCTAssertNil(CmsCardAction(.object(["flip": .bool(false)])))
+    }
+
+    /// A form opened from a card with two sides can turn to the one the other side opens, and back.
+    func testAFormTurnsToTheOneOfItsCardsOtherSide() throws {
+        func decoded<T: Decodable>(_ json: String) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+        let spec = CmsRichListSpec(props: try decoded(#"{"querySlug":"entries","rowKey":"key","row":{"flip":{"sideOf":"side_of"}}}"#))
+        let rows: [[String: CmsJSON]] = try decoded(#"""
+        [{"key":"a","kind":"shift","hours":"4h"},{"key":"plan","side_of":"a","kind":"planned","hours":"5h"},{"key":"b","kind":"shift","hours":"1h"}]
+        """#)
+        let link = try XCTUnwrap(CmsRowFormSpec(try decoded(#"""
+        {"mutationSlug":"edit","onlyWhen":{"column":"kind","in":["shift","planned"]},"variants":[{"when":{"column":"kind","equals":"planned"},"mutationSlug":"edit_planned"}]}
+        """#)))
+        let shown = spec.showing(rows, flipped: []), opened = CmsRecordFormRequest(spec: link, row: shown[0])
+        XCTAssertEqual(opened.spec.mutationSlug, "edit")
+        let other = try XCTUnwrap(opened.turned)
+        XCTAssertEqual(other.spec.mutationSlug, "edit_planned")
+        XCTAssertEqual(other.row["hours"], .string("5h"))
+        XCTAssertEqual(other.row["__flipped"], .bool(true), "what the card is told, to show the side last open")
+        XCTAssertEqual(other.row["key"], .string("a"))
+        let back = try XCTUnwrap(other.turned)
+        XCTAssertEqual([back.spec.mutationSlug, back.row.string("hours")], ["edit", "4h"])
+        XCTAssertNotEqual(back.id, opened.id, "a form of its own, read again")
+        XCTAssertNil(CmsRecordFormRequest(spec: link, row: shown[1]).turned, "a card with one side")
+        let shifts = try XCTUnwrap(CmsRowFormSpec(try decoded(#"{"mutationSlug":"edit","onlyWhen":{"column":"kind","in":["shift"]}}"#)))
+        XCTAssertNil(CmsRecordFormRequest(spec: shifts, row: shown[0]).turned, "the other side has no form")
     }
 
     /// The cards of a list stand off the page as the site's list style has its cards do.

@@ -21,7 +21,7 @@ final class CmsChoicePageTests: XCTestCase {
            {"name":"day","type":"string","required":true,"showWhen":{"input":"frequency","in":["w"]},
             "options":{"strict":true,"choices":[{"value":"fri","label":"Friday"},{"value":"thu","label":"Thursday"}]}},
            {"name":"kind","type":"string","required":true,"showWhen":{"input":"frequency","in":["m"]},
-            "options":{"strict":true,"choices":[{"value":"fixed"},{"value":"last"}]}},
+            "options":{"strict":true,"choices":[{"value":"fixed"},{"value":"last","label":"The last day"}]}},
            {"name":"number","type":"integer","required":true,"showWhen":{"input":"kind","in":["fixed"]},
             "options":{"strict":true,"choices":[{"value":"7","label":"7th"}]}}]}
         """#
@@ -72,7 +72,10 @@ final class CmsChoicePageTests: XCTestCase {
         XCTAssertTrue(page.validated(editing).ready)
         XCTAssertNil(page.validated(editing).values["day"])
         editing["kind"] = .text("last")
-        XCTAssertEqual(page.text(editing), "Monthly")
+        XCTAssertEqual(page.text(editing), "The last day", "the summary names a day that isn't asked for now")
+        editing["kind"] = .text("")
+        XCTAssertEqual(page.text(editing), "Monthly", "until what is asked for is answered")
+        editing["kind"] = .text("last")
         XCTAssertNil(page.validated(editing).values["number"])
     }
 

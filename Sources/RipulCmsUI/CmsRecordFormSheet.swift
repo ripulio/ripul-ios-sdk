@@ -28,6 +28,8 @@ struct CmsRecordFormRequest: Identifiable {
     var opened: Destination?
     /// Which form it is, for one that is left to finish later.
     var kept = CmsKeptFormSource()
+    /// What was tapped, before its row chose a form of it.
+    private var link: CmsRowFormSpec?
 
     struct Custom {
         var title: String? = nil
@@ -144,6 +146,17 @@ struct CmsRecordFormRequest: Identifiable {
     init(spec: CmsRowFormSpec, row: [String: CmsJSON]) {
         self.spec = spec.form(for: row)
         self.row = row
+        link = spec
+    }
+
+    /// The form of its card's other side, for one opened from a card with two (`row.flip`).
+    var turned: CmsRecordFormRequest? {
+        guard let link, let other = row.object(CmsRichListSpec.otherSide) else { return nil }
+        var (next, back) = (CmsRecordFormRequest(spec: link, row: other), row)
+        guard next.spec.applies(to: other), !next.spec.needsNewerApp, next.spec.opens == nil, next.spec.needs == nil else { return nil }
+        back[CmsRichListSpec.otherSide] = nil
+        next.row[CmsRichListSpec.otherSide] = .object(back)
+        return next
     }
 
     /// What is shut on the form, and why, in this record's words.
@@ -495,6 +508,7 @@ struct CmsRecordFormSheet: View {
         }
     }
     @State private var feedbackMemo = FeedbackMemo()
+    @Environment(\.cmsFormTurn) private var formTurn
 
     @State private var restoreRequired = false
     @State private var running = false
@@ -683,7 +697,9 @@ struct CmsRecordFormSheet: View {
     /// Cards that hold their own headings sit closer together.
     private var headingsInside: Bool { raisedCards && form?.headingPlacement == "inside" }
     private var numberedCards: Bool { form?.style == "numberedCards" && !hasSteps }
-    private var isProgressBadges: Bool { numberedCards && form?.badgeStyle == "progress" }
+    private var isProgressBadges: Bool { numberedCards && (form?.badgeStyle == "progress" || form?.badgeStyle == "ring") }
+    /// Raised cards with their headings on them, each with its number in a ring beside it.
+    private var ringed: Bool { raisedCards && form?.badgeStyle == "ring" }
     private var panelSections: Bool { form?.style == "singleCard" && form?.sectionStyle == "panels" && !hasSteps }
     private var isCardStyle: Bool { numberedCards || ((form?.style == "cards" || form?.style == "singleCard") && !hasSteps) }
     /// Its fields stand on cards of the form's own, and not in the system's grouped list.
@@ -852,7 +868,8 @@ struct CmsRecordFormSheet: View {
         guard let spec = input.badge?.objectValue, let column = spec.string("column"),
               let look = spec.object("values")?.object(CmsCards.text(recordValues[column])),
               let text = look.string("text"), !text.isEmpty else { return nil }
-        return .init(text: text, color: runtime.color(look.string("color")) ?? runtime.theme.textSecondary)
+        return .init(text: text, color: runtime.color(look.string("color")) ?? runtime.theme.textSecondary, label: look.string("label"),
+                     turns: formTurn != nil && spec.object("tap")?.bool("flip") == true, isReady: !interceptBack)
     }
 
     /// The draft as `showWhen` and a choice list's `params` read it.
@@ -2113,7 +2130,7 @@ struct CmsRecordFormSheet: View {
         return VStack(alignment: .leading, spacing: 12) {
             if showsKeptLine { keptLine }
             // What went wrong is said beside the button. A form whose button has no place for it says it here.
-            if let failure, !showSubmit || (isProgressBadges && !numbered) { cardBanner(failure, retry: nil).id(Self.refusal) }
+            if let failure, !showSubmit || (isProgressBadges && !numbered) || ringed { cardBanner(failure, retry: nil).id(Self.refusal) }
             if form?.style == "singleCard" {
                 FormLayer { AnyView(self.singleCard) }
             } else {
@@ -2124,6 +2141,9 @@ struct CmsRecordFormSheet: View {
                     numberedSubmit
                 } else if isProgressBadges {
                     cardSaveButton(ready: canTapSave)
+                } else if ringed {
+                    // The steps of a page that is there all along have nothing to cancel.
+                    cardSaveButton(ready: canTapSave).frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     submitRow
                 }
@@ -2190,10 +2210,21 @@ struct CmsRecordFormSheet: View {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// A step's number in a ring. `progress` has a tick in its place once the step is done. `ring` keeps the number, and says so to VoiceOver alone.
     @ViewBuilder
     private func progressBadge(number: Int, done: Bool) -> some View {
         let side = max(26, numberCircle - 2)
-        if done {
+        if form?.badgeStyle == "ring" {
+            let side = max(20, numberCircle * 5 / 7)
+            Text(String(number))
+                .font(runtime.theme.font(size: 13, weight: .semibold))
+                .foregroundStyle(runtime.theme.accent)
+                .fixedSize()
+                .frame(width: side, height: side)
+                .overlay(Circle().stroke(runtime.theme.accent, lineWidth: 1))
+                .accessibilityLabel("Done").accessibilityHidden(!done)
+                .cmsInspectorID("Cms.recordForm.badge")
+        } else if done {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: side - 2))
                 .foregroundStyle(runtime.theme.success)
@@ -2733,7 +2764,7 @@ struct CmsRecordFormSheet: View {
         // On its card and not over it: one with words under it, a step's, and the first under a page's header, which that card cuts into.
         // Where that first one has a heading, the form's others have theirs where it does: one form had headings of two kinds.
         let first = mastheadCardFill == nil ? nil : firstSection
-        let isOnCard = headingsInside || hasSteps || words != nil || place == first || first.flatMap { form?.sections[$0].heading } != nil
+        let isOnCard = headingsInside || ringed || hasSteps || words != nil || place == first || first.flatMap { form?.sections[$0].heading } != nil
         // A message on its own is a line between the cards, and some lists draw each item as a card.
         let bare = entries.allSatisfy { if case .message = $0 { return true } else { return drawsCards($0) } }
         let sheet = inSheet
@@ -2742,33 +2773,52 @@ struct CmsRecordFormSheet: View {
                 raisedHeading(heading, size: 13, weight: sheet ? .semibold : .regular)
                     .padding(.horizontal, 4).padding(.top, sheet ? 8 : 10)
             }
-            // A step asks few things, and they stand further apart.
-            VStack(alignment: .leading, spacing: hasSteps ? 20 : 12) {
-                if isOnCard, section.heading != nil || words != nil {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let heading = section.heading { raisedHeading(heading, size: headingsInside ? 14 : 17, weight: .semibold, onCard: true) }
-                        if let words {
-                            Text(words)
-                                .font(theme.lettered(.formSmallPrint, theme.font(size: 13, weight: .regular)))
-                                .foregroundStyle(theme.formSmallPrint(theme.textSecondary))
-                                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 12) {
+                if ringed, !bare, section.heading != nil {
+                    progressBadge(number: sectionNumber(at: place), done: isSectionDone(section)).padding(.top, 1)
+                }
+                // A step asks few things, and they stand further apart.
+                VStack(alignment: .leading, spacing: hasSteps ? 20 : 12) {
+                    if isOnCard, section.heading != nil || words != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let heading = section.heading {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    raisedHeading(heading, size: headingsInside && !ringed ? 14 : 17, weight: .semibold, onCard: true)
+                                    if let help = named(by: section)?.helpAction { CmsHelpMark(help: help, label: heading, theme: runtime.theme) }
+                                }
+                            }
+                            if let words {
+                                Text(words)
+                                    .font(theme.lettered(.formSmallPrint, theme.font(size: 13, weight: .regular)))
+                                    .foregroundStyle(theme.formSmallPrint(theme.textSecondary))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    if let page = choicePage(section) {
+                        choicePageRow(page, index: place)
+                    } else {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                            if index > 0 && section.dividers { CmsFormLine(theme: theme) }
+                            Group { if drawsCards(entry) { cardItem(entry) } else { cardItem(entry).padding(.horizontal, bare ? 4 : 0) } }
+                                .modifier(entryPlace(entry, in: section, at: place))
                         }
                     }
                 }
-                if let page = choicePage(section) {
-                    choicePageRow(page, index: place)
-                } else {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                        if index > 0 && section.dividers { CmsFormLine(theme: theme) }
-                        Group { if drawsCards(entry) { cardItem(entry) } else { cardItem(entry).padding(.horizontal, bare ? 4 : 0) } }
-                            .modifier(entryPlace(entry, in: section, at: place))
-                    }
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .modifier(CmsRaisedCard(theme: theme, inset: bare ? nil : sheet || headingsInside || hasSteps ? 16 : 20))
         }
         .padding(.top, standsApart(section, entries) ? 8 : 0)
     }
+
+    /// The first field of a raised card, where it has the heading's own name: it is said once, in the heading, with the field's help beside it.
+    private func named(by section: CmsFormDef.Section) -> CmsActionInputDef? {
+        guard raisedCards, let heading = section.heading, case .input(let name)? = section.items.first,
+              let field = input(name), field.displayLabel == heading else { return nil }
+        return field
+    }
+    private func isNamedByHeading(_ name: String) -> Bool { raisedCards && form?.sections.contains { named(by: $0)?.name == name } == true }
 
     /// A tick alone on its card is a question of its own, set a little apart from the cards above it.
     private func standsApart(_ section: CmsFormDef.Section, _ entries: [CmsFormDef.Item]) -> Bool {
@@ -4553,8 +4603,8 @@ struct CmsRecordFormSheet: View {
                     raised: raisedCards,
                     hint: hint,
                     reviewValue: format.map { values.text(input.name, format: $0) },
-                    hideLabel: input.look == "plain",
-                    helpAction: input.helpAction
+                    hideLabel: input.look == "plain" || isNamedByHeading(input.name),
+                    helpAction: isNamedByHeading(input.name) ? nil : input.helpAction
                 )
             } else {
                 LabeledContent {
@@ -5917,6 +5967,46 @@ struct CmsFormPageChrome: ViewModifier {
     }
 }
 
+/// Turns a form to the one of its card's other side.
+struct CmsFormTurn { let turn: () -> Void }
+private struct CmsFormTurnKey: EnvironmentKey { static var defaultValue: CmsFormTurn? { nil } }
+extension EnvironmentValues {
+    /// Set on a form opened from a card with two sides.
+    var cmsFormTurn: CmsFormTurn? {
+        get { self[CmsFormTurnKey.self] }
+        set { self[CmsFormTurnKey.self] = newValue }
+    }
+}
+
+/// A form opened from a card with two sides (`row.flip`). The chip of its heading (`badge.tap: { flip: true }`) turns it to the form of the other one, as
+/// the card turns, and back.
+private struct CmsTurningForm<Page: View>: View {
+    let runtime: CmsRuntime
+    let first: CmsRecordFormRequest
+    @ViewBuilder let page: (CmsRecordFormRequest) -> Page
+    @State private var shown: Side?
+    @State private var turned = false
+
+    private struct Side: Equatable {
+        let request: CmsRecordFormRequest
+        static func == (a: Side, b: Side) -> Bool { a.request.id == b.request.id }
+    }
+
+    var body: some View {
+        CmsFlippingCard(value: shown ?? Side(request: first), flipped: turned) { side in
+            page(side.request)
+                .environment(\.cmsFormTurn, CmsFormTurn { turn(side.request) })
+                .id(side.request.id)
+        }
+    }
+
+    private func turn(_ request: CmsRecordFormRequest) {
+        guard let next = request.turned else { return }
+        (shown, turned) = (Side(request: next), !turned)
+        runtime.cardTurned.send(next.row)
+    }
+}
+
 /// Presents a record's form for a request (a row's, a card's or an action
 /// button's) as the site sets: a sheet, or a page pushed on the tab's stack
 /// under the site's masthead (CmsMasthead.swift). Runs its mutation or its
@@ -6055,6 +6145,16 @@ struct CmsRecordFormPresenter: ViewModifier {
     @ViewBuilder
     private func form(_ request: CmsRecordFormRequest, presentation: CmsMasthead.Presentation,
                       close: ((String?) -> Void)?, reviewItem: CmsFormReviewItem? = nil) -> some View {
+        if reviewItem == nil, request.turned != nil {
+            CmsTurningForm(runtime: runtime, first: request) { page($0, presentation: presentation, close: close, reviewItem: nil) }
+        } else {
+            page(request, presentation: presentation, close: close, reviewItem: reviewItem)
+        }
+    }
+
+    @ViewBuilder
+    private func page(_ request: CmsRecordFormRequest, presentation: CmsMasthead.Presentation,
+                      close: ((String?) -> Void)?, reviewItem: CmsFormReviewItem?) -> some View {
         if let mutation = runtime.mutationDefs[request.spec.mutationSlug] {
             if request.custom == nil && (request.pendingReview != nil || request.spec.source != nil || mutation.action?.form?.editSessionSlug != nil) && request.snapshot == nil {
                 CmsRecordLookup(runtime: runtime, request: request, mutation: mutation, presentation: presentation, close: close) { loaded in
@@ -6348,7 +6448,13 @@ struct CmsDropdownChoice: View {
     struct Badge: Equatable {
         let text: String
         let color: Color
+        /// What VoiceOver says of one that can be pressed.
+        var label: String?
+        /// A press turns the form to the one of its card's other side (`CmsTurningForm`), once what was changed here is saved.
+        var turns = false
+        var isReady = true
     }
+    @Environment(\.cmsFormTurn) private var formTurn
 
     private var horizontal: Bool { compact && !typeSize.isAccessibilitySize }
 
@@ -6423,47 +6529,15 @@ struct CmsDropdownChoice: View {
                     .font(runtime.theme.lettered(.formLabel, runtime.theme.words(.footnote, weight: .semibold)))
                     .foregroundStyle(runtime.theme.formLabel(horizontal ? runtime.theme.accent : Color.ripul(.textSecondary)))
             }
-            if readOnly {
-                dropdownFace(chosen)
-                    .accessibilityElement(children: .combine)
-                    .cmsInspectorID("Cms.recordForm.dropdown")
-            } else if usesGroupedPopover {
-                Button { showingGroupedPopover = true } label: { dropdownFace(chosen) }
-                    .buttonStyle(.plain)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { fieldWidth = $0 }
-                    .disabled(singleLocked)
-                    .opacity(compact && capsule && singleLocked ? 0.45 : 1)
-                    .cmsPopover(isPresented: $showingGroupedPopover, arrowEdge: .top) { groupedPopoverContent() }
-                    .cmsInspectorID("Cms.recordForm.dropdown")
-            } else {
-                RipulMenu {
-                    // One toggle per option: in a menu a toggle is an action with a tick, and
-                    // keeps both its picture and a second line (a Picker's rows drop the second line).
-                    if allowsNone {
-                        Toggle(isOn: Binding(get: { selection.isEmpty }, set: { if $0 { selection = "" } })) {
-                            Text(empty?.label ?? "None")
-                            if let line = empty?.description { Text(line) }
-                        }
-                    }
-                    ForEach(options) { option in
-                        Toggle(isOn: Binding(get: { selection == option.value }, set: { if $0 { selection = option.value } })) {
-                            // A menu row reads its label's parts: the first text as the title, the
-                            // second as the subtitle, an image as the icon (a Label's title drops the second).
-                            Text(option.label)
-                            if let line = option.menuLine { Text(line) }
-                            if let tile = tiles[option.value] { Image(cmsPlatformImage: tile) }
-                        }
-                    }
-                    if let adding {
-                        Divider()
-                        Button(action: ask) { Label(adding.ask, systemImage: "plus") }
-                    }
-                } label: {
-                    dropdownFace(chosen)
+            if header, badge?.turns == true {
+                // Beside the control: a button of its own can't be pressed inside another.
+                let big = typeSize.isAccessibilitySize
+                (big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))) {
+                    control(chosen, singleLocked: singleLocked)
+                    chip.padding(.leading, big ? 50 : 0)
                 }
-                .disabled(singleLocked)
-                .opacity(compact && capsule && singleLocked ? 0.45 : 1)
-                .cmsInspectorID("Cms.recordForm.dropdown")
+            } else {
+                control(chosen, singleLocked: singleLocked)
             }
         }
         // In the form's own card, as WAC's capsule sits in its white card.
@@ -6489,6 +6563,52 @@ struct CmsDropdownChoice: View {
                     pictureCandidates: picture?.pictureCandidates(option.row) ?? [])
         }) {
             await loadTiles()
+        }
+    }
+
+    @ViewBuilder
+    private func control(_ chosen: CmsFormChoice?, singleLocked: Bool) -> some View {
+        if readOnly {
+            dropdownFace(chosen)
+                .accessibilityElement(children: .combine)
+                .cmsInspectorID("Cms.recordForm.dropdown")
+        } else if usesGroupedPopover {
+            Button { showingGroupedPopover = true } label: { dropdownFace(chosen) }
+                .buttonStyle(.plain)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { fieldWidth = $0 }
+                .disabled(singleLocked)
+                .opacity(compact && capsule && singleLocked ? 0.45 : 1)
+                .cmsPopover(isPresented: $showingGroupedPopover, arrowEdge: .top) { groupedPopoverContent() }
+                .cmsInspectorID("Cms.recordForm.dropdown")
+        } else {
+            RipulMenu {
+                // One toggle per option: in a menu a toggle is an action with a tick, and
+                // keeps both its picture and a second line (a Picker's rows drop the second line).
+                if allowsNone {
+                    Toggle(isOn: Binding(get: { selection.isEmpty }, set: { if $0 { selection = "" } })) {
+                        Text(empty?.label ?? "None")
+                        if let line = empty?.description { Text(line) }
+                    }
+                }
+                ForEach(options) { option in
+                    Toggle(isOn: Binding(get: { selection == option.value }, set: { if $0 { selection = option.value } })) {
+                        // A menu row reads its label's parts: the first text as the title, the
+                        // second as the subtitle, an image as the icon (a Label's title drops the second).
+                        Text(option.label)
+                        if let line = option.menuLine { Text(line) }
+                        if let tile = tiles[option.value] { Image(cmsPlatformImage: tile) }
+                    }
+                }
+                if let adding {
+                    Divider()
+                    Button(action: ask) { Label(adding.ask, systemImage: "plus") }
+                }
+            } label: {
+                dropdownFace(chosen)
+            }
+            .disabled(singleLocked)
+            .opacity(compact && capsule && singleLocked ? 0.45 : 1)
+            .cmsInspectorID("Cms.recordForm.dropdown")
         }
     }
 
@@ -6743,11 +6863,11 @@ struct CmsDropdownChoice: View {
                     }
                 }
                 // Beside it there's no room for the name.
-                if typeSize.isAccessibilitySize { chip.padding(.top, 4) }
+                if typeSize.isAccessibilitySize, badge?.turns != true { chip.padding(.top, 4) }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 8)
-            if !typeSize.isAccessibilitySize { chip }
+            if !typeSize.isAccessibilitySize, badge?.turns != true { chip }
         }
         .frame(minHeight: 57)
         .contentShape(Rectangle())
@@ -6757,12 +6877,27 @@ struct CmsDropdownChoice: View {
     @ViewBuilder
     private var chip: some View {
         if let badge {
-            Text(badge.text)
-                .font(runtime.theme.font(size: 11, weight: .semibold)).foregroundStyle(badge.color)
-                .padding(.horizontal, 9).padding(.vertical, 3)
-                .overlay { Capsule().stroke(badge.color.opacity(0.75), lineWidth: 1) }
-                .fixedSize()
-                .cmsInspectorID("Cms.recordForm.badge")
+            let words = HStack(spacing: 4) {
+                if badge.turns {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 8, weight: .bold)) // theme-exempt: an SF Symbol's size, not text
+                }
+                Text(badge.text).font(runtime.theme.font(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(badge.color)
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .overlay { Capsule().stroke(badge.color.opacity(0.75), lineWidth: 1) }
+            .fixedSize()
+            if badge.turns, let formTurn {
+                // A finger's room around a small chip, with none of it taken from what is beside it.
+                Button(action: formTurn.turn) { words.padding(.horizontal, 6).padding(.vertical, 12).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, -6).padding(.vertical, -12)
+                    .allowsHitTesting(badge.isReady)
+                    .accessibilityLabel(badge.label ?? badge.text)
+                    .cmsInspectorID("Cms.recordForm.badge")
+            } else {
+                words.cmsInspectorID("Cms.recordForm.badge")
+            }
         }
     }
 

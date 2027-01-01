@@ -887,9 +887,7 @@ struct CmsLabeledTextField: View {
     var reviewValue: String? = nil
     var hideLabel: Bool = false
     var helpAction: CmsInputHelpAction? = nil
-    @State private var showingHelp = false
     @FocusState private var typing: Bool
-    @Environment(\.openURL) private var openURL
 
     /// A number and its unit read as one, so the unit follows what is typed rather than standing at the line's end.
     private var hugsUnit: Bool { underlined && suffix != nil }
@@ -947,9 +945,7 @@ struct CmsLabeledTextField: View {
                 Text(label)
                     .font(theme.lettered(.formLabel, theme.font(size: raised ? 13 : underlined ? 14 : 12, weight: underlined ? .regular : .semibold)))
                     .foregroundStyle(theme.formLabel(raised ? theme.textPrimary : underlined && suggestionStyle != nil ? theme.accent : theme.textSecondary))
-                if helpAction != nil {
-                    helpButton
-                }
+                if let helpAction { CmsHelpMark(help: helpAction, label: label, theme: theme) }
             }
         }
         if let hint, !hint.isEmpty {
@@ -1020,9 +1016,7 @@ struct CmsLabeledTextField: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear \(label)")
             }
-            if hideLabel && helpAction != nil {
-                helpButton
-            }
+            if hideLabel, let helpAction { CmsHelpMark(help: helpAction, label: label, theme: theme) }
             if hugsUnit { Spacer(minLength: 0) }
         }
         .frame(minHeight: alone ? nil : presetTarget)
@@ -1032,16 +1026,6 @@ struct CmsLabeledTextField: View {
         .padding(.horizontal, underlined ? 0 : 11)
         .padding(.vertical, underlined ? 3 : (presetTarget == nil ? 9 : 6))
         .background(underlined ? Color.clear : theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .ripulAlert(helpAction?.title ?? label, isPresented: $showingHelp) {
-            if let urlStr = helpAction?.url, let url = URL(string: urlStr) {
-                Button(helpAction?.linkLabel ?? "Learn more") { openURL(url) }
-            }
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let body = helpAction?.body, !body.isEmpty {
-                Text(body)
-            }
-        }
     }
 
     @ViewBuilder
@@ -1089,9 +1073,18 @@ struct CmsLabeledTextField: View {
             }
         }
     }
+}
 
-    private var helpButton: some View {
-        Button { showingHelp = true } label: {
+/// A field's "?" (`helpAction`): what it is, in an alert, with a link where it has one.
+struct CmsHelpMark: View {
+    let help: CmsInputHelpAction
+    let label: String
+    let theme: CmsPortalTheme
+    @State private var isShown = false
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button { isShown = true } label: {
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 15))
                 .foregroundStyle(theme.accent)
@@ -1099,6 +1092,14 @@ struct CmsLabeledTextField: View {
         .buttonStyle(.plain)
         .accessibilityLabel("About \(label)")
         .cmsInspectorID("Cms.recordForm.help")
+        .ripulAlert(help.title ?? label, isPresented: $isShown) {
+            if let url = help.url.flatMap(URL.init(string:)) {
+                Button(help.linkLabel ?? "Learn more") { openURL(url) }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            if let body = help.body, !body.isEmpty { Text(body) }
+        }
     }
 }
 
