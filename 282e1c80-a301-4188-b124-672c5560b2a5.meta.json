@@ -1,18 +1,6 @@
 {
   "commits": [
     {
-      "repo": "web-clock",
-      "sha": "75815b75e019b45a44f5dc05cc997703be1b15d7",
-      "subject": "fix(android example): WAC Next reads the site its key belongs to",
-      "timestamp": "2026-12-23T19:06:34.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "4d90b177273c48ec5fab6b0877d153fdfbc44077",
-      "subject": "wip: asking for an account to be deleted, before it is published",
-      "timestamp": "2026-12-23T19:17:02.000Z"
-    },
-    {
       "repo": "wac_next_ios",
       "sha": "31a7005b6589c939b8edb1a34293bb37f3518ceb",
       "subject": "Build on Ripul's SDK 0.8.3",
@@ -5999,6 +5987,18 @@
       "sha": "8e46b9c2fb7bf5ecac5e46a5969c2722bc0553f9",
       "subject": "Release v0.10.47 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-01T20:08:08.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "fd0751a0c28f5bd5bab48f57e76404a20fc05fa2",
+      "subject": "chore: the SDK at 0.10.47",
+      "timestamp": "2027-01-01T20:08:20.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "094f9e1e9dd14a3410c69af3253d4a6dc3eeb0be",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.47",
+      "timestamp": "2027-01-01T20:08:23.000Z"
     }
   ],
   "composerGoal": "Settings and default role as in wac",
@@ -7586,5 +7586,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T20:09:01.019Z"
+  "updatedAt": "2027-01-01T20:09:44.757Z"
 }
