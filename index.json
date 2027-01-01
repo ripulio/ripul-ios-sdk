@@ -259,5 +259,13 @@
     "harness": "antigravity",
     "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
     "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_282e1c80-a301-4188-b124-672c5560b2a5"
+  },
+  "92283a9e2485f3b0293febd199ac533d18d13537": {
+    "sessionId": "282e1c80-a301-4188-b124-672c5560b2a5",
+    "branch": "main",
+    "chatId": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
+    "harness": "claude",
+    "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
+    "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_282e1c80-a301-4188-b124-672c5560b2a5"
   }
 }
