@@ -283,5 +283,13 @@
     "harness": "claude",
     "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
     "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_282e1c80-a301-4188-b124-672c5560b2a5"
+  },
+  "5d6c600773f79c6bc21f2c1f6efd3f2b51d308bc": {
+    "sessionId": "282e1c80-a301-4188-b124-672c5560b2a5",
+    "branch": "main",
+    "chatId": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
+    "harness": "claude",
+    "machineId": "machine-B62369ADA3BD4449B18F7774774CDC89",
+    "agentId": "machine-B62369ADA3BD4449B18F7774774CDC89/cli_282e1c80-a301-4188-b124-672c5560b2a5"
   }
 }

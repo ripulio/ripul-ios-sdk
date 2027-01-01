@@ -2,108 +2,6 @@
   "commits": [
     {
       "repo": "wac_next_ios",
-      "sha": "31a7005b6589c939b8edb1a34293bb37f3518ceb",
-      "subject": "Build on Ripul's SDK 0.8.3",
-      "timestamp": "2026-12-23T19:20:25.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "362ef670dc0dca5662e13dbb5ba324f2614a9800",
-      "subject": "Contact us reads the same help read as every other page",
-      "timestamp": "2026-12-23T19:21:30.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "bd6289e30ffa3b755db5d01e3018ea85f0821f3c",
-      "subject": "Merge main into delete-account",
-      "timestamp": "2026-12-23T19:22:37.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "50b066ddc9878380018b356d7f348dc331b186d4",
-      "subject": "A stand-in server, to try the sites' unpublished parts in the real app",
-      "timestamp": "2026-12-23T19:24:35.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "fee13c04b32bc30c0cca3e2fdf53cf427403d557",
-      "subject": "A new phone stays signed in",
-      "timestamp": "2026-12-23T19:33:58.000Z"
-    },
-    {
-      "repo": "delete-account",
-      "sha": "6dd6c9ba31073472182b2d5e7e4c1f835affa830",
-      "subject": "The list: a new phone and deleting an account are done",
-      "timestamp": "2026-12-23T19:42:52.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "73459ee7dd5830d6b7d37090f686a6a589a98d1d",
-      "subject": "Delete account, under Sign out in Settings",
-      "timestamp": "2026-12-23T19:51:36.000Z"
-    },
-    {
-      "repo": "delete-account",
-      "sha": "e13942da832038bb01d3b63fda11adc18809cc59",
-      "subject": "Email, date of birth and gender in the profile, and people without a full name can save it",
-      "timestamp": "2026-12-23T19:51:49.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "021a9d13242f098f0039fef33a21cb3310f3152d",
-      "subject": "The profile has email, date of birth and gender",
-      "timestamp": "2026-12-23T19:53:40.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "e73ee0adc7f171aa9fe9eb17db2a87edbe982aaa",
-      "subject": "feat(cms): a site's operations library may hold 192 operations",
-      "timestamp": "2026-12-23T19:53:46.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "23a7a0f75e6acd3d9bd4e9254f9c57a1ea37a8c4",
-      "subject": "docs(memories): blank answers, the library's limit, and making a new form",
-      "timestamp": "2026-12-23T19:54:13.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "1ad523297f6f71171ff7d334e1e75ccb3b1a01bd",
-      "subject": "test(ios-sdk): the widget's check for fresh rows is answered every time it asks",
-      "timestamp": "2026-12-23T20:05:36.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "ebb49432bf23881adf3ce614eaad13edc71894d3",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.4",
-      "timestamp": "2026-12-23T20:05:46.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "c14d86213ae9142117cf00bc83258d6fb26628ef",
-      "subject": "Release v0.8.4 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-23T20:05:48.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "812217dcf18feef24763442050e8c5abcf5ab100",
-      "subject": "Build on Ripul's SDK 0.8.4",
-      "timestamp": "2026-12-23T20:09:44.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "9bebcb5fc94d8d374cdac6ce17f0096302a736c4",
-      "subject": "feat(cms): a site lists its own apps, and says which are too old for it",
-      "timestamp": "2026-12-23T20:31:16.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "465ab64fe781ea00d2f70f504aaefdbf05e09d76",
-      "subject": "feat(android): an app too old for its site shows the way to the newest one",
-      "timestamp": "2026-12-23T20:31:17.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
       "sha": "246a0d70a754c1641d5a2f6daa2af3cc0a1bb398",
       "subject": "The stand-in server can lay over a site's settings too",
       "timestamp": "2026-12-23T20:36:35.000Z"
@@ -5999,16 +5897,118 @@
       "sha": "094f9e1e9dd14a3410c69af3253d4a6dc3eeb0be",
       "subject": "chore(sdk): stamp ripulSDKVersion 0.10.47",
       "timestamp": "2027-01-01T20:08:23.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "babaa1040c3223a64df7d48919a4551af20648e9",
+      "subject": "Live: App permissions and Calendar sync as wac has them, the overtime question on its card, the default role on a role's page, and a rota's news opens its week",
+      "timestamp": "2027-01-01T20:18:29.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8385766f3734649c1f424dc94a637ae82a9c79ab",
+      "subject": "fix(cms): check_site knows a choice list's pictures may say how they stand in their tile",
+      "timestamp": "2027-01-01T20:19:41.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "f73977d5b3ddc14c7889e1fe130d4cb699c455b8",
+      "subject": "fix(site): publishing pages can move a block into a section, and rehearses every save first",
+      "timestamp": "2027-01-01T20:26:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0015411d7b1ad6c342bdc585af2828c33ab314f7",
+      "subject": "fix(sdk): Retry on an unsent save no longer discards it as well",
+      "timestamp": "2027-01-01T20:58:34.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "273c73e8b80dd67b86136639fee79bf35df37ac2",
+      "subject": "fix(sdk): Retry on an unsent save no longer discards it as well",
+      "timestamp": "2027-01-01T20:58:35.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4b5bd920d8cfd0d19fdb40e2a36a4dca8ea31780",
+      "subject": "docs(memory): a list's row presses every button in it that has no style of its own",
+      "timestamp": "2027-01-01T20:58:52.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "657891db7fac502efbdaf9668a0c330f431412d0",
+      "subject": "docs(memory): its links by their own names",
+      "timestamp": "2027-01-01T20:59:00.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "712d39d6dc927815beee0acd991dc56e67f0aa02",
+      "subject": "Live: Home's bills in two parts, how many and what they come to",
+      "timestamp": "2027-01-01T21:00:16.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "47a92ac40943cf5694f967773cc204deb2ee8d07",
+      "subject": "Live: payslips, Home, Dispute your pay, an offer and the invite page as wac has them (layout v425)",
+      "timestamp": "2027-01-01T21:01:42.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "5aacd4dd1c320ac800b962f40772c5333b52eb09",
+      "subject": "feat(cms): a pop-up as tall as what is in it, and a few choices in one thin line in a form",
+      "timestamp": "2027-01-01T21:12:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "83821bd03534227e70a2401beed112af22b26083",
+      "subject": "feat(cms): a pop-up as tall as what is in it, and a few choices in one thin line in a form",
+      "timestamp": "2027-01-01T21:13:00.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "3f4662b2b8bcab6f12e7255f007c9c4bcd645aed",
+      "subject": "feat(cms): a form's picture stands on a square beside what it is a picture of",
+      "timestamp": "2027-01-01T21:21:46.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8337f5becf621d6691a68697151d13e7b3822c70",
+      "subject": "feat(cms): a form's picture stands on a square beside what it is a picture of",
+      "timestamp": "2027-01-01T21:21:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8337242ffd2afc8d88fc6372d244a9fe0eedfd2b",
+      "subject": "feat(sdk): the pictures of a form come up on the same sheet as a modal, as tall as they are",
+      "timestamp": "2027-01-01T21:27:07.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "edbdf249d5a31c96abba696a830109485ac9ace5",
+      "subject": "fix(sdk): a field's name beside its answer is as large as a sum's, on a form's cards of their own",
+      "timestamp": "2027-01-01T21:37:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "eb2b9ab322b4a2405476bd83bbcdac5d4fe08e00",
+      "subject": "fix(sdk): a field's name beside its answer is as large as a sum's, on a form's cards of their own",
+      "timestamp": "2027-01-01T21:37:49.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "5d6c600773f79c6bc21f2c1f6efd3f2b51d308bc",
+      "subject": "Release v0.10.48 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2027-01-01T21:50:12.000Z"
     }
   ],
-  "composerGoal": "Settings and default role as in wac",
+  "composerGoal": "Narrow iPhone check, then next build",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-01T20:06:56.411Z"
+      "lastSeenAt": "2027-01-01T21:49:00.501Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -6250,8 +6250,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Settings, overtime and the default role as wac has them: release engine 0.10.47, then a phone build and the pages",
-  "goalSetAt": "2027-01-01T19:42:01.508Z",
+  "goal": "Closing what still differs between WAC Next and wac's own app; next build: pop-ups that fit their words, and wac's outlined switches",
+  "goalSetAt": "2027-01-01T21:08:56.855Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7503,6 +7503,32 @@
       "kind": "delivered",
       "title": "The same shift twice, or an odd holiday, is asked about first, as in wac (live)",
       "updatedAt": "2027-01-01T19:42:00.719Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798834974730
+      },
+      "at": "2027-01-01T20:22:54.730Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T20:22:54.775Z",
+      "detail": "App permissions, Calendar sync, Shift timing, Overtime rules, a role's page and its default role, a rota's news opening its week, and wac's two holiday rules (a day left out isn't holiday; several shifts skip days off).",
+      "id": "ms_mydfwdmy_jncl",
+      "kind": "delivered",
+      "title": "Settings, overtime and the default role as in wac, live in 202701012011",
+      "updatedAt": "2027-01-01T20:22:54.775Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798837439703
+      },
+      "at": "2027-01-01T21:03:59.703Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T21:03:59.754Z",
+      "detail": "No new build needed. Also wac's explanations behind the \"i\" beside the two year-to-date totals, undoing a dispute's last step from its tick, a larger invite code, and unsent entries with their job's symbol and role.",
+      "id": "ms_mydhd7mf_2m9g",
+      "kind": "delivered",
+      "title": "Payslips, Dispute your pay, offers and Home laid out as wac's own app (live)",
+      "updatedAt": "2027-01-01T21:03:59.754Z"
     }
   ],
   "modelHistory": [],
@@ -7514,7 +7540,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-01T20:06:56.560Z"
+      "lastSeenAt": "2027-01-01T21:49:00.701Z"
     },
     {
       "displayName": "Claude",
@@ -7586,5 +7612,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T20:09:44.757Z"
+  "updatedAt": "2027-01-01T21:50:15.642Z"
 }
