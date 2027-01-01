@@ -1,78 +1,6 @@
 {
   "commits": [
     {
-      "repo": "web-clock",
-      "sha": "ff5e9cf6e89c70abebbaaca93473c033574b81cb",
-      "subject": "refactor(ios-sdk): the QR code uses Apple's typed generator",
-      "timestamp": "2026-12-23T20:49:08.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "bdb48c530b0d5d96282de25618128c3dd7e60ba3",
-      "subject": "The profile read has the person's invite code",
-      "timestamp": "2026-12-23T20:49:10.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "8dd34f83b2e30070c718a03c67df5ec58c57b0ed",
-      "subject": "Tests and the list keep up: updating, invites and reviews are on their way",
-      "timestamp": "2026-12-23T20:50:18.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "0d49e3d33883947de1fbc4911a54c0b5d86540a6",
-      "subject": "A saved shift says when wac calls it a good moment to ask for a review",
-      "timestamp": "2026-12-23T20:55:45.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "8f1ad43007d27e15fe5206136422493543e5a234",
-      "subject": "feat(cms, ios-sdk): a finished review may ask for a rating too",
-      "timestamp": "2026-12-23T20:58:57.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "29ff7d78b8ceeae50ca89837cde1e000fabd01e5",
-      "subject": "feat(cms, ios-sdk): a period list may start on a period of its own",
-      "timestamp": "2026-12-23T21:02:15.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "1ad7395a8fb1be758c4bc506d9be936999cb9b92",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.5",
-      "timestamp": "2026-12-23T21:03:02.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "55f192d5ea5a38d74b878986a0abf7770061b185",
-      "subject": "Release v0.8.5 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-23T21:03:04.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "d0c39afa7219190ad75b76c317e072f06be2c263",
-      "subject": "Build on Ripul's SDK 0.8.5",
-      "timestamp": "2026-12-23T21:05:30.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "42d8e9caf37755599a436d77f537f4b87a142804",
-      "subject": "fix(cms): a page's dozen queries no longer read their site a dozen times",
-      "timestamp": "2026-12-23T21:12:55.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "17721924cf737dbf74bbc7c7f2851c061ee8f863",
-      "subject": "fix(cms): the linter knows a choice made on the page before, and says which part is wrong",
-      "timestamp": "2026-12-23T21:40:01.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "d1c78c94b76c34a216aa8a0c8d16e1ca82a65302",
-      "subject": "feat: inviting friends, exporting from the Legal hub, and a review after a shift are live",
-      "timestamp": "2026-12-23T21:45:18.000Z"
-    },
-    {
       "repo": "wac_next_ios",
       "sha": "205abd924aea0bab2d2dea6a17a4d45ddca710df",
       "subject": "feat: Records shows a year, or any stretch of dates",
@@ -5999,16 +5927,88 @@
       "sha": "a55eb2ea22441f205fdbd5fc44d4731ab8029ffb",
       "subject": "chore: the SDK at 0.10.48",
       "timestamp": "2027-01-01T21:50:28.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "028746689c33d82fcaa5c761f86b715a61a70b41",
+      "subject": "Live: bills, the allowance, Export and the overtime cut-off as wac's forms, for build 202701012152 and later (layout v429)",
+      "timestamp": "2027-01-01T22:00:03.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "1871f4afd5a471b5e0f08182c24d19c689b32057",
+      "subject": "Live: Home's Scheduled leaves time off out as wac's own home does, and the payday form knows what it is headed by (library v508)",
+      "timestamp": "2027-01-01T22:43:39.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "9c4ef1f92af5ffc81644d3ed5dd45ffb039023eb",
+      "subject": "Live: Money Manager's payday form, the symbols of a job's page as large as wac's, and what a payslip estimate is (layout v431)",
+      "timestamp": "2027-01-01T22:44:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2e7738c9b6231bd65916fb5c65b3c93655b2b8ec",
+      "subject": "feat(cms): a figure in bold inside a sentence, a box of a layout that is one of the site's cards, and a section's heading of its own that knows whether it is folded",
+      "timestamp": "2027-01-01T23:04:46.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "eb74846ebd47b08337c531cf06ad4f6cc67691d2",
+      "subject": "feat(cms): a figure in bold inside a sentence, a box of a layout that is one of the site's cards, and a section's heading of its own that knows whether it is folded",
+      "timestamp": "2027-01-01T23:04:47.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6009461fccd35f455f670b2b6318030c5d339343",
+      "subject": "docs(sdk): a comment beside the view it is about",
+      "timestamp": "2027-01-01T23:05:17.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "3c032fca23cb60d2b34cbaaee994164ce9fab156",
+      "subject": "fix(site): what is tried before it is live has the page of overtime's kinds too",
+      "timestamp": "2027-01-01T23:06:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fe08f2083f66ad8753cb8cfa302066d2750ba14a",
+      "subject": "feat(cms): a figure in bold inside a sentence, a box of a layout that is one of the site's cards, and a section's heading of its own that knows whether it is folded",
+      "timestamp": "2027-01-01T23:10:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "96986c3a1e108c5bfc7234793edfed69c95cbbb7",
+      "subject": "docs(sdk): a comment beside the view it is about",
+      "timestamp": "2027-01-01T23:10:05.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2e72e3e10359b686164db7ea7dcaae64a562a336",
+      "subject": "docs(cms): Android has words in pieces, cards in layouts and a section's own heading too",
+      "timestamp": "2027-01-01T23:11:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "84dbfeba96bff5bc17dd2e1bfef9c46abe020059",
+      "subject": "feat(cms, web): what has a tap of its own in a heading that folds does that, and doesn't fold it, as on Android",
+      "timestamp": "2027-01-01T23:22:45.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "b5ee9efdd254a5cd48b78fc44cc2577c6bb3ffd6",
+      "subject": "Release v0.10.49 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2027-01-01T23:23:59.000Z"
     }
   ],
-  "composerGoal": "Narrow iPhone check, then next build",
+  "composerGoal": "Next build: folds, bold figures, shadows",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-01T21:49:00.501Z"
+      "lastSeenAt": "2027-01-01T23:13:36.223Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -6250,8 +6250,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Closing what still differs between WAC Next and wac's own app; next build: pop-ups that fit their words, and wac's outlined switches",
-  "goalSetAt": "2027-01-01T21:08:56.855Z",
+  "goal": "Closing what still differs between WAC Next and wac's own app; next build: bold figures in sentences, lists that fold, shadows on the overtime tiles",
+  "goalSetAt": "2027-01-01T23:06:34.021Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7529,6 +7529,34 @@
       "kind": "delivered",
       "title": "Payslips, Dispute your pay, offers and Home laid out as wac's own app (live)",
       "updatedAt": "2027-01-01T21:03:59.754Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs93233",
+        "ts": 1798839478603
+      },
+      "at": "2027-01-01T22:01:38.119Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T22:01:38.180Z",
+      "detail": "A bill's picture sits beside its name, wac's small outlined switches, pop-ups as tall as their words, and larger labels on overtime rules. Retry on an entry that couldn't be sent no longer discards it.",
+      "id": "ms_mydjfc5j_2em0",
+      "kind": "delivered",
+      "title": "Bill forms, Export and the allowance as in wac, live in build 202701012152",
+      "updatedAt": "2027-01-01T22:01:38.180Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs93233",
+        "ts": 1798839478603
+      },
+      "at": "2027-01-01T22:49:01.549Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T22:49:01.580Z",
+      "detail": "Home's Scheduled counted a planned paid holiday (46h 03m where wac says 31h 03m). Once a payday has come, Home opens the allowance form headed by it. A job's symbols are wac's size, and setting up an estimate explains itself.",
+      "id": "ms_mydl4a5p_uovv",
+      "kind": "delivered",
+      "title": "Home's planned hours leave holidays out, and the payday form is as in wac (live)",
+      "updatedAt": "2027-01-01T22:49:01.580Z"
     }
   ],
   "modelHistory": [],
@@ -7540,7 +7568,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-01T21:49:00.701Z"
+      "lastSeenAt": "2027-01-01T23:13:36.376Z"
     },
     {
       "displayName": "Claude",
@@ -7612,5 +7640,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T21:52:24.840Z"
+  "updatedAt": "2027-01-01T23:24:02.702Z"
 }
