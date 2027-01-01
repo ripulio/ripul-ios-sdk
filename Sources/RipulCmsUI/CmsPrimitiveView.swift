@@ -64,6 +64,11 @@ package struct CmsPrimitiveTree: View {
         }
     }
 
+    /// Whether any of it shows with this row: a layout whose own `when` doesn't hold is nothing, and takes no room.
+    static func hasSomething(in tree: CmsJSON, row: [String: CmsJSON]?) -> Bool {
+        CmsPrimitives.resolve(tree, row: row, slot: slot, format: format).root != nil
+    }
+
     private func rows(_ slug: String) -> CmsPrimitiveRows {
         switch runtime.state(for: slug) {
         case .ok(let result): return .ready(result.rows)

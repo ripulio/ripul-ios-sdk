@@ -785,7 +785,7 @@ struct CmsRecordFormSheet: View {
         switch item {
         case .input(let name): return [name]
         case .row(let names): return names
-        case .summary, .message, .link: return []
+        case .summary, .message, .link, .layout: return []
         }
     }
 
@@ -953,7 +953,7 @@ struct CmsRecordFormSheet: View {
     private func entryPlace(_ entry: CmsFormDef.Item, in section: CmsFormDef.Section, at index: Int) -> CmsFormPartPlace {
         switch entry {
         case .input, .row: return CmsFormPartPlace()
-        case .summary, .message, .link:
+        case .summary, .message, .link, .layout:
             let at = Self.list(ofSection: index)
             return CmsFormPartPlace(list: "\(at.list).\(at.index).items", index: section.items.firstIndex(of: entry))
         }
@@ -2212,7 +2212,7 @@ struct CmsRecordFormSheet: View {
             switch item {
             case .input(let n): return [n]
             case .row(let row): return row
-            case .summary, .message, .link: return []
+            case .summary, .message, .link, .layout: return []
             }
         }.filter { name in
             guard let inp = input(name) else { return false }
@@ -2358,7 +2358,8 @@ struct CmsRecordFormSheet: View {
         let label = updates?.review == nil ? countLabel ?? saveLabel : saveLabel
         let enabled = runtime.showsFormsReady || !running && ready && loaded && (!reloadAfterSave || dirty) && !rests
         // At the foot of a page, and not after its cards, it is as wide as they are.
-        let compact = panelSections || (raisedCards && !(pinnedSave && presentation == .page)) || sheetFooter || inCardSave
+        let isAtFoot = pinnedSave && presentation == .page
+        let compact = sheetFooter || inCardSave || (!isAtFoot && (panelSections || raisedCards))
         let explains = explainsSave && !rests
         return Button(action: save) {
             Group {
@@ -2616,7 +2617,7 @@ struct CmsRecordFormSheet: View {
             switch entry {
             case .summary: true
             case .input(let name): input(name)?.type == "list"
-            case .row, .message, .link: false
+            case .row, .message, .link, .layout: false
             }
         }
         guard at > 0 else { return isSum(entries[at]) ? 11 : 9 }
@@ -2868,7 +2869,9 @@ struct CmsRecordFormSheet: View {
             guard let field = input(name) else { return .other }
             return field.look == "underline" ? .line : field.look == "checkbox" && CmsActionForm.control(for: field) == .toggle ? .tick : .other
         case .link(let link): return link.look == "field" ? .line : .other
-        case .row, .summary, .message: return .other
+        // Two of them side by side, as a first and a last day.
+        case .row(let names): return names.allSatisfy { input($0)?.look == "underline" } ? .line : .other
+        case .summary, .message, .layout: return .other
         }
     }
 
@@ -2978,7 +2981,17 @@ struct CmsRecordFormSheet: View {
             return shows(link) && !(endsUnderButtons && link.look == "destructive")
         case .message(let kind):
             return message(kind) != nil
+        case .layout(let node):
+            return CmsPrimitiveTree.hasSomething(in: node, row: values.row)
         }
+    }
+
+    /// A layout of the site's own among the fields, drawn from what the form holds now. The fields are what is pressed.
+    private func layoutOnForm(_ node: CmsJSON) -> some View {
+        CmsPrimitiveTree(tree: node, row: values.row) { _, _ in }
+            .environmentObject(runtime)
+            .allowsHitTesting(false)
+            .cmsInspectorID("Cms.recordForm.layout")
     }
 
     private func collapsedSummary(for section: CmsFormDef.Section) -> String? {
@@ -2986,7 +2999,7 @@ struct CmsRecordFormSheet: View {
             switch item {
             case .input(let n): return [n]
             case .row(let row): return row
-            case .summary, .message, .link: return []
+            case .summary, .message, .link, .layout: return []
             }
         }
         var bits: [String] = []
@@ -3236,6 +3249,8 @@ struct CmsRecordFormSheet: View {
             if let message = message(kind) { messageText(message) }
         case .link(let link):
             linkRow(link)
+        case .layout(let node):
+            layoutOnForm(node)
         }
     }
 
@@ -3437,7 +3452,7 @@ struct CmsRecordFormSheet: View {
                 case .row(let names):
                     let there = names.filter(asked.contains)
                     return there.isEmpty ? nil : .row(there)
-                case .summary, .message, .link: return item
+                case .summary, .message, .link, .layout: return item
                 }
             }
             return kept.items.isEmpty ? nil : (offset, kept)
@@ -4058,6 +4073,8 @@ struct CmsRecordFormSheet: View {
             if let message = message(kind) { messageText(message) }
         case .link(let link):
             linkRow(link)
+        case .layout(let node):
+            layoutOnForm(node)
         }
     }
 
@@ -6670,7 +6687,9 @@ struct CmsDropdownChoice: View {
     private var usesGroupedPopover: Bool {
         let hasHeaders = groupedEntries.contains { if case .header = $0 { return true }; return false }
         let hasTrailing = options.contains { $0.trailing != nil }
-        return ownList || hasHeaders || hasTrailing
+        // Choices with pictures, such as jobs, are the same sheet of glass wherever they are chosen from. The system's menu is in its own
+        // typeface whatever the site's, and is for plain words.
+        return ownList || hasHeaders || hasTrailing || (picture != nil && CmsChoiceSheetPlace.isUsed(on: runtime))
     }
 
     private func groupFallback() -> (choice: CmsFormChoice, title: String)? {
@@ -6745,7 +6764,11 @@ struct CmsDropdownChoice: View {
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { fieldWidth = $0 }
                 .disabled(singleLocked)
                 .opacity(compact && capsule && singleLocked ? 0.45 : 1)
-                .cmsPopover(isPresented: $showingGroupedPopover, arrowEdge: .top) { groupedPopoverContent() }
+                .modifier(CmsChoiceListOpener(isOpen: $showingGroupedPopover, runtime: runtime, width: sheetWidth) { leave in
+                    VStack(alignment: .leading, spacing: 0) { choiceList(onGlass: true, leave: leave) }.padding(.vertical, 8)
+                } popover: {
+                    groupedPopoverContent()
+                })
                 .cmsInspectorID("Cms.recordForm.dropdown")
         } else {
             RipulMenu {
@@ -6768,7 +6791,7 @@ struct CmsDropdownChoice: View {
                 }
                 if let adding {
                     Divider()
-                    Button(action: ask) { Label(adding.ask, systemImage: "plus") }
+                    Button { ask() } label: { Label(adding.ask, systemImage: "plus") }
                 }
             } label: {
                 dropdownFace(chosen)
@@ -6779,10 +6802,10 @@ struct CmsDropdownChoice: View {
         }
     }
 
-    private func ask() {
+    private func ask(leaving leave: (() -> Void)? = nil) {
         (newName, refusal) = ("", nil)
-        guard showingGroupedPopover else { asking = true; return }
-        showingGroupedPopover = false
+        guard let leave else { asking = true; return }
+        leave()
         // One thing is presented at a time: the question waits until the list has gone.
         Task {
             try? await Task.sleep(for: .milliseconds(450))
@@ -6808,146 +6831,161 @@ struct CmsDropdownChoice: View {
         }
     }
 
-    @ViewBuilder
+    /// The sheet of glass: as wide as its field, and where each choice has a figure of its own, as wide as the screen has room for.
+    private var sheetWidth: CGFloat {
+        let named = groupedEntries.contains { if case .header = $0 { return true }; return false } || options.contains { $0.trailing != nil }
+        return max(named ? 400 : 260, fieldWidth)
+    }
+
     private func groupedPopoverContent() -> some View {
-        let entries = groupedEntries
-        let hasTiles = !tiles.isEmpty
-        let hasTrailing = options.contains { $0.trailing != nil }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                if allowsNone {
-                    Button {
-                        selection = ""
-                        showingGroupedPopover = false
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(empty?.label ?? "None")
-                                    .font(runtime.theme.words(.body, weight: .medium))
-                                    .foregroundStyle(.ripul(.text))
-                                if let line = empty?.description {
-                                    Text(line).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "checkmark")
-                                .font(.ripul(.footnote, weight: .semibold))
-                                .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
-                                .frame(width: 18)
-                                .opacity(selection.isEmpty ? 1 : 0)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                ForEach(Array(entries.enumerated()), id: \.offset) { idx, entry in
-                    let prev: CmsGroupedChoice<CmsFormChoice>? = idx > 0 ? entries[idx - 1] : nil
-                    let needsDivider: Bool = {
-                        guard let prev else { return false }
-                        if case .header = entry { return true }
-                        if case .single = entry, case .child = prev { return true }
-                        return false
-                    }()
-                    if needsDivider {
-                        Divider().padding(.horizontal, 14).padding(.vertical, 4)
-                    }
-                    switch entry {
-                    case .header(_, let title, let rep):
-                        HStack(spacing: 12) {
-                            if let tile = tiles[rep.value] {
-                                Image(cmsPlatformImage: tile)
-                                    .resizable()
-                                    .frame(width: Self.menuTileSize, height: Self.menuTileSize)
-                            }
-                            Text(title)
-                                .font(runtime.theme.words(.body, weight: .semibold))
-                                .foregroundStyle(.ripul(.text))
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.top, idx == 0 ? 8 : 6)
-                        .padding(.bottom, 4)
-                        .cmsInspectorID("Cms.recordForm.dropdown.groupHeader")
-                    case .child(_, let title, let option):
-                        let isSelected = selection == option.value
-                        Button {
-                            selection = option.value
-                            showingGroupedPopover = false
-                        } label: {
-                            HStack(spacing: 10) {
-                                choiceWords(title, weight: isSelected ? .semibold : .regular, option, describes: !hasTrailing)
-                                Image(systemName: "checkmark")
-                                    .font(.ripul(.footnote, weight: .semibold))
-                                    .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
-                                    .frame(width: 18)
-                                    .opacity(isSelected ? 1 : 0)
-                            }
-                            .padding(.leading, hasTiles ? 54 : 18)
-                            .padding(.trailing, 14)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .cmsInspectorID("Cms.recordForm.dropdown.childOption")
-                    case .single(let option, let groupKey):
-                        let isSelected = selection == option.value
-                        let detail = query?.singleDetail(label: option.label, row: option.row, groupKey: groupKey)
-                        Button {
-                            selection = option.value
-                            showingGroupedPopover = false
-                        } label: {
-                            HStack(spacing: 12) {
-                                if let tile = tiles[option.value] {
-                                    Image(cmsPlatformImage: tile)
-                                        .resizable()
-                                        .frame(width: Self.menuTileSize, height: Self.menuTileSize)
-                                }
-                                choiceWords(option.label, weight: .semibold, option, describes: !hasTrailing, detail: detail)
-                                Image(systemName: "checkmark")
-                                    .font(.ripul(.footnote, weight: .semibold))
-                                    .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
-                                    .frame(width: 18)
-                                    .opacity(isSelected ? 1 : 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .cmsInspectorID("Cms.recordForm.dropdown.option")
-                    }
-                }
-                if let adding {
-                    Divider().padding(.horizontal, 14).padding(.vertical, 4)
-                    Button(action: ask) {
-                        Label(adding.ask, systemImage: "plus")
-                            .font(runtime.theme.words(.body, weight: .medium))
-                            .foregroundStyle(runtime.theme.accent)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .cmsInspectorID("Cms.recordForm.dropdown.add")
-                }
-            }
-            .padding(.vertical, 6)
+            LazyVStack(alignment: .leading, spacing: 2) { choiceList(onGlass: false) { showingGroupedPopover = false } }
+                .padding(.vertical, 6)
         }
         // As wide as its field, where that is wider than a phone's list, and as tall as the choices need; the system keeps it on the screen.
         .frame(minWidth: 260, idealWidth: max(320, min(fieldWidth, 560)), maxHeight: 520)
         .cmsInspectorID("Cms.recordForm.dropdown.popover")
     }
 
+    /// The choices, one under another: a sheet's further in from its edge and further apart than a pop-over's, as the system's own glass
+    /// menus have theirs, and without lines between a group and the next.
+    @ViewBuilder
+    private func choiceList(onGlass: Bool, leave: @escaping () -> Void) -> some View {
+        let entries = groupedEntries
+        let hasTiles = !tiles.isEmpty
+        let hasTrailing = options.contains { $0.trailing != nil }
+        let side: CGFloat = onGlass ? 18 : 14, gap: CGFloat = onGlass ? 14 : 12, tileSize = onGlass ? 30 : Self.menuTileSize
+        if allowsNone {
+            Button {
+                selection = ""
+                leave()
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(empty?.label ?? "None")
+                            .font(runtime.theme.words(.body, weight: .medium))
+                            .foregroundStyle(.ripul(.text))
+                        if let line = empty?.description {
+                            Text(line).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary)))
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "checkmark")
+                        .font(.ripul(onGlass ? .body : .footnote, weight: .semibold))
+                        .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
+                        .frame(width: 18)
+                        .opacity(selection.isEmpty ? 1 : 0)
+                }
+                .padding(.leading, !onGlass ? 14 : hasTiles ? side + tileSize + gap : side + 4)
+                .padding(.trailing, side)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        ForEach(Array(entries.enumerated()), id: \.offset) { idx, entry in
+            let prev: CmsGroupedChoice<CmsFormChoice>? = idx > 0 ? entries[idx - 1] : nil
+            let needsDivider: Bool = {
+                guard let prev else { return false }
+                if case .header = entry { return true }
+                if case .single = entry, case .child = prev { return true }
+                return false
+            }()
+            if needsDivider, !onGlass {
+                Divider().padding(.horizontal, 14).padding(.vertical, 4)
+            }
+            switch entry {
+            case .header(_, let title, let rep):
+                HStack(spacing: gap) {
+                    if let tile = tiles[rep.value] {
+                        Image(cmsPlatformImage: tile)
+                            .resizable()
+                            .frame(width: tileSize, height: tileSize)
+                    }
+                    Text(title)
+                        .font(runtime.theme.words(.body, weight: .semibold))
+                        .foregroundStyle(.ripul(.text))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, side)
+                .padding(.top, onGlass ? 13 : idx == 0 ? 8 : 6)
+                .padding(.bottom, onGlass ? 6 : 4)
+                .cmsInspectorID("Cms.recordForm.dropdown.groupHeader")
+            case .child(_, let title, let option):
+                let isSelected = selection == option.value
+                Button {
+                    selection = option.value
+                    leave()
+                } label: {
+                    HStack(spacing: onGlass ? gap : 10) {
+                        choiceWords(title, weight: isSelected ? .semibold : .regular, option, describes: !hasTrailing, onGlass: onGlass)
+                        Image(systemName: "checkmark")
+                            .font(.ripul(onGlass ? .body : .footnote, weight: .semibold))
+                            .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
+                            .frame(width: 18)
+                            .opacity(isSelected ? 1 : 0)
+                    }
+                    .padding(.leading, hasTiles ? side + tileSize + gap : side + 4)
+                    .padding(.trailing, side)
+                    .padding(.vertical, onGlass ? 10 : 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cmsInspectorID("Cms.recordForm.dropdown.childOption")
+            case .single(let option, let groupKey):
+                let isSelected = selection == option.value
+                let detail = query?.singleDetail(label: option.label, row: option.row, groupKey: groupKey)
+                Button {
+                    selection = option.value
+                    leave()
+                } label: {
+                    HStack(spacing: gap) {
+                        if let tile = tiles[option.value] {
+                            Image(cmsPlatformImage: tile)
+                                .resizable()
+                                .frame(width: tileSize, height: tileSize)
+                        }
+                        choiceWords(option.label, weight: .semibold, option, describes: !hasTrailing, detail: detail, onGlass: onGlass)
+                        Image(systemName: "checkmark")
+                            .font(.ripul(onGlass ? .body : .footnote, weight: .semibold))
+                            .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))
+                            .frame(width: 18)
+                            .opacity(isSelected ? 1 : 0)
+                    }
+                    .padding(.horizontal, side)
+                    .padding(.vertical, onGlass ? 5 : 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cmsInspectorID("Cms.recordForm.dropdown.option")
+            }
+        }
+        if let adding {
+            Divider().padding(.horizontal, 14).padding(.vertical, 4)
+            Button { ask(leaving: leave) } label: {
+                Label(adding.ask, systemImage: "plus")
+                    .font(runtime.theme.words(.body, weight: .medium))
+                    .foregroundStyle(runtime.theme.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .cmsInspectorID("Cms.recordForm.dropdown.add")
+        }
+    }
+
     /// A choice's name with what stands at the row's end. The name takes a second line at the larger text sizes, and at the
     /// largest, where the two don't fit side by side, the other goes under it.
     @ViewBuilder
-    private func choiceWords(_ name: String, weight: Font.Weight, _ option: CmsFormChoice, describes: Bool, detail: String? = nil) -> some View {
+    private func choiceWords(_ name: String, weight: Font.Weight, _ option: CmsFormChoice, describes: Bool, detail: String? = nil,
+                             onGlass: Bool = false) -> some View {
         let under = typeSize.isAccessibilitySize
         let lines = typeSize > .large ? 2 : 1
-        let layout = under ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
+        // A choice's figure is on the line that says what it is a figure of, which is its last.
+        let layout = under ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: onGlass ? .lastTextBaseline : .center, spacing: 12))
         layout {
             VStack(alignment: .leading, spacing: 2) {
                 CmsChoiceName(mark: option.mark, theme: runtime.theme) {
@@ -6957,7 +6995,9 @@ struct CmsDropdownChoice: View {
                         .lineLimit(lines)
                 }
                 if let description = detail ?? (describes ? option.description : nil) {
-                    Text(description).font(runtime.theme.lettered(.formHint, runtime.theme.words(.footnote))).foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary))).lineLimit(lines)
+                    Text(description)
+                        .font(onGlass ? runtime.theme.words(.subheadline) : runtime.theme.lettered(.formHint, runtime.theme.words(.footnote)))
+                        .foregroundStyle(runtime.theme.formHint(Color.ripul(.textSecondary))).lineLimit(lines)
                 }
             }
             .multilineTextAlignment(.leading)

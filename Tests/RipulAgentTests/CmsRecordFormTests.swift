@@ -1534,6 +1534,36 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(CmsRecordFormRequest.values(term.spec, row: term.row)["by"], .string("{term}"), "what somebody typed is not a slot")
     }
 
+    /// A layout on a form is drawn from what the form holds now, as a card's is from its row: what is chosen, its label and its own columns,
+    /// and what was worked out. One whose `when` doesn't hold is nothing.
+    func testALayoutOnAFormShowsWhatIsChosen() throws {
+        let form = try XCTUnwrap(json(CmsActionConfigDef.self, #"""
+        { "form": { "sections": [ { "items": [
+          { "layout": { "kind": "stack", "children": [ { "kind": "icon", "sf": "{symbol}", "background": "{colour}" },
+                                                       { "kind": "text", "text": "{symbol.label} for {room.name}, {beds} beds" } ] } },
+          { "layout": "words" }, "symbol",
+          { "layout": { "kind": "text", "text": "Full", "when": { "column": "beds", "equals": 9 } } } ] } ] } }
+        """#).form)
+        let layouts = form.sections[0].items.compactMap { if case .layout(let node) = $0 { return node } else { return nil } }
+        XCTAssertEqual(layouts.count, 2, "one that isn't a node is left out")
+        XCTAssertEqual(form.namesUsed, ["symbol"])
+        XCTAssertEqual(json(CmsActionConfigDef.self, String(decoding: try JSONEncoder().encode(["form": form]), as: UTF8.self)).form, form, "and is written as it was read")
+
+        let inputs = [json(CmsActionInputDef.self, #"{"name":"symbol","type":"string","options":{"choices":[{"value":"leaf","label":"A leaf"}]}}"#),
+                      json(CmsActionInputDef.self, #"{"name":"colour","type":"string"}"#), json(CmsActionInputDef.self, #"{"name":"room","type":"string"}"#),
+                      json(CmsActionInputDef.self, #"{"name":"note","type":"string"}"#)]
+        let values = CmsFormValues(inputs: inputs, computed: [json(CmsComputedDef.self, #"{"name":"beds","expr":"room * 2"}"#)],
+                                   draft: ["symbol": .text("leaf"), "colour": .text("#22A45D"), "room": .text("2"), "note": .text("")],
+                                   chosenRow: { $0 == "room" ? ["name": .string("Garden room")] : nil })
+        XCTAssertEqual(values.row["symbol.label"], .string("A leaf"))
+        XCTAssertNil(values.row["note"])
+        let root = try XCTUnwrap(CmsPrimitives.resolve(layouts[0], row: values.row, slot: CmsPrimitiveTree.slot).root)
+        XCTAssertEqual(root.children?.first?.sf, "leaf")
+        XCTAssertNotNil(root.children?.first?.background)
+        XCTAssertEqual(root.children?.last?.text, "A leaf for Garden room, 4 beds")
+        XCTAssertFalse(CmsPrimitiveTree.hasSomething(in: layouts[1], row: values.row))
+    }
+
     /// Somebody else's lines in a note are over the field and stay as they are, whatever is typed under them.
     func testLinesOfSomebodyElsesInANoteStay() {
         let came = "Studio: bring an apron\nRunning late\nStudio: kiln is off"

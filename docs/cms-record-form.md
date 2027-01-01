@@ -203,6 +203,15 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
   - Each is drawn into a rounded tile on white, `alwaysOriginal` so the menu keeps its colours: what WAC's `JobMenuFactory.avatarImage` does.
   - An option with no picture, or one that fails, is drawn as the same tile with its initials on its palette colour (`initialsTile`), so the rows line up. The rule is the web's, held to the `choiceTile` cases.
 - **Why not a custom popover like WAC's `GlassMorphMenu`?** The system menu already does what WAC's did with the native menu: glass, the morph, the picture, the subtitle and the tick. A custom one would only add control of the direction, which is WAC's reason in commit `6441c0b7e`. Native-first wins.
+- **The app draws the list itself where the system's menu can't** (`usesGroupedPopover`): the choices are in groups, each has a figure at its end (`trailingColumn`), or the list may open by itself (`autoOpen`), which the system's opens for a touch alone. From iOS 26 one with pictures is the app's too, so that the same jobs look the same wherever one is chosen: the system's menu is in its own typeface.
+  - **From iOS 26 it is one sheet of glass over the field** (`CmsChoiceSheet`, 1 January 2027), as the system's own menus are and as wac's job list is: it grows out of the field, covers it, and goes back into it, with the page a little dimmed. Its leading edge and its middle are the field's, moved by as much as keeps it 8 points inside the clock, the home indicator and the sides (`CmsChoiceSheetPlace`). It is as tall as its rows, and scrolls where they don't fit. It is as wide as its field, or up to 400 where a choice has a group or a figure.
+  - A figure stands on the line that says what it is a figure of: a role's pay beside the role.
+  - It is drawn in a clear full-screen cover, which comes and goes without the system's slide. On a phone in Sites it is drawn on that phone.
+  - **Before iOS 26, and in a Mac's window,** the same rows are in a pop-over under the field.
+
+## A layout among the fields
+
+`{ layout: <node> }` in a section's `items` (`CmsFormDef.Item.layout`, 1 January 2027) is drawn by `CmsPrimitiveTree` from `CmsFormValues.row`: each input and computed value by its name, and after a point the columns of what is chosen in one, its `label` among them. It takes no touches. One whose own `when` doesn't hold is no entry at all (`CmsPrimitiveTree.hasSomething`), so a card with nothing else on it isn't drawn. The rules and an example are in [cmsRecordForm.md](../../chrome-extension/docs/architecture/cmsRecordForm.md#a-layout-among-the-fields).
 
 ## Icon and colour grids
 

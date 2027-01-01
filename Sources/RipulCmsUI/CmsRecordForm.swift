@@ -58,6 +58,9 @@ public struct CmsFormDef: Codable, Equatable {
         case message(Message)
         /// `{ link: {…} }`: a row that opens a page, the form closed unsaved, or another form, copies something, or runs an action on the record.
         case link(Link)
+        /// `{ layout: <node> }`: a layout such as a card's (cmsPrimitives.md), drawn from what the form holds now (`CmsFormValues.row`). It is to
+        /// be seen, and nothing on it is pressed.
+        case layout(CmsJSON)
     }
 
     public enum Message: String { case any, error, note }
@@ -292,6 +295,8 @@ public struct CmsFormDef: Codable, Equatable {
                         } else if let message = io["message"] {
                             if message == .bool(true) { items.append(.message(.any)) }
                             else if let kind = message.stringValue.flatMap(Message.init) { items.append(.message(kind)) }
+                        } else if let node = io["layout"], node.objectValue != nil {
+                            items.append(.layout(node))
                         } else if let link: Link = Self.decoded(io["link"]), link.open?.leads == true || link.run?.isEmpty == false {
                             items.append(.link(link))
                         }
@@ -416,6 +421,7 @@ public struct CmsFormDef: Codable, Equatable {
                     return .object(o)
                 case .message(let kind): return .object(["message": kind == .any ? .bool(true) : .string(kind.rawValue)])
                 case .link(let link): return .object(["link": Self.encoded(link) ?? .null])
+                case .layout(let node): return .object(["layout": node])
                 }
             })
             return .object(s)
@@ -444,7 +450,7 @@ public struct CmsFormDef: Codable, Equatable {
                 case .input(let name): return [name]
                 case .row(let names): return names
                 case .summary(let lines, let total): return (lines + [total].compactMap { $0 }).compactMap(\.input)
-                case .message, .link: return []
+                case .message, .link, .layout: return []
                 }
             }
         }
@@ -1003,7 +1009,7 @@ struct CmsReadOnlyRecord {
                     let lines = lines.compactMap(line)
                     let total = total.flatMap(line)
                     return lines.isEmpty && total == nil ? nil : .summary(lines: lines, total: total)
-                case .message, .link: return nil
+                case .message, .link, .layout: return nil
                 }
             }
             return section.items.isEmpty ? nil : section
@@ -1350,6 +1356,29 @@ public struct CmsFormValues {
             return .value(.text(CmsActionForm.formatter(control == .date ? "yyyy-MM-dd" : control == .time ? "HH:mm" : "yyyy-MM-dd'T'HH:mm", .current).string(from: d)))
         }
         return .value(.blank)
+    }
+
+    /// What a layout on the form reads, as a card's reads its row: every input and computed value by its name, and after a point the columns of
+    /// what is chosen in one, its `label` among them. One with nothing in it isn't there.
+    public var row: [String: CmsJSON] {
+        var row: [String: CmsJSON] = [:]
+        func put(_ name: String) {
+            if let raw = rawJSON(name) { row[name] = raw; return }
+            switch value(name) {
+            case .number(let n): row[name] = .number(n)
+            case .text(let t): row[name] = .string(t)
+            case .blank: break
+            }
+        }
+        for input in inputs {
+            put(input.name)
+            for (column, value) in chosenRow(input.name) ?? [:] { row[input.name + "." + column] = value }
+            guard row[input.name + ".label"] == nil, let chosen = row[input.name]?.stringValue,
+                  let label = input.options?.choices.first(where: { $0.value == chosen })?.label else { continue }
+            row[input.name + ".label"] = .string(label)
+        }
+        for def in computed { put(def.name) }
+        return row
     }
 
     /// Every computed name's tri-state (`value` / `pending` / `error`).

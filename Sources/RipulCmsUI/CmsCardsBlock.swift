@@ -1632,7 +1632,9 @@ struct CmsCardsLoadingCard: View {
             Text("Loading this card").font(style.theme.font(size: style.number("title", "size"), weight: .semibold))
             Text("Loading the details of this card").font(style.theme.font(size: style.number("body", "size"), weight: .regular))
         }
-        .padding(style.number("surface", "padding"))
+        .lineLimit(1)
+        // A style whose cards have no margin of their own leaves it to each card's layout, which isn't here yet.
+        .padding(max(16, style.number("surface", "padding")))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(style.color("surface", "fill")))
         .redacted(reason: .placeholder)

@@ -232,7 +232,7 @@ public enum CmsFormSteps {
                 case .input(let n): add(n)
                 case .row(let names): names.forEach(add)
                 case .summary(let lines, _): lines.forEach { add($0.input) }
-                case .message, .link: break
+                case .message, .link, .layout: break
                 }
             }
         }
