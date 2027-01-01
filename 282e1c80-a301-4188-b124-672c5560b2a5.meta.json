@@ -2,84 +2,6 @@
   "commits": [
     {
       "repo": "web-clock",
-      "sha": "723c8a48efff88eb17af42242fdaed98c2b5bc4e",
-      "subject": "docs(memories): WAC Next's live site is edited from the phone, so read it before you save",
-      "timestamp": "2026-12-23T09:41:08.000Z"
-    },
-    {
-      "repo": "sdk-staged",
-      "sha": "3a0bd59b242ac1bb61415d65f4b81833d84f9c21",
-      "subject": "staged 0.8.0 from b5f3276608128e06011609de44ae7906e0799a2c",
-      "timestamp": "2026-12-23T13:57:22.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "a0b55263b8b536e7bfaf4341384189bc5324cc42",
-      "subject": "feat(WACNext): a dev build with the developer tools, and a prod build without them",
-      "timestamp": "2026-12-23T13:59:09.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "b1324f3f09373a653c80608151f401787ce18ecf",
-      "subject": "Stand alone: the SDK as a package, and nothing taken from Ripul's folder",
-      "timestamp": "2026-12-23T14:07:33.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "3db03c8e58ca5192a172f05f417c6f017c914e67",
-      "subject": "WAC Next's app moves to a repository of its own",
-      "timestamp": "2026-12-23T14:08:56.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "2006a8c883e7dd25702d6db644d6ef81147a48c3",
-      "subject": "Release v0.8.0 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-23T14:09:39.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "ed9f912c22522228f9ceef2c37940bc540fce9b3",
-      "subject": "docs(memories): what agents have learned about WAC Next, moved here from Ripul's repository",
-      "timestamp": "2026-12-23T14:12:02.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "008f59df8dfce45ce13ca65b006e53f69013e4ce",
-      "subject": "docs(memories): WAC Next's memories live in its own repository now",
-      "timestamp": "2026-12-23T14:12:04.000Z"
-    },
-    {
-      "repo": "wacnext-saved",
-      "sha": "86855a6d9ca548087ea104b9f520025bf0dcc6d5",
-      "subject": "docs(WACNext): the app has moved to wac-app/wac_next_ios",
-      "timestamp": "2026-12-23T14:12:28.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "1e82f1817c529df6b4ca116d3a21917cdcfdc0d0",
-      "subject": "fix(WACNext): a new job's payslip estimate opens before its first payslip; every live function has a readable file",
-      "timestamp": "2026-12-23T15:31:16.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "9ace6978e7f80942a271381c260ced047117851d",
-      "subject": "fix(WACNext): the Job list holds any number of jobs and roles, and Multi-add offers a job's roles",
-      "timestamp": "2026-12-23T15:53:54.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "f3c8a2311b15461a162584cf93b0c23d78af65ac",
-      "subject": "test(WACNext): the site tests hold what the live pages do, and all pass",
-      "timestamp": "2026-12-23T15:59:01.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "23945d3e31a706f57a52277558a788462aa6c807",
-      "subject": "fix(WACNext): a job named with a curly apostrophe no longer keeps the app shut, and big accounts open",
-      "timestamp": "2026-12-23T16:13:50.000Z"
-    },
-    {
-      "repo": "web-clock",
       "sha": "96fc17feae747c697e2b6a13e18c5bf25a59ca8a",
       "subject": "feat(cms): check_site and set_function say when a function uses something no engine has",
       "timestamp": "2026-12-23T16:17:48.000Z"
@@ -5999,16 +5921,94 @@
       "sha": "92283a9e2485f3b0293febd199ac533d18d13537",
       "subject": "Release v0.10.45 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-01T14:58:48.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7705b06f025d46c7c32d18c5308c2e7c14715d5f",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.45",
+      "timestamp": "2027-01-01T14:58:53.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "a32075877382d3fba4d2d13d6712cb20e9e91b95",
+      "subject": "Engine 0.10.45: the site's header with its back arrow on the app's own screens",
+      "timestamp": "2027-01-01T14:59:00.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "566179d327c806d0da4d028208fb84dffbcc6926",
+      "subject": "Live: the steps for somebody new laid out as the sign-in pages (library v493)",
+      "timestamp": "2027-01-01T15:09:15.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "61e3477d9c3ee113331b71a76c7e44464eaf92f0",
+      "subject": "sign-in-look.sh: every page of signing in and signing up in a simulator, with a made-up server behind them",
+      "timestamp": "2027-01-01T15:14:19.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d22ecd5d3a981488867ede143079e49baf4e7398",
+      "subject": "fix(cms, ios): the keyboard stays as a form's Save appears in its header",
+      "timestamp": "2027-01-01T15:53:00.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1e5b81107bca336b9740b3d807a5e4e0ca9a45a4",
+      "subject": "feat(cms): a form's link to a form that reads its own record says what is in that record",
+      "timestamp": "2027-01-01T15:53:01.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "206f017d1e704c76ba65b83d73e36e9aa9a69950",
+      "subject": "fix(cms, ios): the keyboard stays as a form's Save appears in its header",
+      "timestamp": "2027-01-01T15:53:04.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "8491ebb4c66aef9d05cc169543164515029cf46c",
+      "subject": "feat(cms): a form's link to a form that reads its own record says what is in that record",
+      "timestamp": "2027-01-01T15:53:05.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "33861c682b4071a8d57a81d7ccd67e30103f0f93",
+      "subject": "Next: Job details says where a job is, what it pays and when its pay period ends, as wac's does",
+      "timestamp": "2027-01-01T15:53:16.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1dd3a79a5dea8efd609d473cfda1fa2b333a42dc",
+      "subject": "chore(sites): the designer's list of settings has a link's placeholder",
+      "timestamp": "2027-01-01T15:57:24.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "b555cc221d8b3478102059021c2149c7d050d8ff",
+      "subject": "Live: what Job details says, worked out by the library (v496)",
+      "timestamp": "2027-01-01T16:02:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f750117187b470d1703a5aa7677934d9494e23fe",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.46",
+      "timestamp": "2027-01-01T16:15:46.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "bda0d4fae3efff2e5c89b53dcec52f4caeef0c73",
+      "subject": "Release v0.10.46 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2027-01-01T16:15:50.000Z"
     }
   ],
-  "composerGoal": "Sign-in pages to match wac's",
+  "composerGoal": "Last checks on the new build",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-01T14:35:10.414Z"
+      "lastSeenAt": "2027-01-01T16:08:53.384Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -6250,8 +6250,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "Make WAC Next's sign-in pages look like wac's (approved), then release the engine and a new phone build with them",
-  "goalSetAt": "2027-01-01T14:16:15.949Z",
+  "goal": "Check Premium still works on the new build, then fix whatever Peter spots in WAC Next",
+  "goalSetAt": "2027-01-01T15:09:38.168Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7464,6 +7464,19 @@
       "kind": "delivered",
       "title": "Page-by-page look matched to wac, and approving by swipe, live in 202701011207",
       "updatedAt": "2027-01-01T12:29:24.513Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798816164878
+      },
+      "at": "2027-01-01T15:09:24.878Z",
+      "author": "agent",
+      "createdAt": "2027-01-01T15:09:24.916Z",
+      "detail": "White page, raised cards, the back arrow beside the title, country and number on one line, large code digits and Next at the right. Checked on the smallest iPhone, with very large text, and on a Duo open and folded.",
+      "id": "ms_myd4p7v3_gdtd",
+      "kind": "delivered",
+      "title": "Sign-in and new-account pages look like wac's, live in build 202701011502",
+      "updatedAt": "2027-01-01T15:09:24.916Z"
     }
   ],
   "modelHistory": [],
@@ -7475,7 +7488,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-01T14:35:10.565Z"
+      "lastSeenAt": "2027-01-01T16:08:53.492Z"
     },
     {
       "displayName": "Claude",
@@ -7547,5 +7560,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T14:58:51.881Z"
+  "updatedAt": "2027-01-01T16:16:10.268Z"
 }
