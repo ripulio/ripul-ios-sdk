@@ -1,12 +1,6 @@
 {
   "commits": [
     {
-      "repo": "ripul-ios-sdk",
-      "sha": "816b7288a5a36a5bf4db5ff411b1de74da20f911",
-      "subject": "Release v0.8.3 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-23T19:05:26.000Z"
-    },
-    {
       "repo": "web-clock",
       "sha": "75815b75e019b45a44f5dc05cc997703be1b15d7",
       "subject": "fix(android example): WAC Next reads the site its key belongs to",
@@ -5995,6 +5989,12 @@
       "timestamp": "2027-01-01T19:59:14.000Z"
     },
     {
+      "repo": "web-clock",
+      "sha": "65b00aa7e05ee2ea35ec50c4ad55760821ffa7e6",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.47",
+      "timestamp": "2027-01-01T20:08:05.000Z"
+    },
+    {
       "repo": "ripul-ios-sdk",
       "sha": "8e46b9c2fb7bf5ecac5e46a5969c2722bc0553f9",
       "subject": "Release v0.10.47 — sync from monorepo RipulAgent SDK",
@@ -7586,5 +7586,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T20:08:12.258Z"
+  "updatedAt": "2027-01-01T20:09:01.019Z"
 }
