@@ -38,9 +38,29 @@ struct CmsMastheadClock: UIViewControllerRepresentable {
         private static let all = NSHashTable<Light>.weakObjects()
         /// The covers that a page shows through.
         private static let covers = NSHashTable<UIViewController>.weakObjects()
+        /// The side drawers that are open, each with the screen it is over: one that has closed no longer knows.
+        private static let drawers = NSMapTable<UIViewController, UIViewController>.weakToWeakObjects()
         private weak var asked: UIViewController?
 
-        override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+        /// An open drawer puts its light glass under the clock, with the header still beside it under the battery. Left to itself, iOS 26
+        /// draws each end of the bar for what is under that end; before it the whole bar was one colour, so the header's stays.
+        override var preferredStatusBarStyle: UIStatusBarStyle {
+            guard #available(iOS 26, *) else { return .lightContent }
+            let open = Self.drawers.objectEnumerator()?.allObjects as? [UIViewController] ?? [], screen = cmsOutermost
+            return open.contains { $0 === screen } ? .default : .lightContent
+        }
+
+        static func opened(_ drawer: UIViewController) {
+            let screen = drawer.cmsOutermost
+            drawers.setObject(screen, forKey: drawer)
+            screen.setNeedsStatusBarAppearanceUpdate()
+        }
+
+        static func closed(_ drawer: UIViewController) {
+            let screen = drawers.object(forKey: drawer)
+            drawers.removeObject(forKey: drawer)
+            screen?.setNeedsStatusBarAppearanceUpdate()
+        }
 
         override func loadView() {
             view = UIView()

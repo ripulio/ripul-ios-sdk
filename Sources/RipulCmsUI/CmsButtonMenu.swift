@@ -221,6 +221,8 @@ struct CmsButtonMenuOverlay: View {
         }
         .ignoresSafeArea()
         .accessibilityAction(.escape) { dismiss(then: nil) }
+        // An address or a notification can open a page while it is up, and it isn't that page's.
+        .onReceive(runtime.$pendingNavigation.dropFirst()) { if $0 != nil { dismiss(then: nil) } }
         .onAppear {
             // The panel lands with WAC's slight bounce (damping 0.74); rows morph bouncier.
             withAnimation(panelStyle ? .spring(duration: 0.5, bounce: 0.26) : .bouncy(duration: 0.5, extraBounce: 0.16)) {
@@ -615,15 +617,15 @@ private struct CmsMenuSourceGlass: ViewModifier {
     }
 }
 
-/// The panel's glass, its shape following the morph: Liquid Glass on
-/// iOS 26, a material before it.
+/// The panel's glass, its shape following the morph: on iOS 26 the clearer Liquid Glass over a light frost, so what is under the
+/// panel shows through between its solid rows; a material before it.
 private struct CmsMorphGlass: ViewModifier {
     let radius: CGFloat
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(iOS 26.0, macOS 26.0, *) {
-            content.clipShape(shape).glassEffect(.regular, in: shape)
+            content.clipShape(shape).glassEffect(.clear, in: shape).background(.ultraThinMaterial, in: shape)
         } else {
             content.background(.regularMaterial, in: shape).clipShape(shape)
         }

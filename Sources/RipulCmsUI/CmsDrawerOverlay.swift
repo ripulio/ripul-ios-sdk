@@ -182,8 +182,7 @@ private struct CmsDrawerFoot: View {
             Divider()
             CmsBlockContainerView(container: container)
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
+                .padding(.vertical, 8)
         }
         .padding(.bottom, -drop)
         .background {
@@ -192,7 +191,7 @@ private struct CmsDrawerFoot: View {
                 Rectangle().fill(.regularMaterial)
                     .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: isLeading ? 0 : 32, bottomTrailingRadius: isLeading ? 32 : 0, style: .continuous))
                     .ignoresSafeArea(edges: .bottom)
-                    .onAppear { drop = min(26, room.safeAreaInsets.bottom) }
+                    .onAppear { drop = min(30, room.safeAreaInsets.bottom) }
             }
         }
     }

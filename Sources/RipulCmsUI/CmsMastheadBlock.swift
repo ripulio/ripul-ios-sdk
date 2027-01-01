@@ -684,8 +684,9 @@ private struct CmsRoundingSettingView: View {
     private func name(_ text: String, _ symbol: String?) -> some View {
         HStack(spacing: 14) {
             if let symbol, !symbol.isEmpty {
+                // In the colour of the symbols before the site's other rows.
                 Image(systemName: symbol).font(.system(size: 20)) // theme-exempt: an SF Symbol's size, not text
-                    .foregroundStyle(theme.textPrimary).frame(width: 26).accessibilityHidden(true)
+                    .foregroundStyle(theme.secondary).frame(width: 26).accessibilityHidden(true)
             }
             // On one line beside its control on the narrowest iPhone too, a little smaller.
             Text(text).font(theme.font(size: 17, weight: .medium)).foregroundStyle(theme.accent)

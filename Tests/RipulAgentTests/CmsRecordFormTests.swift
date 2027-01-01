@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import RipulAgentCore
 import RipulCmsCore
@@ -6,7 +7,6 @@ import RipulCmsEngine
 @testable import RipulRepoNavigator
 @testable import RipulUI
 #if os(iOS)
-import SwiftUI
 import UIKit
 #endif
 
@@ -1472,16 +1472,66 @@ final class CmsRecordFormTests: XCTestCase {
           { "link": { "title": "Opening hours", "icon": "clock", "open": { "page": "hours" } } },
           { "link": { "title": "Bill this visit", "run": "bill_visit", "inputs": { "from": "{starts_at|yyyy-MM-dd}" },
                       "needs": { "entitlement": "billing" }, "when": { "input": "status", "in": ["done"] } } },
-          { "link": { "title": "Nowhere" } } ] } ] } }
+          { "link": { "title": "Nowhere" } },
+          { "link": { "title": "Nothing to open", "open": { "form": { "values": { "id": "{id}" } } } } },
+          { "link": { "title": "Book another", "open": { "form": { "mutationSlug": "book", "values": { "room": "{room}" } } } } },
+          { "link": { "title": "Member number", "detail": "No. {id}", "look": "field", "open": { "copy": "{id}", "message": "Copied" } } } ] } ] } }
         """#).form)
         let links = form.sections[0].items.compactMap { if case .link(let link) = $0 { return link } else { return nil } }
-        XCTAssertEqual(links.map(\.title), ["Opening hours", "Bill this visit"])
+        XCTAssertEqual(links.map(\.title), ["Opening hours", "Bill this visit", "Book another", "Member number"])
+        XCTAssertEqual(form.links, links)
+        XCTAssertEqual([links[3].look, links[3].detail, links[3].open?.copy, links[3].open?.message], ["field", "No. {id}", "{id}", "Copied"])
+        XCTAssertEqual(CmsRowFormSpec(links[2].open?.form)?.values, ["room": "{room}"])
         XCTAssertEqual([links[0].open?.page, links[0].run], ["hours", nil])
         XCTAssertEqual([links[1].open?.page, links[1].run], [nil, "bill_visit"])
         XCTAssertEqual(links[1].inputs, ["from": "{starts_at|yyyy-MM-dd}"])
         XCTAssertEqual(links[1].when, CmsShowWhen(input: "status", in: ["done"]))
         XCTAssertEqual(CmsNeed(links[1].needs)?.entitlement, "billing")
         XCTAssertEqual(json(CmsActionConfigDef.self, String(decoding: try JSONEncoder().encode(["form": form]), as: UTF8.self)).form, form, "and is written as it was read")
+    }
+
+    #if os(macOS)
+    /// A picture beside what was chosen takes nothing from the words, which were drawn at four fifths of their size.
+    @MainActor
+    func testAPictureLeavesAChosenAnswerItsSize() throws {
+        let runtime = CmsRuntime(cmsId: "halls", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        func words(_ picture: NSImage?) throws -> Int {
+            let field = CmsUnderlinedValue(theme: runtime.theme, label: "Room", value: "Hall", tint: Color(red: 1, green: 0, blue: 0), image: picture) // theme-exempt: counted below
+            let drawn = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: field.frame(width: 300, height: 64)).cgImage))
+            return (0..<drawn.pixelsHigh).reduce(0) { sum, y in
+                sum + (0..<drawn.pixelsWide).count { x in
+                    guard let colour = drawn.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return colour.alphaComponent > 0.5 && colour.redComponent > 0.7 && colour.greenComponent < 0.3
+                }
+            }
+        }
+        let alone = try words(nil)
+        XCTAssertGreaterThan(alone, 20)
+        XCTAssertEqual(Double(try words(NSImage(size: NSSize(width: 24, height: 24)))), Double(alone), accuracy: Double(alone) * 0.06)
+    }
+    #endif
+
+    /// The form a link opens has what this one holds: a day as a day, a number as a number, what was worked out, and words with their format.
+    @MainActor
+    func testAFormALinkOpensIsFilledFromThisOne() throws {
+        let inputs = [json(CmsActionInputDef.self, #"{"name":"room","type":"integer"}"#), json(CmsActionInputDef.self, #"{"name":"by","type":"string"}"#),
+                      json(CmsActionInputDef.self, #"{"name":"from","type":"date"}"#), json(CmsActionInputDef.self, #"{"name":"term","type":"string"}"#),
+                      json(CmsActionInputDef.self, #"{"name":"to","type":"date"}"#)]
+        let computed = [json(CmsComputedDef.self, #"{"name":"first","expr":"if(by == 'term', term, from)"}"#), json(CmsComputedDef.self, #"{"name":"twice","expr":"room * 2"}"#)]
+        let day = try XCTUnwrap(CmsCalendar.current.date(from: DateComponents(year: 2026, month: 12, day: 21)))
+        let values = { (by: String) in CmsFormValues(inputs: inputs, computed: computed, draft: [
+            "room": .text("7"), "by": .text(by), "from": .date(day), "term": .text("2026-09-01"), "to": .date(nil)]) }
+        let spec = try XCTUnwrap(CmsRowFormSpec(json(CmsJSON.self, #"""
+        { "mutationSlug": "book", "values": { "room_id": "{room}", "starts": "{first}", "ends": "{to}", "twice": "{twice}", "record": "{id}",
+                                              "title": "Room {room}, {from|yyyy}", "by": "{by}" } }
+        """#)))
+        let runtime = CmsRuntime(cmsId: "halls", client: CmsClient(config: CmsClientConfig(getToken: { nil })))
+        let request = try XCTUnwrap(CmsRecordFormRequest.linked(spec, from: values("day"), record: ["id": .number(3)], runtime: runtime))
+        XCTAssertEqual(request.spec.mutationSlug, "book")
+        XCTAssertEqual(CmsRecordFormRequest.values(request.spec, row: request.row), [
+            "room_id": .string("7"), "starts": .string("2026-12-21"), "ends": .string(""), "twice": .number(14), "record": .number(3), "title": .string("Room 7, 2026"), "by": .string("day")])
+        let term = try XCTUnwrap(CmsRecordFormRequest.linked(spec, from: values("{term}"), record: [:], runtime: runtime))
+        XCTAssertEqual(CmsRecordFormRequest.values(term.spec, row: term.row)["by"], .string("{term}"), "what somebody typed is not a slot")
     }
 
     /// Somebody else's lines in a note are over the field and stay as they are, whatever is typed under them.

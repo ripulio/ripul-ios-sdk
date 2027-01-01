@@ -506,7 +506,7 @@ struct CmsActionButtonBlockView: View {
             case .pill, .plain:
                 let pill = chrome == .pill
                 Button(action: trigger) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: pill ? 8 : 6) {
                         if !label.isEmpty {
                             Text(label)
                                 .font(pill
@@ -518,7 +518,7 @@ struct CmsActionButtonBlockView: View {
                     }
                     .foregroundStyle(pill ? Color.white : accent) // theme-exempt: white ink on filled pill
                     .padding(.horizontal, pill ? 14 : 0)
-                    .padding(.vertical, pill ? 7 : 0)
+                    .padding(.vertical, pill ? 8 : 0)
                     .background { if pill { CmsCapsuleSurface(color: accent) } }
                     .contentShape(Capsule())
                 }

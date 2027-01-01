@@ -56,7 +56,7 @@ public struct CmsFormDef: Codable, Equatable {
         /// `{ message: true }`: what a local editor says about the values so far, here instead of above Save.
         /// `"error"` keeps to its refusals and `"note"` to the rest, so each can have its own place.
         case message(Message)
-        /// `{ link: {…} }`: a row that closes the form, unsaved, and opens a page, or runs an action on the record.
+        /// `{ link: {…} }`: a row that opens a page, the form closed unsaved, or another form, copies something, or runs an action on the record.
         case link(Link)
     }
 
@@ -65,7 +65,10 @@ public struct CmsFormDef: Codable, Equatable {
     public struct Link: Codable, Equatable {
         public var icon: String?
         public var title: String
+        /// The line under it, a template over the form's values.
         public var detail: String?
+        /// `field`: drawn as one of the form's own, `title` its name over `detail`. `destructive`: words in red in the middle. A row of a list without.
+        public var look: String?
         public var open: Open?
         /// In place of a page: a saved action, its inputs templates over the form's values. The form closes once it has run. It works from
         /// the record as it is saved, so it isn't there while something on the form isn't.
@@ -76,11 +79,18 @@ public struct CmsFormDef: Codable, Equatable {
         /// Only while this holds of the form's values.
         public var when: CmsShowWhen?
 
-        /// Pages take no parameters: `params` becomes the selected row of `query`, as when a card opens one.
+        /// A page, another form, or words to copy. Pages take no parameters: `params` becomes the selected row of `query`, as when a card
+        /// opens one. A form is one a card opens (`CmsRowFormSpec`), its `values` templates over this one's values, computed ones among
+        /// them; what is copied is a template too, and `message` says that it was.
         public struct Open: Codable, Equatable {
-            public var page: String
+            public var page: String?
             public var query: String?
             public var params: [String: CmsJSON]?
+            public var form: CmsJSON?
+            public var copy: String?
+            public var message: String?
+
+            var leads: Bool { page?.isEmpty == false || copy?.isEmpty == false || CmsRowFormSpec(form) != nil }
         }
     }
 
@@ -122,7 +132,7 @@ public struct CmsFormDef: Codable, Equatable {
     public var numberStart: Int?
     /// Badge style for `numberedCards`: `"filled"` (default solid circle) or `"progress"` (ring transitioning to green checkmark when complete).
     public var badgeStyle: String?
-    /// Inline scrolls with the content. inCard pairs Cancel and Save in one card.
+    /// Inline scrolls with the content. inCard pairs Cancel and Save in one card: the form's only one, or the last of its raised ones.
     /// Pinned keeps actions below the scroll view and above the keyboard.
     public var stepButtonPlacement: String?
 
@@ -282,7 +292,7 @@ public struct CmsFormDef: Codable, Equatable {
                         } else if let message = io["message"] {
                             if message == .bool(true) { items.append(.message(.any)) }
                             else if let kind = message.stringValue.flatMap(Message.init) { items.append(.message(kind)) }
-                        } else if let link: Link = Self.decoded(io["link"]), link.open != nil || link.run?.isEmpty == false {
+                        } else if let link: Link = Self.decoded(io["link"]), link.open?.leads == true || link.run?.isEmpty == false {
                             items.append(.link(link))
                         }
                     }
@@ -419,6 +429,11 @@ public struct CmsFormDef: Codable, Equatable {
         if let rule = line.when, let json = encoded(rule) { o["when"] = json }
         if let list = line.unlessListed { o["unlessListed"] = .string(list) }
         return .object(o)
+    }
+
+    /// The links among its entries, of every step.
+    var links: [Link] {
+        (sections + steps.flatMap(\.sections)).flatMap(\.items).compactMap { if case .link(let link) = $0 { return link } else { return nil } }
     }
 
     /// Every input or computed name the layout reads (for checks and tests).

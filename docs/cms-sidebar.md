@@ -52,6 +52,8 @@ A list with `remember: true` starts with what this person left in it (`CmsRememb
 
 **The drawer covers the tab bar** in `CmsAppView`, as WAC's does. The overlay sits on the tab view, not inside each tab.
 
+**The clock over an open drawer** (1 January 2027): a header with `lightStatusBar` keeps the clock and battery white. With the drawer open, its light glass is under the clock and the header is still under the battery, so a white clock could hardly be read. From iOS 26 the system draws each end of the bar for what is under that end, if nothing else is asked, so that is what an open drawer asks for (`CmsMastheadClock.Light`). Before iOS 26 the whole bar has one colour and the header's stays.
+
 ## On a sidebar page, the page's levers read the main region
 
 - **Main region:** `CmsLevers.firstBlock` reads `slots.main`, and `floatingButton` searches `main` before the side regions. A pinned or bleeding first block, `pinCover`, `pinKeep`, `overlap` and the floating + work on a sidebar page exactly as on a plain page.

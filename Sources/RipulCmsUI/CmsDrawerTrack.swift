@@ -174,8 +174,14 @@ final class CmsDrawerTrackController: UIViewController, UIGestureRecognizerDeleg
         host.view.frame = panelView.bounds
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        CmsMastheadClock.Light.closed(self)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        CmsMastheadClock.Light.opened(self)
         guard !attached, let runtime else { return }
         attached = true
         let track = runtime.drawerTrack
