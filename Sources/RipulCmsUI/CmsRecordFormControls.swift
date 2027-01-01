@@ -1085,9 +1085,10 @@ struct CmsHelpMark: View {
 
     var body: some View {
         Button { isShown = true } label: {
+            // In the site's main colour: what is chosen or entered has the accent, and this is neither.
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 15))
-                .foregroundStyle(theme.accent)
+                .foregroundStyle(theme.primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("About \(label)")

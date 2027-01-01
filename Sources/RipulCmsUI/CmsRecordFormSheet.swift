@@ -269,6 +269,8 @@ struct CmsRecordFormRequest: Identifiable {
 /// A full-row target for a checkbox with the same accessibility semantics as a switch.
 private struct CmsCheckboxStyle: ToggleStyle {
     let tint: Color
+    /// The box while it isn't ticked, as quiet as the ring of an option that isn't chosen.
+    let idle: Color
     var font: Font = .ripul(.subheadline, weight: .medium)
     var round = false
     /// Alone on a card, the row is as tall as its line; the tap area stays full size.
@@ -282,6 +284,7 @@ private struct CmsCheckboxStyle: ToggleStyle {
                 Image(systemName: round ? (configuration.isOn ? "checkmark.circle.fill" : "circle")
                                         : (configuration.isOn ? "checkmark.square.fill" : "square"))
                     .font(compact ? .system(size: 21) : .title3) // theme-exempt: an SF Symbol's size, not text
+                    .foregroundStyle(configuration.isOn ? tint : idle)
                     .accessibilityHidden(true)
                 configuration.label
                     .font(font)
@@ -2773,7 +2776,7 @@ struct CmsRecordFormSheet: View {
                 raisedHeading(heading, size: 13, weight: sheet ? .semibold : .regular)
                     .padding(.horizontal, 4).padding(.top, sheet ? 8 : 10)
             }
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 18) {
                 if ringed, !bare, section.heading != nil {
                     progressBadge(number: sectionNumber(at: place), done: isSectionDone(section)).padding(.top, 1)
                 }
@@ -4296,7 +4299,7 @@ struct CmsRecordFormSheet: View {
         switch CmsActionForm.control(for: input) {
         case .toggle where input.look == "checkbox":
             Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label, isChoice: true) }
-                .toggleStyle(CmsCheckboxStyle(tint: theme.formSelected(theme.accent),
+                .toggleStyle(CmsCheckboxStyle(tint: theme.formSelected(theme.accent), idle: theme.textSecondary,
                                               font: raisedCards ? theme.font(.footnote)
                                                                 : theme.font(.subheadline, weight: .medium),
                                               round: raisedCards || panelSections, compact: raisedCards))
@@ -6720,7 +6723,7 @@ struct CmsDropdownChoice: View {
                             }
                             .padding(.leading, hasTiles ? 54 : 18)
                             .padding(.trailing, 14)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -6746,7 +6749,7 @@ struct CmsDropdownChoice: View {
                                     .opacity(isSelected ? 1 : 0)
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 6)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

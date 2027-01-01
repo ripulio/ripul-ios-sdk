@@ -1353,6 +1353,7 @@ private struct CmsRichListBody: View, Equatable {
             isNarrowWidth: isNarrowWidth,
             isSelecting: isSelectingActive,
             selectionVersion: localSelectionVersion,
+            flipped: flipped,
             runtime: runtime,
             scrollToRow: scrollToRow,
             makeHeader: { title, surface in

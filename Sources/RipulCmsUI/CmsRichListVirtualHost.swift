@@ -405,6 +405,8 @@ struct CmsRichListVirtualHost: View {
     let isNarrowWidth: Bool
     var isSelecting: Bool = false
     var selectionVersion: Int = 0
+    /// The cards that show their other side (`row.flip`): their rows say something else with no new answer from the query.
+    var flipped: Set<String> = []
     let runtime: CmsRuntime
     var scrollToRow: CmsRuntime.ScrollToRowRequest? = nil
     let makeHeader: (String, String) -> AnyView
@@ -449,6 +451,7 @@ struct CmsRichListVirtualHost: View {
             spec: spec,
             queryVersion: queryVersion,
             stateQueryVersion: stateQueryVersion,
+            flipped: flipped,
             paperColor: UIColor(theme.paper),
             envSignature: envSignature,
             environment: environment,
@@ -484,6 +487,7 @@ private struct CmsRichListVirtualRepresentable: UIViewControllerRepresentable {
     let spec: CmsRichListSpec
     let queryVersion: Int
     let stateQueryVersion: Int
+    let flipped: Set<String>
     let paperColor: UIColor
     let envSignature: CmsRichListVirtualEnvSignature
     let environment: EnvironmentValues
@@ -512,6 +516,7 @@ private struct CmsRichListVirtualRepresentable: UIViewControllerRepresentable {
             spec: spec,
             queryVersion: queryVersion,
             stateQueryVersion: stateQueryVersion,
+            flipped: flipped,
             paperColor: paperColor,
             envSignature: envSignature,
             environment: environment,
@@ -651,6 +656,7 @@ private final class CmsRichListVirtualController: UIViewController {
     private var lastStateQueryVersion: Int?
     private var lastEntryCount: Int = -1
     private var lastSectionColumn: String?
+    private var lastFlipped: Set<String> = []
     private var lastEffectiveSurface: String = ""
     private var lastHasPagination = false
     private var lastPaginationHasMore = false
@@ -709,6 +715,7 @@ private final class CmsRichListVirtualController: UIViewController {
         spec: CmsRichListSpec,
         queryVersion: Int,
         stateQueryVersion: Int,
+        flipped: Set<String>,
         paperColor: UIColor,
         envSignature: CmsRichListVirtualEnvSignature,
         environment: EnvironmentValues,
@@ -744,6 +751,7 @@ private final class CmsRichListVirtualController: UIViewController {
         let dataChanged = lastSpec != spec
             || lastQueryVersion != queryVersion
             || lastStateQueryVersion != stateQueryVersion
+            || lastFlipped != flipped
             || lastEntryCount != entries.count
             || lastSectionColumn != sectionColumn
             || lastEffectiveSurface != effectiveSurface
@@ -771,6 +779,7 @@ private final class CmsRichListVirtualController: UIViewController {
         lastSpec = spec
         lastQueryVersion = queryVersion
         lastStateQueryVersion = stateQueryVersion
+        lastFlipped = flipped
         lastEntryCount = entries.count
         lastSectionColumn = sectionColumn
         lastEffectiveSurface = effectiveSurface
