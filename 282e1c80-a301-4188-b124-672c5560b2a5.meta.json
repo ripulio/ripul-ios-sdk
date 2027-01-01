@@ -1,12 +1,6 @@
 {
   "commits": [
     {
-      "repo": "wac_next_ios",
-      "sha": "246a0d70a754c1641d5a2f6daa2af3cc0a1bb398",
-      "subject": "The stand-in server can lay over a site's settings too",
-      "timestamp": "2026-12-23T20:36:35.000Z"
-    },
-    {
       "repo": "web-clock",
       "sha": "0422c170e37d56444f29857df09c475359f172df",
       "subject": "feat(ios-sdk): an app too old for its site shows Update, and a save can ask for a review",
@@ -5995,6 +5989,12 @@
       "timestamp": "2027-01-01T21:37:49.000Z"
     },
     {
+      "repo": "web-clock",
+      "sha": "fed6f0a7287f51a0fc5dbf2d31f9e82c273fff50",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.48",
+      "timestamp": "2027-01-01T21:50:09.000Z"
+    },
+    {
       "repo": "ripul-ios-sdk",
       "sha": "5d6c600773f79c6bc21f2c1f6efd3f2b51d308bc",
       "subject": "Release v0.10.48 — sync from monorepo RipulAgent SDK",
@@ -7612,5 +7612,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T21:50:15.642Z"
+  "updatedAt": "2027-01-01T21:50:59.002Z"
 }
