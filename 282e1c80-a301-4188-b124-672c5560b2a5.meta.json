@@ -1,12 +1,6 @@
 {
   "commits": [
     {
-      "repo": "wac_next_ios",
-      "sha": "bc422caa52bc100435d666c20ae23fa0c20b1b43",
-      "subject": "fix: a read that fails no longer calls everything settings",
-      "timestamp": "2026-12-23T22:16:47.000Z"
-    },
-    {
       "repo": "web-clock",
       "sha": "3f6084b85a23cf93ce5947cb8417160e1a1059c8",
       "subject": "feat(cms): a year's chart shows each month's kinds side by side",
@@ -5999,6 +5993,12 @@
       "sha": "b5ee9efdd254a5cd48b78fc44cc2577c6bb3ffd6",
       "subject": "Release v0.10.49 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-01T23:23:59.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "d93f023c786a5c2227e79bb6dd0ec08ae86f10fc",
+      "subject": "chore: the SDK at 0.10.49",
+      "timestamp": "2027-01-01T23:24:15.000Z"
     }
   ],
   "composerGoal": "Next build: folds, bold figures, shadows",
@@ -7640,5 +7640,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T23:24:40.010Z"
+  "updatedAt": "2027-01-01T23:39:29.152Z"
 }
