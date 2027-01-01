@@ -218,7 +218,7 @@ The optional `filterParam` names a query parameter containing the selected categ
 
 ## Tapping a day: its details
 
-The iOS preview also supports `dayDetails.tiles`. Set `iconColumn` and `titleColumn`, with an optional `subtitleColumn`, to show a compact row of tiles under the tapped date. `dayDetails.colorColumn` colours each symbol. Each query row keeps its own action, including rows with the same marker key. The row scrolls horizontally to expose every item and Add. Tapping outside closes the panel. Set `dayDetails.holdToAdd` with an add form to open that form directly on a half-second hold, with the same day binding. Omitting these options keeps the usual list popover.
+The iOS preview also supports `dayDetails.tiles`. Set `iconColumn` and `titleColumn`, with an optional `subtitleColumn`, to show a compact row of tiles under the tapped date. `dayDetails.colorColumn` colours each tile. A row with the day's own symbol (`markers.accessoryIconColumn`, such as an event) has a soft tile in that symbol's colour with the symbol in it, so that it doesn't look like one of the calendar's coins (SDK 0.10.39). Each query row keeps its own action, including rows with the same marker key. The row scrolls horizontally to expose every item and Add. Tapping outside closes the panel. Set `dayDetails.holdToAdd` with an add form to open that form directly on a half-second hold, with the same day binding. Omitting these options keeps the usual list popover.
 
 A tap on a day can open the day's rows in a popover (`onDayTap`, `dayDetails`; the shape, the defaults and both renderers: `chrome-extension/docs/architecture/cmsCalendarMarkers.md`, "Tapping a day"). Natively:
 

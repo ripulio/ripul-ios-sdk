@@ -771,11 +771,11 @@ struct CmsTabBarFeatureOverlay: View {
 
     private func runMenuItem(_ item: CmsButtonMenu.Item) {
         guard runtime.conditionHolds(item.accessRule) else {
-            runner.note = "Options changed. Please choose again."
+            runner.showNote("Options changed. Please choose again.", done: false)
             return
         }
         if item.placeholder {
-            runner.note = item.comingSoon
+            runner.showNote(item.comingSoon, done: false)
             return
         }
         if let action = item.action, action.string("actionType") == "hostAction",
@@ -914,6 +914,7 @@ final class CmsTabBarFeatureRunner: ObservableObject {
     @Published var asking: Ask?
     @Published var failure: String?
     @Published var note: String?
+    private(set) var noteIsDone = true
     @Published var recordForm: CmsRecordFormRequest?
     @Published var busy = false
 
@@ -997,7 +998,7 @@ final class CmsTabBarFeatureRunner: ObservableObject {
                 }
                 runtime.completeOnboarding(page: fill(page), tab: fill(tab))
             }
-        case .show, .close:
+        case .show, .close, .flip:
             break
         }
     }
@@ -1016,7 +1017,8 @@ final class CmsTabBarFeatureRunner: ObservableObject {
         return nil
     }
 
-    func showNote(_ message: String) {
+    func showNote(_ message: String, done: Bool = true) {
+        noteIsDone = done
         withAnimation { note = message }
         Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -1070,13 +1072,9 @@ private struct CmsTabBarFeatureRunnerPresenter: ViewModifier {
             }
             .overlay(alignment: .top) {
                 if let note = runner.note {
-                    Text(note)
-                        .font(runtime.theme.words(.subheadline))
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
+                    CmsPassingNote(text: note, done: runner.noteIsDone, theme: runtime.theme)
                         .padding(.top, 8)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .accessibilityAddTraits(.updatesFrequently)
                 }
             }
             .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runner.recordForm))

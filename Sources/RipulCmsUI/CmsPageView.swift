@@ -1216,7 +1216,7 @@ private struct CmsFixedPageBand: ViewModifier {
             // Back. The page went over it until 31 December 2026, headings over its words, and took what was pressed there: Back did
             // nothing in a tall header on a small iPhone (B202).
             let isUnder = block.frame?.pinUnder != nil
-            let kept = isUnder && (viewport == 0 || CmsPinnedGeometry.canKeep(header: bandHeight - overlap, viewport: viewport,
+            let kept = isUnder && block.frame?.pinAway != true && (viewport == 0 || CmsPinnedGeometry.canKeep(header: bandHeight - overlap, viewport: viewport,
                                                                               largeText: typeSize.isAccessibilitySize, isAway: isAway))
             let scrollsAway = isUnder && !kept
             let cut = kept ? max(top, bandHeight - overlap) : staying

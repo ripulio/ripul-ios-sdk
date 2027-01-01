@@ -196,7 +196,7 @@ final class CmsItemActionRunner: ObservableObject {
                 }
                 runtime.completeOnboarding(page: fill(page), tab: fill(tab))
             }
-        case .show, .close:
+        case .show, .close, .flip:
             break
         }
         return nil
@@ -227,6 +227,22 @@ final class CmsItemActionRunner: ObservableObject {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             withAnimation { if note == message { note = nil } }
         }
+    }
+}
+
+/// What a card or a button says for a moment: with a tick where something was done (copied, saved), as the runtime's own notice has one, and without
+/// where it is advice ("Please choose again").
+struct CmsPassingNote: View {
+    let text: String
+    var done = true
+    let theme: CmsPortalTheme
+
+    var body: some View {
+        Group { if done { Label(text, systemImage: "checkmark.circle.fill") } else { Text(text) } }
+            .font(theme.words(.subheadline))
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -278,13 +294,9 @@ struct CmsItemActionRunnerPresenter: ViewModifier {
             #endif
             .overlay(alignment: .bottom) {
                 if let note = runner.note {
-                    Text(note)
-                        .font(runtime.theme.words(.subheadline))
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
+                    CmsPassingNote(text: note, theme: runtime.theme)
                         .padding(.bottom, 8)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .accessibilityAddTraits(.updatesFrequently)
                 }
             }
             .modifier(CmsRecordFormPresenter(runtime: runtime, request: $runner.recordForm))

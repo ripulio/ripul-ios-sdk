@@ -116,6 +116,41 @@ struct CmsRichListSpec: Equatable {
         }
     }
 
+    /// A card with two sides (`row.flip`): what the other one says, in a column of its own (`sideColumn`: an object, whose values stand over the
+    /// row's) or one column for another (`columnMap`). `{ flip: true }` on a part of the row's design turns it over.
+    struct Flip: Equatable {
+        var whenColumn: String?
+        var flagKey: String
+        var sideColumn: String?
+        var columnMap: [String: String]
+
+        init?(_ json: CmsJSON?) {
+            guard let o = json?.objectValue else { return nil }
+            whenColumn = o.nonEmptyString("whenColumn")
+            flagKey = o.nonEmptyString("flagKey") ?? "__flipped"
+            sideColumn = o.nonEmptyString("sideColumn")
+            columnMap = (o.object("columnMap") ?? [:]).compactMapValues(\.stringValue)
+        }
+
+        /// Whether this row has another side.
+        func holds(_ row: [String: CmsJSON]) -> Bool {
+            if let whenColumn, !CmsRichListRow.bool(row, whenColumn) { return false }
+            return sideColumn.map { row.object($0)?.isEmpty == false } ?? true
+        }
+
+        /// The row as the side it shows has it, with which side that is.
+        func side(of row: [String: CmsJSON], flipped: Bool) -> [String: CmsJSON] {
+            guard holds(row) else { return row }
+            var shown = row
+            if flipped {
+                for (column, source) in columnMap { if let value = row[source] { shown[column] = value } }
+                if let sideColumn, let other = row.object(sideColumn) { shown.merge(other) { $1 } }
+            }
+            shown[flagKey] = .bool(flipped)
+            return shown
+        }
+    }
+
     struct Fold: Equatable {
         // Earlier renderers may need the full label in one column.
         func headerText(_ rawLabel: String, detail rawDetail: String?) -> (label: String, detail: String?) {
@@ -448,6 +483,8 @@ struct CmsRichListSpec: Equatable {
 
     var querySlug: String
     var rowKey: String
+    /// Which of the site's list styles the cards have their shadow from; unset, the theme's own.
+    var listStyle: String?
     var scroll: String
     var height: CGFloat
     var surface: String
@@ -470,13 +507,26 @@ struct CmsRichListSpec: Equatable {
     var subtitle: Subtitle?
     var trailing: Trailing?
     var fold: Fold?
+    var flip: Flip?
     var rowLayout: CmsJSON?
     var grouping: Grouping?
     var interactions: Interactions?
 
+    /// The rows as their cards stand, each on the side it shows. It stays the row it is.
+    func showing(_ rows: [[String: CmsJSON]], flipped: Set<String>) -> [[String: CmsJSON]] {
+        guard let flip else { return rows }
+        return rows.map { row in
+            let key = row[rowKey]
+            var shown = flip.side(of: row, flipped: flipped.contains(CmsRichListRow.string(row, rowKey)))
+            shown[rowKey] = key
+            return shown
+        }
+    }
+
     init(props: [String: CmsJSON]) {
         querySlug = props.nonEmptyString("querySlug") ?? ""
         rowKey = props.nonEmptyString("rowKey") ?? "id"
+        listStyle = props.nonEmptyString("listStyle")
         let rawScroll = props.nonEmptyString("scroll") ?? "page"
         scroll = (rawScroll == "self" || rawScroll == "fill") ? rawScroll : "page"
         height = CGFloat(props.double("height") ?? 480)
@@ -502,6 +552,7 @@ struct CmsRichListSpec: Equatable {
         subtitle = Subtitle(rowObj["subtitle"])
         trailing = Trailing(rowObj["trailing"])
         fold = Fold(rowObj["fold"])
+        flip = Flip(rowObj["flip"])
         rowLayout = rowObj["layout"]?.objectValue != nil ? rowObj["layout"] : nil
         grouping = Grouping(props["grouping"])
         interactions = Interactions(props["interactions"])
@@ -684,6 +735,8 @@ struct CmsRichListBlockView: View {
     @StateObject private var runner = CmsItemActionRunner()
     @StateObject private var localBulk = CmsRichListLocalBulkState()
     @State private var pendingTap = CmsRichListPendingTap()
+    /// The cards that show their other side, by row.
+    @State private var flipped: Set<String> = []
 
     var body: some View {
         let props = runtime.resolvedProps(for: block)
@@ -691,7 +744,7 @@ struct CmsRichListBlockView: View {
         let querySlug = spec.querySlug
         let state = runtime.state(for: querySlug)
         let rows: [[String: CmsJSON]] = {
-            if case .ok(let res) = state { return res.rows }
+            if case .ok(let res) = state { return spec.showing(res.rows, flipped: flipped) }
             return []
         }()
         let isLoading: Bool = {
@@ -741,6 +794,8 @@ struct CmsRichListBlockView: View {
             errorMessage: errorMessage,
             emptyText: effectiveEmptyText,
             effectiveSurface: effectiveSurface,
+            flipped: flipped,
+            cardShadow: CmsListCardShadow(CmsResolvedListStyle(config: runtime.themeConfig, block: spec.listStyle, theme: runtime.theme)),
             gridMinWidth: gridMinWidth,
             paginationHasMore: paginationHasMore,
             paginationLoading: paginationLoading,
@@ -760,6 +815,7 @@ struct CmsRichListBlockView: View {
             localBulkRunning: localBulk.isRunning,
             localBulkProgress: localBulk.progressText,
             perform: { action, label, destructive, row in
+                if case .flip = action { return turnOver(row, spec: spec) }
                 runner.perform(
                     action,
                     label: label,
@@ -804,6 +860,12 @@ struct CmsRichListBlockView: View {
         .modifier(CmsItemActionRunnerPresenter(runner: runner, runtime: runtime))
         .modifier(CmsRichListBulkAlertModifier(bulk: localBulk, blockId: block.id, stateRow: stateRow))
         .cmsInspectorID(spec.testId ?? "Cms.richList.\(block.slug ?? block.id)")
+    }
+
+    private func turnOver(_ row: [String: CmsJSON], spec: CmsRichListSpec) {
+        let key = CmsRichListRow.string(row, spec.rowKey)
+        guard let flip = spec.flip, flip.holds(row), !key.isEmpty else { return }
+        if flipped.remove(key) == nil { flipped.insert(key) }
     }
 
     /// True when this `richList` block currently renders as an active native
@@ -924,6 +986,8 @@ private struct CmsRichListBody: View, Equatable {
     let errorMessage: String?
     let emptyText: String?
     let effectiveSurface: String
+    let flipped: Set<String>
+    let cardShadow: CmsListCardShadow
     let gridMinWidth: CGFloat?
     let paginationHasMore: Bool
     let paginationLoading: Bool
@@ -993,6 +1057,7 @@ private struct CmsRichListBody: View, Equatable {
               lhs.errorMessage == rhs.errorMessage,
               lhs.emptyText == rhs.emptyText,
               lhs.effectiveSurface == rhs.effectiveSurface,
+              lhs.flipped == rhs.flipped,
               lhs.gridMinWidth == rhs.gridMinWidth,
               lhs.paginationHasMore == rhs.paginationHasMore,
               lhs.paginationLoading == rhs.paginationLoading,
@@ -1489,6 +1554,17 @@ private struct CmsRichListBody: View, Equatable {
 
     @ViewBuilder
     private func cardsRowCell(entry: CmsRichListEntry, hasRowTap: Bool, fillsRowHeight: Bool = false) -> some View {
+        if spec.flip == nil {
+            cardsRowSide(entry: entry, hasRowTap: hasRowTap, fillsRowHeight: fillsRowHeight)
+        } else {
+            CmsFlippingCard(value: entry, flipped: flipped.contains(entry.id)) {
+                cardsRowSide(entry: $0, hasRowTap: hasRowTap, fillsRowHeight: fillsRowHeight)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cardsRowSide(entry: CmsRichListEntry, hasRowTap: Bool, fillsRowHeight: Bool) -> some View {
         let kind = CmsRichListRow.string(entry.row, spec.grouping?.rowKindColumn)
         let isFold = kind == "fold"
         let isFooter = kind == "footer"
@@ -1516,7 +1592,7 @@ private struct CmsRichListBody: View, Equatable {
             if !isFold, !theme.isHostTheme, effectiveSurface == "cards", let layout = spec.rowLayout?.objectValue,
                layout.string("background") == "paper", let token = layout.string("radius"),
                let radius = CmsPrimitives.radii[token], radius > 0, radius < 999 {
-                CmsCardElevation(radius: CGFloat(radius)).allowsHitTesting(false)
+                CmsCardElevation(radius: CGFloat(radius), look: cardShadow).allowsHitTesting(false)
             }
         }
         #endif
@@ -2558,21 +2634,68 @@ private struct CmsRichListSwipeModifier: ViewModifier {
     }
 }
 
+/// The shadow under each card of a list: as the site's list style gives its cards one, so that every card of a site stands off the page
+/// alike; a faint one where the style has none.
+struct CmsListCardShadow {
+    var color = Color.black.opacity(0.08) // theme-exempt: a shadow
+    var radius: CGFloat = 3
+    var offsetY: CGFloat = 2
+
+    init(_ style: CmsResolvedListStyle) {
+        guard style.hasShadow else { return }
+        (color, radius, offsetY) = (style.shadowColor, style.shadowRadius, style.shadowOffsetY)
+    }
+}
+
+/// A card with two sides (`row.flip`): the side it showed goes edge on and the other comes round from there. At once with Reduce Motion. `value`
+/// is what the side to be shown says.
+struct CmsFlippingCard<Value: Equatable, Side: View>: View {
+    let value: Value
+    let flipped: Bool
+    @ViewBuilder let side: (Value) -> Side
+    @State private var shown: (value: Value, flipped: Bool)?
+    @State private var angle = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static var half: Double { 0.17 }
+
+    var body: some View {
+        // Until it is edge on, what it said.
+        let was = shown.flatMap { $0.flipped == flipped ? nil : $0.value }
+        side(was ?? value)
+            .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.35)
+            .onAppear { shown = (value, flipped) }
+            .onChange(of: value) { if shown?.flipped == flipped { shown = (value, flipped) } }
+            .onChange(of: flipped) { turn() }
+    }
+
+    private func turn() {
+        guard !reduceMotion else { shown = (value, flipped); return }
+        let away = flipped ? 90.0 : -90.0
+        withAnimation(.easeIn(duration: Self.half)) { angle = away } completion: {
+            shown = (value, flipped)
+            angle = -away
+            withAnimation(.easeOut(duration: Self.half)) { angle = 0 }
+        }
+    }
+}
+
 #if canImport(UIKit)
 /// A path-only shadow behind a solid card. No row masking or subtree rasterization.
 private struct CmsCardElevation: UIViewRepresentable {
     let radius: CGFloat
+    let look: CmsListCardShadow
 
     func makeUIView(context: Context) -> Shadow {
         let view = Shadow()
         view.isUserInteractionEnabled = false
-        view.layer.shadowOpacity = 0.08
-        view.layer.shadowOffset = CGSize(width: 0, height: 2)
-        view.layer.shadowRadius = 3
+        view.layer.shadowOpacity = 1
         return view
     }
 
     func updateUIView(_ view: Shadow, context: Context) {
+        view.layer.shadowColor = UIColor(look.color).cgColor
+        view.layer.shadowOffset = CGSize(width: 0, height: look.offsetY)
+        view.layer.shadowRadius = look.radius
         if view.radius != radius {
             view.radius = radius
             view.setNeedsLayout()

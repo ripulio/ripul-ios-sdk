@@ -74,6 +74,7 @@ final class CmsMastheadTests: XCTestCase {
                 XCTAssertEqual(first.frame?.overlap, frame["overlap"] as? Double, name)
                 XCTAssertEqual(first.frame?.pinKeep, frame["pinKeep"] as? Double, name)
                 XCTAssertEqual(first.frame?.pinUnder, frame["pinUnder"] as? String, name)
+                XCTAssertEqual(first.frame?.pinAway, frame["pinAway"] as? Bool, name)
             }
         }
     }

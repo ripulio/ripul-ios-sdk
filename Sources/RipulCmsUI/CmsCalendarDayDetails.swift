@@ -210,6 +210,9 @@ struct CmsCalendarDayDetailsView: View {
     let config: CmsCalendarDayDetails.Config
     let style: CmsResolvedListStyle
     let tint: Color
+    /// A day's own symbol beside its markers (`markers.accessoryIconColumn`) and the colour it has there. Its row's tile is that colour, soft, with the
+    /// symbol in it, so that what isn't one of the calendar's coins doesn't look like one here either.
+    var accessory: (column: String, color: Color)?
     var onRow: (([String: CmsJSON]) -> Void)?
     var onAdd: (() -> Void)?
     /// The content's own height: the popover's ideal height, so a short day
@@ -276,7 +279,7 @@ struct CmsCalendarDayDetailsView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
-            .frame(height: 94)
+            .frame(height: 96)
         }
         .padding(.horizontal, 16)
     }
@@ -287,10 +290,11 @@ struct CmsCalendarDayDetailsView: View {
         let detail = CmsRowWords.says(tiles.subtitleColumn, row)
         let color = config.colorColumn.flatMap { row.string($0) }.flatMap { runtime.color($0) ?? CmsCss.color($0) } ?? tint
         let name = row.string(tiles.iconColumn)
-        let local = name.flatMap { badgeImages[$0] }
+        let own = accessory.flatMap { it in (row.string(it.column)?.isEmpty ?? true) ? nil : it.color }
+        let local = own == nil ? name.flatMap { badgeImages[$0] } : nil
         return VStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(local == nil ? color : Color.white)
+                .fill(own?.opacity(0.14) ?? (local == nil ? color : Color.white))
                 .frame(width: 54, height: 54)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -306,13 +310,16 @@ struct CmsCalendarDayDetailsView: View {
                         Text(CmsCalendarDecorations.markerInitial(label)).font(runtime.theme.font(.title3, weight: .bold))
                     }
                 }
-                .foregroundStyle(badgeInk ?? CmsDayLook.autoText(on: color))
+                .foregroundStyle(own ?? badgeInk ?? CmsDayLook.autoText(on: color))
                 .overlay {
-                    CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: 54, radius: 10)
+                    if own == nil { CmsBadgePicture(row: row, chain: tiles.image, background: tiles.imageBackground, size: 54, radius: 10) }
                 }
+            // Smaller only where they are too wide: a row a point short of their height drew every one of them smaller (1 January 2027).
             Text(title).font(runtime.theme.font(exactly: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)
+                .fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty {
                 Text(detail).font(runtime.theme.font(exactly: 11, weight: .regular)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(width: 76)

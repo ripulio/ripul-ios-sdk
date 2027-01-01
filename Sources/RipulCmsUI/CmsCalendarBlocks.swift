@@ -1711,6 +1711,9 @@ struct CmsSimpleCalendarBlockView: View {
                 config: config,
                 style: CmsResolvedListStyle(config: runtime.themeConfig, block: config.listStyle, theme: runtime.theme),
                 tint: runtime.theme.primary,
+                accessory: dayLook.markers.flatMap { marks in
+                    marks.accessoryIconColumn.map { ($0, marks.accessoryColor.flatMap { runtime.color($0) } ?? runtime.theme.primary) }
+                },
                 onRow: config.rowTap.map { tap in { row in closeDetails { openDetailsRow(row, tap: tap, config: config) } } },
                 onAdd: config.add.map { add in {
                     closeDetails { openDayForm(add.form, day: item.id) }

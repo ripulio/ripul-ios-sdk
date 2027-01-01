@@ -5,7 +5,7 @@ import UIKit
 
 // MARK: - Shared Row Entry
 
-struct CmsRichListEntry: Identifiable {
+struct CmsRichListEntry: Identifiable, Equatable {
     let id: String
     let row: [String: CmsJSON]
     let slice: GlassRowGroupSlice?

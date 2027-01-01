@@ -40,12 +40,14 @@ public struct CmsBlockFrame: Codable, Equatable {
     /// The pinned block: what follows goes under it at the cover line (its
     /// surface's bottom less `overlap`), cut `rounded` or `straight`; nil rides over it.
     public var pinUnder: String?
+    /// A page's masthead that goes with the page, all but its row with Back (`scroll: 'away'`).
+    public var pinAway: Bool?
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case size, fixedValue, width, minHeight, maxHeight, padding, margin, align
-        case background, borderColor, borderStyle, borderWidth, borderRadius, shadow, bleed, overlap, pin, pinCover, pinKeep, pinUnder
+        case background, borderColor, borderStyle, borderWidth, borderRadius, shadow, bleed, overlap, pin, pinCover, pinKeep, pinUnder, pinAway
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +73,7 @@ public struct CmsBlockFrame: Codable, Equatable {
         // 0 is kept: it cuts what scrolls at the content's top (below the status bar).
         pinKeep = (try? c.decodeIfPresent(Double.self, forKey: .pinKeep)).flatMap { $0.flatMap { $0 >= 0 ? $0 : nil } }
         pinUnder = (try? c.decodeIfPresent(String.self, forKey: .pinUnder)).flatMap { $0.flatMap { $0 == "rounded" || $0 == "straight" ? $0 : nil } }
+        pinAway = (try? c.decodeIfPresent(Bool.self, forKey: .pinAway)).flatMap { $0 }
     }
 }
 

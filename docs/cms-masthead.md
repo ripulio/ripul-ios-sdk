@@ -19,7 +19,7 @@ This is the iPhone half of `docs/plans/cms-masthead-and-form-presentation.md`. T
 
 ### A header too tall to stay
 
-A page's header stays where it is for as long as the page has 220 points under it (`CmsPinnedGeometry.canKeep(header:)`, from SDK 0.10.37). At the accessibility text sizes, where one row is as tall as three, it also has to take no more than 52% of the screen. One that can't stay **scrolls away with the page**, as an ordinary first block does, all but its row with Back.
+A page's header stays where it is for as long as the page has 220 points under it (`CmsPinnedGeometry.canKeep(header:)`, from SDK 0.10.37). At the accessibility text sizes, where one row is as tall as three, it also has to take no more than 52% of the screen. One that can't stay **scrolls away with the page**, as an ordinary first block does, all but its row with Back. A page can ask for that whatever the room, with its masthead's `scroll: "away"` (from SDK 0.10.39).
 
 - **Drawn twice** (`CmsFixedPageBand`, `CmsHeaderPart`): in the page, at its own place in the list, and fixed at the top, where only the row that stays and the fill behind it are drawn, cut off under that row (`CmsAboveLine`). At rest the two make the one picture. What the header holds can be pressed, a drag on it scrolls the page, and nothing is worked out per frame. The page's copy says how tall the header is, and one that has let go takes 12 points more than it needs to come back.
 - **What stays** is the row of the app's own arrow, with the title and its button, or the system's bar where Back is the system's (always so at the accessibility sizes), on the header's own fill, so the clock stays readable.

@@ -103,6 +103,42 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(CmsRichListSpec(props: ["querySlug": .string("jobs")]).title.textColumn, "title", "and what it reads by itself")
     }
 
+    /// A card with another side: turned, it says that over what it says of itself, and it stays the row it is.
+    func testACardShowsItsOtherSide() throws {
+        let props = try JSONDecoder().decode([String: CmsJSON].self, from: Data(#"{"querySlug":"entries","rowKey":"key","row":{"flip":{"sideColumn":"planned"}}}"#.utf8))
+        let rows = try JSONDecoder().decode([[String: CmsJSON]].self, from: Data(#"""
+        [{"key":"a","hours":"4h","pay":"£40","planned":{"key":"x","hours":"5h"}},{"key":"b","hours":"1h"}]
+        """#.utf8))
+        let spec = CmsRichListSpec(props: props)
+        XCTAssertEqual(spec.showing(rows, flipped: []).map { $0["hours"] }, [.string("4h"), .string("1h")])
+        let shown = spec.showing(rows, flipped: ["a", "b"])
+        XCTAssertEqual(shown[0]["hours"], .string("5h"))
+        XCTAssertEqual(shown[0]["pay"], .string("£40"), "what the other side doesn't say stands")
+        XCTAssertEqual(shown[0]["key"], .string("a"), "the row it is")
+        XCTAssertEqual(shown[0]["__flipped"], .bool(true), "a part of its design can be for one side alone")
+        XCTAssertEqual(shown[1], rows[1], "one with no other side has nothing else to show")
+        XCTAssertEqual(CmsRichListSpec(props: ["rowKey": .string("key")]).showing(rows, flipped: ["a"]), rows, "a list whose cards have one side")
+        // Column by column, as the website's first flip was written.
+        let mapped = CmsRichListSpec(props: try JSONDecoder().decode([String: CmsJSON].self, from: Data(#"{"rowKey":"key","row":{"flip":{"columnMap":{"hours":"pay"}}}}"#.utf8)))
+        XCTAssertEqual(mapped.showing(rows, flipped: ["a"])[0]["hours"], .string("£40"))
+        XCTAssertEqual(mapped.showing(rows, flipped: ["a"]).map { $0["__flipped"] }, [.bool(true), .bool(false)])
+        guard case .flip? = CmsCardAction(.object(["flip": .bool(true)])) else { return XCTFail("the action that turns it") }
+        XCTAssertNil(CmsCardAction(.object(["flip": .bool(false)])))
+    }
+
+    /// The cards of a list stand off the page as the site's list style has its cards do.
+    func testCardsHaveTheShadowOfTheSitesListStyle() throws {
+        let config = try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(#"""
+        {"defaultListStyle":"rows","listStyles":{"rows":{"basedOn":"cards","card":{"shadow":{"opacity":0.2,"radius":10,"offsetY":2}}},
+         "tile":{"basedOn":"cards","card":{"shadow":{"opacity":0.3,"radius":5,"offsetY":1}}},"flat":{"basedOn":"system"}}}
+        """#.utf8))
+        func shadow(_ name: String?) -> CmsListCardShadow { CmsListCardShadow(CmsResolvedListStyle(config: config, block: name, dark: false)) }
+        XCTAssertEqual(shadow(nil).radius, 10, "the theme's own where the list names none")
+        XCTAssertEqual(shadow("tile").radius, 5)
+        XCTAssertEqual(shadow("tile").offsetY, 1)
+        XCTAssertEqual(shadow("flat").radius, 3, "a style with none leaves the faint one")
+    }
+
     func testRowFieldExtractionAndTemplateInterpolation() {
         let row: [String: CmsJSON] = [
             "slice": .string("top"),

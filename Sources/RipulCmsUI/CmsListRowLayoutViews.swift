@@ -681,7 +681,8 @@ struct CmsChainImage: View {
         Group {
             if let shown = resolvedImage(key) {
                 if let loadedBackground {
-                    loadedBackground.overlay { picture(shown) }
+                    // In the picture's own shape: a plain colour behind a rounded one showed square corners on a dark page.
+                    ground.fill(loadedBackground).overlay { picture(shown) }
                 } else {
                     picture(shown)
                 }
@@ -712,6 +713,8 @@ struct CmsChainImage: View {
             if reactive { localRevision += 1 }
         }
     }
+
+    private var ground: AnyShape { isCircle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)) }
 
     @ViewBuilder private func picture(_ shown: CmsPlatformImage) -> some View {
         #if canImport(UIKit)

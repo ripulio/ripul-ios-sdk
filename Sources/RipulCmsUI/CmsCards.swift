@@ -136,6 +136,8 @@ package enum CmsCardAction: Equatable {
     case run(String, inputs: [String: CmsJSON], pending: String?)
     case show(String)
     case close
+    /// `{ flip: true }`: a list's card shows its other side (`row.flip`), and its first again.
+    case flip
     /// `{ onboarding: { action: 'complete' | 'reset', page?, tab? } }`: finish or replay the site's first-run onboarding.
     case onboarding(CmsOnboardingAction)
     /// `{ store: 'purchase', plan }` and the like: the app's store, for a site that sells (`portalConfig.subscriptions`).
@@ -193,6 +195,8 @@ package enum CmsCardAction: Equatable {
             self = .show(show)
         } else if o.bool("close") == true {
             self = .close
+        } else if o.bool("flip") == true {
+            self = .flip
         } else if let onboarding = CmsOnboardingAction(o["onboarding"]) {
             self = .onboarding(onboarding)
         } else {

@@ -67,11 +67,13 @@ public enum CmsMasthead {
     }
 
     /// How what follows scrolls: a page's or form's own setting, else the style's.
-    static func scrolling(_ style: Style, scroll: String?, cut: String?) -> (under: Bool, rounded: Bool) {
-        let s = scroll == "under" || scroll == "over" ? scroll! : style.scroll
+    static func scrolling(_ style: Style, scroll: String?, cut: String?) -> (under: Bool, rounded: Bool, away: Bool) {
+        let s = scroll.flatMap { scrolls.contains($0) ? $0 : nil } ?? style.scroll
         let c = cut == "rounded" || cut == "straight" ? cut! : style.cut
-        return (s == "under", c == "rounded")
+        return (s != "over", c == "rounded", s == "away")
     }
+    /// What follows rides over the band, goes under it at the line it is cut at, or that with the band going with the page, all but its row with Back.
+    static let scrolls: Set<String> = ["over", "under", "away"]
 
     static func hasStyle(_ theme: CmsPortalThemeConfig?, _ name: String) -> Bool {
         name == builtin || theme?.mastheads?[name]?.objectValue != nil
@@ -104,7 +106,7 @@ public enum CmsMasthead {
         s.lightStatusBar = o.bool("lightStatusBar") == true
         if let v = num("navigationOverlap", 0, 44) { s.navigationOverlap = v }
         s.contentTop = num("contentTop", 0, 200)
-        if let v = o.string("scroll"), v == "over" || v == "under" { s.scroll = v }
+        if let v = o.string("scroll"), scrolls.contains(v) { s.scroll = v }
         if let v = o.string("cut"), v == "rounded" || v == "straight" { s.cut = v }
         return s
     }
@@ -151,7 +153,7 @@ public enum CmsMasthead {
             if let record = o.object("record"), !(record.string("querySlug") ?? "").isEmpty,
                props["trailing"] != nil || props["body"] != nil || ["titleTemplate", "titleColumn", "subtitleTemplate", "subtitleColumn"].contains(where: { !(record.string($0) ?? "").isEmpty }) { props["record"] = .object(record) }
             if case .array(let a)? = o["actions"], !a.isEmpty { props["actions"] = .array(a) }
-            if let v = o.string("scroll"), v == "over" || v == "under" { props["scroll"] = .string(v) }
+            if let v = o.string("scroll"), scrolls.contains(v) { props["scroll"] = .string(v) }
             if let v = o.string("cut"), v == "rounded" || v == "straight" { props["cut"] = .string(v) }
             return props
         default:
@@ -176,6 +178,7 @@ public enum CmsMasthead {
         let how = scrolling(style, scroll: props["scroll"]?.stringValue, cut: props["cut"]?.stringValue)
         var frame: [String: CmsJSON] = ["bleed": .bool(true), "pin": .string("behind")]
         if how.under { frame["pinUnder"] = .string(how.rounded ? "rounded" : "straight") } else { frame["pinKeep"] = .number(0) }
+        if how.away { frame["pinAway"] = .bool(true) }
         if style.overlap > 0 { frame["overlap"] = .number(style.overlap) }
         let raw: CmsJSON = .object(["id": .string(pageBlockId), "type": .string("masthead"), "props": .object(props), "frame": .object(frame)])
         guard let data = try? JSONEncoder().encode(raw), let block = try? JSONDecoder().decode(CmsBlock.self, from: data) else { return blocks }

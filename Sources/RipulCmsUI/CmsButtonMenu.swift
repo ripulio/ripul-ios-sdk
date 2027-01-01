@@ -18,6 +18,8 @@ struct CmsButtonMenu: Equatable {
         var subtitle: String?
         var symbol: String?
         var image: String?
+        /// The picture is a drawing in one colour (`media.template`): in the colour a symbol there has, in place of its own.
+        var imageIsTemplate = false
         var fill: CmsPaletteRole?
         var placeholder: Bool
         var destructive: Bool
@@ -87,6 +89,7 @@ struct CmsButtonMenu: Equatable {
                     subtitle: row.string("subtitle").flatMap { $0.isEmpty ? nil : $0 },
                     symbol: media?.string("symbol").flatMap { $0.isEmpty ? nil : $0 },
                     image: media?.string("image").flatMap { $0.isEmpty ? nil : $0 },
+                    imageIsTemplate: media?.bool("template") == true,
                     fill: row.string("fill").flatMap(CmsPaletteRole.init(rawValue:)),
                     placeholder: placeholder,
                     destructive: target.bool("destructive") == true,
@@ -394,10 +397,11 @@ struct CmsButtonMenuOverlay: View {
     private func iconContent(_ item: CmsButtonMenu.Item, ink: Color, size: CGFloat) -> some View {
         if let address = item.image, let url = URL(string: address) {
             AsyncImage(url: url) { image in
-                image.resizable().scaledToFit()
+                image.renderingMode(item.imageIsTemplate ? .template : .original).resizable().scaledToFit()
             } placeholder: {
                 Color.clear
             }
+            .foregroundStyle(ink)
             .frame(width: size, height: size)
         } else if let symbol = CmsButtonMenu.symbolName(item.symbol) {
             Image(systemName: symbol)

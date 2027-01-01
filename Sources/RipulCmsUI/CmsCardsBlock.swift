@@ -175,10 +175,7 @@ struct CmsCardsBlockView: View {
         #endif
         .overlay(alignment: .bottom) {
             if let note {
-                Text(note)
-                    .font(runtime.theme.words(.subheadline))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
+                CmsPassingNote(text: note, theme: runtime.theme)
                     .padding(.bottom, 8)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -573,6 +570,8 @@ struct CmsCardsBlockView: View {
             runtime.selling?.perform(action, row: card.row)
         case .show(let variant):
             requested[card.id] = (variant, card.row)
+        case .flip:
+            break // a list's card alone has another side
         case .close:
             close(card, parts: parts)
         case .onboarding(let onb):
