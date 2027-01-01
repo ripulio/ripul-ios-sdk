@@ -2,18 +2,6 @@
   "commits": [
     {
       "repo": "web-clock",
-      "sha": "0422c170e37d56444f29857df09c475359f172df",
-      "subject": "feat(ios-sdk): an app too old for its site shows Update, and a save can ask for a review",
-      "timestamp": "2026-12-23T20:38:35.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "42b8d2bac0ac58ea792663b6d2f743fa8712811d",
-      "subject": "feat(cms, ios-sdk): the iPhone shares, and draws a QR code a camera can read",
-      "timestamp": "2026-12-23T20:48:28.000Z"
-    },
-    {
-      "repo": "web-clock",
       "sha": "ff5e9cf6e89c70abebbaaca93473c033574b81cb",
       "subject": "refactor(ios-sdk): the QR code uses Apple's typed generator",
       "timestamp": "2026-12-23T20:49:08.000Z"
@@ -5999,6 +5987,18 @@
       "sha": "5d6c600773f79c6bc21f2c1f6efd3f2b51d308bc",
       "subject": "Release v0.10.48 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-01T21:50:12.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "40cae3c81821ad2e5de6cfe367b724f6ede65dde",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.48",
+      "timestamp": "2027-01-01T21:50:23.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "a55eb2ea22441f205fdbd5fc44d4731ab8029ffb",
+      "subject": "chore: the SDK at 0.10.48",
+      "timestamp": "2027-01-01T21:50:28.000Z"
     }
   ],
   "composerGoal": "Narrow iPhone check, then next build",
@@ -7612,5 +7612,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T21:50:59.002Z"
+  "updatedAt": "2027-01-01T21:51:47.120Z"
 }
