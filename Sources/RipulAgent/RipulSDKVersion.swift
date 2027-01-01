@@ -3,4 +3,4 @@
 /// Kept internal to RipulAgentCore as a computed property (not `package let` in RipulUI) so
 /// stamping a release only recompiles this file instead of cascading across RipulAgentCore,
 /// RipulCmsUI, and RipulApp (obs_myd9u25q_4013ef80).
-var ripulSDKVersion: String { "0.10.47" }
+var ripulSDKVersion: String { "0.10.48" }

@@ -70,6 +70,8 @@ public struct SpeechSandboxScreen: View {
                     Button("Stop") { provider?.stopSpeaking() }
                         .uiKitIdentifier("SpeechSandboxScreen.stopSpeakingButton")
                 }
+                // Or a tap on either presses both, as everywhere in a list's row.
+                .buttonStyle(.borderless)
             }.ripulThemedListRows()
 
             Section(themed: "Live transcription") {

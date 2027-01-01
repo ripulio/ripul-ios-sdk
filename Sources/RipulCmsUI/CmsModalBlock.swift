@@ -100,58 +100,100 @@ struct CmsModalBlockView: View {
     }
 
     private var sheetBody: some View {
+        CmsModalSheet(title: title, children: children, backdropCloses: backdropCloses) {
+            sheetPresented = false
+            clearSelection()
+        }
+        .environmentObject(runtime)
+    }
+}
+
+/// How tall a modal's sheet stands: as tall as what is in it where that is less than half the screen, and otherwise half of it, pulled up for the rest.
+enum CmsModalHeight {
+    static func detents(content: CGFloat, screen: CGFloat) -> Set<PresentationDetent> {
+        content > 0 && content < (screen * 0.5).rounded(.down) ? [.height(content.rounded(.up))] : [.medium, .large]
+    }
+}
+
+/// A modal as a sheet.
+private struct CmsModalSheet: View {
+    let title: String
+    let children: CmsPageBlocks
+    let backdropCloses: Bool
+    let close: () -> Void
+    @EnvironmentObject var runtime: CmsRuntime
+
+    var body: some View {
+        CmsTitledSheet(title: title, theme: runtime.theme, fills: CmsDrawerOverlay.containsFill(children), close: close) {
+            CmsBlockContainerView(container: children)
+        }
+        .cmsInteractiveDismissDisabled(!backdropCloses)
+    }
+}
+
+/// What comes up over a page on a sheet: a title and a cross over it, and as tall as what is in it (`CmsModalHeight`). With no title the cross stands over
+/// the corner of that, and takes no row of its own. One that `fills` is as tall as the sheet it is given.
+struct CmsTitledSheet<Inside: View>: View {
+    let title: String
+    let theme: CmsPortalTheme
+    var fills = false
+    let close: () -> Void
+    @ViewBuilder let inside: () -> Inside
+    @Environment(\.cmsViewportHeight) private var screen
+    @State private var header: CGFloat = 0
+    @State private var content: CGFloat = 0
+
+    private var isUntitled: Bool { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(title)
-                    .font(runtime.theme.font(.headline, weight: .semibold))
-                    .foregroundStyle(runtime.theme.textPrimary)
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    sheetPresented = false
-                    clearSelection()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(runtime.theme.textSecondary)
-                        .padding(8)
-                        .background(Circle().fill(runtime.theme.surfaceMuted))
+            if !isUntitled {
+                HStack {
+                    Text(title)
+                        .font(theme.font(.headline, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    cross
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(theme.paper)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { header = $0 + 1 } // and the line under it
+                Divider()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(runtime.theme.paper)
-            Divider()
-            if CmsDrawerOverlay.containsFill(children) {
-                CmsBlockContainerView(container: children)
+            if fills {
+                inside()
                     .padding(16)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView {
-                    CmsBlockContainerView(container: children)
+                    inside()
                         .padding(16)
+                        .padding(.top, isUntitled ? 8 : 0)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { content = $0 }
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .background(runtime.theme.background.ignoresSafeArea())
-        .environmentObject(runtime)
-        .modifier(CmsModalSheetChrome(backdropCloses: backdropCloses))
-    }
-}
-
-/// Sheet chrome: detents on iOS 16+, interactive-dismiss gating everywhere.
-private struct CmsModalSheetChrome: ViewModifier {
-    let backdropCloses: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, macOS 13.0, *) {
-            content
-                .ripulSheet(.page, detents: [.medium, .large])
-                .cmsInteractiveDismissDisabled(!backdropCloses)
-        } else {
-            content
-                .cmsInteractiveDismissDisabled(!backdropCloses)
+        .overlay(alignment: .topTrailing) {
+            if isUntitled { cross.padding(.horizontal, 16).padding(.vertical, 12) }
         }
+        .background(theme.background.ignoresSafeArea())
+        .ripulSheet(.page, detents: fills || content == 0 ? [.medium, .large] : CmsModalHeight.detents(content: header + content, screen: screen))
+        .presentationDragIndicator(.visible) // iOS leaves it out of a sheet with one height
+    }
+
+    private var cross: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.textSecondary)
+                .padding(8)
+                .background(Circle().fill(theme.surfaceMuted))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
     }
 }

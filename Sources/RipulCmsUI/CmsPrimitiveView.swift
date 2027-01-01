@@ -3259,40 +3259,11 @@ private struct CmsSegmentedPrimitiveView: View {
     }
 
     private var outlined: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.element.id) { idx, opt in
-                let selected = opt.value == activeValue
-                let optDisabled = disabled || opt.disabled
-                let isFirst = idx == 0
-                let isLast = idx == options.count - 1
-                Button { choose(opt) } label: {
-                    CmsSegmentFace(label: opt.label, symbol: opt.sf)
-                        .font(theme.font(size: 13, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Color.white : inactiveColor)
-                        .lineLimit(1)
-                        .padding(.horizontal, 12)
-                        .frame(minWidth: 56, minHeight: 28)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: isFirst ? 6 : 0,
-                                bottomLeadingRadius: isFirst ? 6 : 0,
-                                bottomTrailingRadius: isLast ? 6 : 0,
-                                topTrailingRadius: isLast ? 6 : 0,
-                                style: .continuous
-                            )
-                            .fill(selected ? accent : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                // Off fades a button, and the chosen one is not off.
-                .disabled(optDisabled)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(accent, lineWidth: 1.5)
+        CmsSegmentedOutline(
+            theme: theme,
+            options: options.map { .init(value: $0.value, label: $0.label, symbol: $0.sf, disabled: $0.disabled) },
+            selection: Binding(get: { activeValue }, set: { next in options.first { $0.value == next }.map(choose) }),
+            disabled: disabled, chosen: accent, other: inactiveColor
         )
     }
 }

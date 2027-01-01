@@ -169,6 +169,7 @@ struct CmsChoiceGrid: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var unfolded = false
     @State private var sought = ""
+    @State private var choosing = false
     @FocusState private var searching: Bool
     @ScaledMetric(relativeTo: .body) private var tileSide: CGFloat = 56
 
@@ -200,7 +201,49 @@ struct CmsChoiceGrid: View {
     }
 
     var body: some View {
-        if tiles { tiled.disabled(disabled) } else { lines }
+        if input.look == "picture" { square } else if tiles { tiled.disabled(disabled) } else { lines }
+    }
+
+    /// The chosen one by itself on a square, or a plus while there is none (`look: "picture"`): it stands beside what it is a picture of. A tap
+    /// brings up all there are to choose from.
+    private var square: some View {
+        let chosen = options.first { $0.value == selection }
+        return Button { choosing = true } label: {
+            Group {
+                if let chosen { filled(chosen) } else {
+                    Image(systemName: "plus.circle").font(.system(size: tileSide * 0.46, weight: .light)).foregroundStyle(theme.textSecondary)
+                }
+            }
+            .frame(width: tileSide, height: tileSide)
+            .background(theme.divider)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous)) // scroll-ok: one small picture
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(input.displayLabel)
+        .accessibilityValue(chosen?.label ?? "None")
+        .cmsInspectorID("Cms.recordForm.picture")
+        .cmsSheet(isPresented: $choosing) { all }
+    }
+
+    @ViewBuilder
+    private func filled(_ option: CmsFormChoice) -> some View {
+        if let candidates = pictures ? picture?.pictureCandidates(option.row) : nil, !candidates.isEmpty {
+            CmsColumnPicture(candidates: candidates, size: tileSide, cornerRadius: 0)
+        } else {
+            let icon = option.icon ?? option.value
+            Image(systemName: CmsNavIcon.symbol(for: icon) ?? icon).font(.system(size: tileSide * 0.42, weight: .medium))
+                .foregroundStyle(theme.primaryContrast)
+                .frame(width: tileSide, height: tileSide)
+                .background(runtime.color(chosenColour) ?? theme.formSelected(theme.accent))
+        }
+    }
+
+    /// Everything there is to choose from, under what the field says to do.
+    private var all: some View {
+        CmsTitledSheet(title: input.placeholder ?? input.displayLabel, theme: theme, close: { choosing = false }) { grid(options) }
+            .onChange(of: selection) { _, _ in choosing = false }
     }
 
     private var tiled: some View {
@@ -266,23 +309,10 @@ struct CmsChoiceGrid: View {
     }
 
     private var lines: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: across)
         let shown = pictures && !unfolded ? Self.folded(options, across: across, chosen: selection) : options
         return VStack(alignment: .leading, spacing: 12) {
             CmsRaisedLabel(input: input, theme: theme)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(shown) { option in
-                    let chosen = option.value == selection
-                    // A picture can be taken away again where none is needed.
-                    Button { selection = chosen && pictures && !input.isRequired ? "" : option.value } label: {
-                        face(option, chosen: chosen).frame(maxWidth: .infinity).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(option.label)
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
-                    .cmsInspectorID("Cms.recordForm.grid." + option.value)
-                }
-            }
+            grid(shown)
             if shown.count < options.count {
                 Button("Show all") { withAnimation { unfolded = true } }
                     .font(theme.font(size: 15, weight: .medium)).foregroundStyle(theme.accent)
@@ -292,6 +322,22 @@ struct CmsChoiceGrid: View {
             }
         }
         .disabled(disabled)
+    }
+
+    private func grid(_ shown: [CmsFormChoice]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: across), spacing: 8) {
+            ForEach(shown) { option in
+                let chosen = option.value == selection
+                // A picture can be taken away again where none is needed.
+                Button { selection = chosen && pictures && !input.isRequired ? "" : option.value } label: {
+                    face(option, chosen: chosen).frame(maxWidth: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.label)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+                .cmsInspectorID("Cms.recordForm.grid." + option.value)
+            }
+        }
     }
 
     @ViewBuilder
@@ -365,7 +411,7 @@ struct CmsInlineNumber: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 if inline {
-                    Text(input.displayLabel).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
+                    CmsNameBeside(theme: theme, name: input.displayLabel, usual: theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 6) {
@@ -426,6 +472,7 @@ struct CmsInlineNumber: View {
 
 /// 1-tap equal-width tinted pill selector (`choiceStyle: "segmented"`).
 /// Designed for compact 2–4 option choice sets (e.g. kind, billing cycle, priority).
+/// `look: "pill"` draws them as capsules and `look: "outline"` in one thin line, each under the field's name with what its choices mean behind an "i".
 struct CmsSegmentedChoicePicker: View {
     let theme: CmsPortalTheme
     let label: String
@@ -433,11 +480,12 @@ struct CmsSegmentedChoicePicker: View {
     @Binding var selection: String
     var disabled: Bool = false
     var pill = false
+    var outline = false
     @State private var showHelp = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if pill {
+        if pill || outline {
             let help = options.compactMap { choice in
                 choice.description.map { choice.label + "\n" + $0 }
             }.joined(separator: "\n\n")
@@ -455,9 +503,22 @@ struct CmsSegmentedChoicePicker: View {
                 }
             }
         }
+        if outline {
+            CmsSegmentedOutline(theme: theme, options: options.map { .init(value: $0.value, label: $0.label, symbol: CmsNavIcon.symbol(for: $0.icon)) },
+                                selection: $selection, disabled: disabled, chosen: theme.formSelected(theme.accent), other: theme.textPrimary, size: 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(label)
+                .cmsInspectorID("Cms.recordForm.segmented")
+        } else {
+            boxes
+        }
+    }
+
+    private var boxes: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
+        return layout {
             ForEach(options) { option in
                 let selected = selection == option.value
                 let tint = theme.resolve(option.color) ?? (pill ? theme.formSelected(theme.accent) : theme.primary)

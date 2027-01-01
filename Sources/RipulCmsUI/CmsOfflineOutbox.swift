@@ -2027,6 +2027,8 @@ private struct CmsOfflineQueueSheet: View {
                                         }
                                         .font(runtime.theme.words(.caption))
                                     }
+                                    // Without a style of its own, a tap anywhere on a list's row presses every button in it: Retry discarded the save too.
+                                    .buttonStyle(.borderless)
                                 } else {
                                     Text(outbox.isSyncing ? "Syncing…" : "Waiting for connection")
                                         .font(runtime.theme.words(.caption))

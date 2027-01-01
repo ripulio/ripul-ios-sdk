@@ -2906,7 +2906,7 @@ struct CmsRecordFormSheet: View {
             return field.look == "underline" ? .line : field.look == "checkbox" && CmsActionForm.control(for: field) == .toggle ? .tick : .other
         case .link(let link): return link.look == "field" ? .line : .other
         // Two of them side by side, as a first and a last day.
-        case .row(let names): return names.allSatisfy { input($0)?.look == "underline" } ? .line : .other
+        case .row(let names): return names.allSatisfy { ["underline", "picture"].contains(input($0)?.look) } ? .line : .other
         case .summary, .message, .layout, .setting: return .other
         }
     }
@@ -3272,6 +3272,9 @@ struct CmsRecordFormSheet: View {
                     }
                 })
                 .disabled(loading)
+            } else if readOnly == nil, row.contains(where: { $0.look == "picture" }) {
+                besidePicture(row)
+                ForEach(row.compactMap { issue($0.name) }, id: \.self) { issueLine($0) }
             } else if !row.isEmpty {
                 let spacing: CGFloat = 10
                 let stackTiles = presetTextSize.isAccessibilitySize && fields.contains { ["timestamp", "date"].contains($0.type) }
@@ -4148,10 +4151,14 @@ struct CmsRecordFormSheet: View {
             }
         case .row(let names):
             let row = names.compactMap(input).filter { $0.hidden != true && !hiddenNow.contains($0.name) }
-            HStack(spacing: 10) {
-                ForEach(row) { tile($0).cmsFormBox($0.name).id(Self.place($0.name)) }
+            if row.contains(where: { $0.look == "picture" }) {
+                besidePicture(row)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(row) { tile($0).cmsFormBox($0.name).id(Self.place($0.name)) }
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             }
-            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
             // A tile's `inline` picker opens straight under its row.
             if let open = row.first(where: { $0.name == inlineDate }) {
                 CmsInlineDatePicker(label: open.displayLabel, selection: dateBinding(open.name), lower: lowerBound(open),
@@ -4174,6 +4181,17 @@ struct CmsRecordFormSheet: View {
         }
     }
 
+    /// A picture's square and what it is a picture of: the square is as wide as it is, and the field beside it has the rest.
+    private func besidePicture(_ row: [CmsActionInputDef]) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            ForEach(row) { input in
+                field(input)
+                    .frame(maxWidth: input.look == "picture" ? nil : .infinity, alignment: .leading)
+                    .cmsFormBox(input.name).id(Self.place(input.name))
+            }
+        }
+    }
+
     // MARK: Tiles
 
     /// How tall a day, a time or breaks are on a row, at the usual text size.
@@ -4188,12 +4206,13 @@ struct CmsRecordFormSheet: View {
         let day = control == .dateTime && !input.asksTimeOnly && !empty ? values.text(input.name, format: input.detail ?? "d MMM") : nil
         if control == .time && input.look == "inlineValue" {
             HStack {
-                Text(input.displayLabel).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textPrimary))
+                CmsNameBeside(theme: theme, name: input.displayLabel, usual: theme.textPrimary)
                 Spacer()
                 Text(empty ? input.placeholder ?? "Choose" : values.text(input.name, format: "HH:mm"))
                     .cmsLettered(theme, .formValue)
                     .foregroundStyle(empty ? tileTint : theme.textPrimary)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    // Words alone end where the answers over and under them do.
+                    .padding(.horizontal, empty ? 0 : 12).padding(.vertical, 6)
                     .background(empty ? Color.clear : theme.surfaceMuted, in: Capsule())
             }
             .frame(minHeight: 44)
@@ -5549,7 +5568,7 @@ struct CmsRecordChoicePicker: View {
                 .labelsHidden().pickerStyle(.menu).tint(theme.formValue(theme.accent))
                 .disabled(disabled)
             } label: {
-                Text(label).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(theme.textSecondary))
+                CmsNameBeside(theme: theme, name: label, usual: theme.textSecondary)
             }
         case "segmented" where input.look == "system" && !typeSize.isAccessibilitySize:
             CmsSystemSegments(theme: theme, label: label, options: options, selection: $selection)
@@ -5568,7 +5587,7 @@ struct CmsRecordChoicePicker: View {
                 .padding(.bottom, 6)
         case "segmented":
             CmsSegmentedChoicePicker(theme: theme, label: label, options: options, selection: $selection,
-                                     disabled: disabled, pill: input.look == "pill")
+                                     disabled: disabled, pill: input.look == "pill", outline: input.look == "outline")
         case "dropdown":
             CmsDropdownChoice(runtime: runtime, label: label, options: options, picture: picture,
                               allowsNone: !input.isRequired, empty: empty, query: query, selection: $selection,

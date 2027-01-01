@@ -42,6 +42,9 @@ extension CmsPortalTheme {
     func formSum(_ usual: Color) -> Color { part(.formSum) ?? usual }
     /// A field's name: the site's own (`form.label`), else `usual`.
     func formLabel(_ usual: Color) -> Color { part(.formLabel) ?? usual }
+    /// What a field's name is lettered in where it stands beside its answer. On a form's cards of their own names are small, to stand over what
+    /// was answered, and one beside its answer is as the name of an amount in a sum is.
+    var nameBeside: CmsThemePart { isRaised && !isInSteps && part(.formSum) != nil ? .formSum : .formLabel }
     /// What a switch, a tick box or a choice says: the site's own (`form.choice`), else `usual`.
     func formChoice(_ usual: Color) -> Color { part(.formChoice) ?? usual }
     /// Words on a form that do something when they are tapped: the site's own (`form.action`), else `usual`.
@@ -172,7 +175,9 @@ struct CmsMenuChoice<Choices: View>: View {
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .medium)).accessibilityHidden(true) // theme-exempt: an SF Symbol's size, not text
                     }
                     .foregroundStyle(waits ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
-                } label: { CmsFieldName(label) }
+                } label: {
+                    if theme.nameBeside == .formSum { CmsNameBeside(theme: theme, name: label, usual: theme.textPrimary) } else { CmsFieldName(label) }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -180,6 +185,17 @@ struct CmsMenuChoice<Choices: View>: View {
         } else {
             RipulPicker(label, selection: $selection, content: choices)
         }
+    }
+}
+
+/// A field's name beside its answer, lettered as the theme has such names.
+struct CmsNameBeside: View {
+    let theme: CmsPortalTheme
+    let name: String
+    let usual: Color
+
+    var body: some View {
+        Text(name).cmsLettered(theme, theme.nameBeside).foregroundStyle(theme.part(theme.nameBeside) ?? usual)
     }
 }
 
