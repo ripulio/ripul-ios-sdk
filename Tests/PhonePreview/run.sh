@@ -24,7 +24,7 @@
 # Built in $RIPUL_PHONE_PREVIEW_BUILD, or a folder in /tmp.
 set -uo pipefail
 cd "$(dirname "$0")"
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.1.app/Contents/Developer}
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.3.app/Contents/Developer}
 BUILD=${RIPUL_PHONE_PREVIEW_BUILD:-/tmp/ripul-phone-preview}
 APP="$BUILD/Build/Products/Debug-maccatalyst/PhonePreview.app/Contents/MacOS/PhonePreview"
 mkdir -p "$BUILD/logs"

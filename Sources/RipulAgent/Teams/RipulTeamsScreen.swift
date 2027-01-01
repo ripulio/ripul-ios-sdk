@@ -365,6 +365,7 @@ struct RipulTeamInviteInboxRow: View {
                 .uiKitIdentifier("Teams.invite.decline")
                 if busy { ProgressView().controlSize(.small) }
             }
+            .ripulEvenButtons()
             .controlSize(.small)
             .disabled(busy)
             .padding(.top, 2)

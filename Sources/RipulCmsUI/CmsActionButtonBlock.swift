@@ -505,16 +505,18 @@ struct CmsActionButtonBlockView: View {
                 .accessibilityLabel(label.isEmpty ? "Action" : label)
             case .pill, .plain:
                 let pill = chrome == .pill
+                let font: Font = !pill && runtime.themeSource == .host ? .ripul(.subheadline) : runtime.theme.font(size: 15, weight: .semibold)
                 Button(action: trigger) {
                     HStack(spacing: pill ? 8 : 6) {
                         if !label.isEmpty {
-                            Text(label)
-                                .font(pill
-                                      ? runtime.theme.font(size: 15, weight: .semibold)
-                                      : (runtime.themeSource == .host ? .ripul(.subheadline) : runtime.theme.font(size: 15, weight: .semibold)))
+                            Text(label).font(font)
                         }
-                        CmsActionChromeIcon(symbol: symbol, image: image, size: 15,
-                                            template: isGlyph ? (pill ? Color.white : accent) : nil) // theme-exempt: white ink on filled pill
+                        // The words say how tall it is, so that one with an icon is no taller than one without.
+                        if symbol != nil || image?.isEmpty == false {
+                            CmsActionChromeIcon(symbol: symbol, image: image, size: 15,
+                                                template: isGlyph ? (pill ? Color.white : accent) : nil) // theme-exempt: white ink on filled pill
+                                .ripulEvenLoneIcon(font)
+                        }
                     }
                     .foregroundStyle(pill ? Color.white : accent) // theme-exempt: white ink on filled pill
                     .padding(.horizontal, pill ? 14 : 0)
@@ -637,6 +639,7 @@ struct CmsActionButtonBlockView: View {
                         Text(title)
                     }
                 }
+                .ripulEvenButtons()
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .font(runtime.theme.words(.subheadline))
@@ -662,15 +665,17 @@ struct CmsActionButtonBlockView: View {
                         .modifier(GlassCapsuleBackground())
                         .contentShape(Capsule())
                     } else {
+                        let font = Font.ripul(matched ? .footnote : .caption, weight: .medium)
                         HStack(spacing: matched ? 5 : 4) {
                             if running {
-                                ProgressView().controlSize(.mini)
+                                ProgressView().controlSize(.mini).ripulEvenLoneIcon(font)
                             } else if let symbol {
                                 Image(systemName: symbol)
                                     .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                                    .ripulEvenLoneIcon(font)
                             }
                             Text(title).ripulText()
-                                .font(.ripul(matched ? .footnote : .caption, weight: .medium))
+                                .font(font)
                                 .lineLimit(1)
                         }
                         .textCase(nil)
@@ -698,10 +703,11 @@ struct CmsActionButtonBlockView: View {
                 Button(action: trigger) {
                     HStack(spacing: 4) {
                         if running {
-                            ProgressView().controlSize(.mini)
+                            ProgressView().controlSize(.mini).ripulEvenLoneIcon(runtime.theme.words(.caption))
                         } else if let symbol {
                             Image(systemName: symbol)
                                 .font(.ripulIcon(.caption2))
+                                .ripulEvenLoneIcon(runtime.theme.words(.caption))
                         }
                         Text(title)
                             .font(runtime.theme.words(.caption))
@@ -721,16 +727,18 @@ struct CmsActionButtonBlockView: View {
                 .uiKitIdentifier(customTestId ?? "Cms.actionButton.chip")
                 .cmsInspectorID(customTestId ?? "Cms.actionButton.chip")
             } else if isPill {
+                let font = runtime.theme.font(size: 15, weight: .semibold)
                 Button(action: trigger) {
                     HStack(spacing: 6) {
                         if running {
-                            ProgressView().controlSize(.small)
+                            ProgressView().controlSize(.small).ripulEvenLoneIcon(font)
                         } else if let symbol {
                             Image(systemName: symbol)
                                 .font(.system(size: 13, weight: .semibold))
+                                .ripulEvenLoneIcon(font)
                         }
                         Text(title)
-                            .font(runtime.theme.font(size: 15, weight: .semibold))
+                            .font(font)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 12)
@@ -744,19 +752,21 @@ struct CmsActionButtonBlockView: View {
             } else {
                 let isTextVariant = props.string("variant") == "text"
                 let isCompactText = isTextVariant && (props.string("size") == "small")
+                let font: Font? = isCompactText
+                    ? runtime.theme.font(size: 12, weight: .semibold)
+                    : (isTextVariant && runtime.themeSource == .host ? .ripul(.subheadline) : siteFont)
                 styled(
                     Button(action: trigger) {
                         HStack(spacing: isCompactText ? 4 : 6) {
                             if running {
-                                ProgressView().controlSize(.small)
+                                ProgressView().controlSize(.small).ripulEvenLoneIcon(font)
                             } else if let symbol {
                                 Image(systemName: symbol)
                                     .font(.system(size: isCompactText ? 12 : 14, weight: .semibold))
+                                    .ripulEvenLoneIcon(font)
                             }
                             Text(title)
-                                .font(isCompactText
-                                      ? runtime.theme.font(size: 12, weight: .semibold)
-                                      : (isTextVariant && runtime.themeSource == .host ? .ripul(.subheadline) : siteFont))
+                                .font(font)
                                 .foregroundColor(labelColor)
                         }
                         .frame(maxWidth: fullWidth ? .infinity : nil)

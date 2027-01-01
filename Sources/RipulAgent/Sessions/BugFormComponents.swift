@@ -88,6 +88,7 @@ package struct BugKindSegmentedPicker: View {
                     HStack(spacing: 5) {
                         Image(systemName: kind.icon)
                             .font(.ripulIcon(.caption, weight: .semibold))
+                            .ripulEvenIcon()
                         Text(kind.shortLabel)
                             .font(.ripul(.caption, weight: selected ? .semibold : .medium))
                             .lineLimit(1)

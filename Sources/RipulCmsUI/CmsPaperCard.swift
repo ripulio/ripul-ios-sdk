@@ -21,20 +21,13 @@ extension CmsPortalTheme {
     }
 
     /// For a block's frame: one in paper is a card.
-    func cardShadow(under fill: String?) -> CmsCardShadow? { ["color.paper", "paper"].contains(fill) ? cardShadow : nil }
+    func cardShadow(under fill: String?) -> CmsCardShadow? { Self.isPaper(fill) ? cardShadow : nil }
+    static func isPaper(_ fill: String?) -> Bool { ["color.paper", "paper"].contains(fill) }
 }
 
 extension View {
     func cmsCardShadow(_ shadow: CmsCardShadow?) -> some View {
         self.shadow(color: shadow?.color ?? .clear, radius: shadow?.radius ?? 0, y: shadow?.y ?? 0)
-    }
-
-    /// Under a setting: the system's own colour for a group of rows, and the site's corners and shadow.
-    func cmsSettingCard(_ theme: CmsPortalTheme) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: theme.cardShadow == nil ? 12 : theme.cardRadius, style: .continuous)
-                .fill(Color.ripul(system: .secondarySystemGroupedBackground)).cmsCardShadow(theme.cardShadow)
-        }
     }
 
     /// A block's own card.

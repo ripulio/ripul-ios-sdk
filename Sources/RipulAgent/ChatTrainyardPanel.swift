@@ -384,8 +384,14 @@ struct ChatTrainyardPanel: View {
     let store: ChatTrainyardStore
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = false
+    @State private var expanded: Bool
     @State private var confirmingAction: PendingAction?
+
+    init(bridge: AgentBridge, store: ChatTrainyardStore, expanded: Bool = false) {
+        self.bridge = bridge
+        self.store = store
+        _expanded = State(initialValue: expanded)
+    }
 
     private struct PendingAction: Identifiable {
         let id = UUID()
@@ -757,36 +763,20 @@ struct ChatTrainyardPanel: View {
             let resolvedTarget = item.openTarget(fallbackMachineId: fallbackMachineId)
             NativeJobMetaFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                 if let target = resolvedTarget {
-                    Button {
+                    quickActionPill("Details", systemImage: "doc.text.magnifyingglass", tint: .ripul(.accent)) {
                         NotificationCenter.default.post(name: .ripulTrainRowOpened, object: nil, userInfo: target)
-                    } label: {
-                        Label("Details", systemImage: "doc.text.magnifyingglass")
-                            .font(.ripul(.caption2, weight: .semibold))
-                            .foregroundStyle(.ripul(.accent))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
                     }
-                    .buttonStyle(.plain)
                     .accessibilityIdentifier("ChatTrainyardPanel.details")
                 }
 
-                Button {
+                quickActionPill("Help", systemImage: "questionmark.circle", tint: .ripul(.accent)) {
                     item.helpSection.open()
-                } label: {
-                    Label("Help", systemImage: "questionmark.circle")
-                        .font(.ripul(.caption2, weight: .semibold))
-                        .foregroundStyle(.ripul(.accent))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.ripul(.accent).opacity(0.12), in: Capsule())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel("Help: \(item.helpSection.label)")
                 .accessibilityIdentifier("ChatTrainyardPanel.helpLink")
 
                 if item.canBuildAnyway {
-                    quickActionPill("Build anyway", tint: .ripul(.warning)) {
+                    quickActionPill("Build anyway", systemImage: "hammer.fill", tint: .ripul(.warning)) {
                         confirmingAction = PendingAction(
                             action: "force",
                             title: "Build with uncommitted files?",
@@ -797,7 +787,7 @@ struct ChatTrainyardPanel: View {
                         )
                     }
                 } else if item.canForce {
-                    quickActionPill("Arrive now", tint: .ripul(.warning)) {
+                    quickActionPill("Arrive now", systemImage: "forward.end.fill", tint: .ripul(.warning)) {
                         confirmingAction = PendingAction(
                             action: "force",
                             title: "Run arrival step now?",
@@ -810,7 +800,7 @@ struct ChatTrainyardPanel: View {
                 }
 
                 if item.canRunNow {
-                    quickActionPill("Run now", tint: .ripul(.warning)) {
+                    quickActionPill("Run now", systemImage: "forward.end.fill", tint: .ripul(.warning)) {
                         confirmingAction = PendingAction(
                             action: "batchNow",
                             title: "Run batch now?",
@@ -823,13 +813,13 @@ struct ChatTrainyardPanel: View {
                 }
 
                 if item.canRetryBatch {
-                    quickActionPill("Retry failed", tint: .ripul(.accent)) {
+                    quickActionPill("Retry failed", systemImage: "arrow.clockwise", tint: .ripul(.accent)) {
                         dispatchAction("batchRetry", item: item, chatId: chatId)
                     }
                 }
 
                 if item.canStop {
-                    quickActionPill("Stop", tint: .ripul(.danger)) {
+                    quickActionPill("Stop", systemImage: "stop.circle", tint: .ripul(.danger)) {
                         confirmingAction = PendingAction(
                             action: "stopJob",
                             title: "Stop \(item.title)?",
@@ -840,7 +830,7 @@ struct ChatTrainyardPanel: View {
                         )
                     }
                 } else if item.canCancelBatch {
-                    quickActionPill("Cancel", tint: .ripul(.danger)) {
+                    quickActionPill("Cancel", systemImage: "xmark.octagon", tint: .ripul(.danger)) {
                         confirmingAction = PendingAction(
                             action: "batchCancel",
                             title: "Cancel batch?",
@@ -856,17 +846,19 @@ struct ChatTrainyardPanel: View {
         }
     }
 
-    @ViewBuilder
-    private func quickActionPill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+    /// Every button under a job is this one pill: one height, and an icon on each, the one the same action has on
+    /// Trainyard's own screens. Stop without one looked shorter than Details and Help though it wasn't (Peter, 1 January 2027).
+    private func quickActionPill(_ title: String, systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
+            Label(title, systemImage: systemImage)
                 .font(.ripul(.caption2, weight: .semibold))
                 .foregroundStyle(tint)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 5)
                 .background(tint.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
+        .ripulEvenButtons()
     }
 
     @ViewBuilder

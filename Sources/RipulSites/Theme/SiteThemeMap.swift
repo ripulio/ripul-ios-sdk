@@ -235,7 +235,7 @@ extension CmsThemePart {
     /// The meaning a part is nearest to when a site gives it no colour ("Usually" in cmsThemeTokens.md).
     var usual: CmsPaletteRole {
         switch self {
-        case .tabBarSelected, .link, .formSelected, .formAction, .formSave, .formCancel: return .primary
+        case .tabBarSelected, .link, .formSelected, .formNumber, .formAction, .formSave, .formCancel: return .primary
         case .listHeading, .formValue, .formChoice, .formSum, .formRaisedLabel, .formRaisedValue, .formRaisedChoice: return .text
         case .formDelete, .formError: return .error
         case .badgeIcon: return .paper
@@ -277,6 +277,7 @@ enum SiteThemeWords {
         case .formValue: return ("Filled-in answers", "What people type or choose on a form")
         case .formHeading: return ("Form headings", "Over several fields")
         case .formSection: return ("Folding sections", "The name on the chip that folds a part of a form")
+        case .formNumber: return ("Card numbers", "The round behind a numbered card's number")
         case .formLabel: return ("Field names", "What each field on a form is called")
         case .formChoice: return ("Choices", "What a switch, a tick box or a choice says")
         case .formSum: return ("Lines of a sum", "What each amount is for, and the amount. The total is a heading")

@@ -183,60 +183,34 @@ struct CmsCalendarCopySetting: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(label, isOn: Binding(get: { on && allowed == true }, set: { turn($0) }))
-                .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
-                .tint(theme.accent)
-                .cmsInspectorID("Cms.deviceSetting.calendarCopies.toggle")
-            if let description, !description.isEmpty { note(description) }
+        CmsSwitchSetting(id: "calendarCopies", label: label, description: description, theme: theme,
+                         isOn: Binding(get: { on && allowed == true }, set: { turn($0) })) {
             if allowed == false {
-                note("Allow this app to use your calendar in Settings first. Choose Full Access: it has to find what it added to change it or take it out.")
+                CmsSettingNote("Allow this app to use your calendar in Settings first. Choose Full Access: it has to find what it added to change it or take it out.", theme: theme)
                 Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                     .font(theme.words(.subheadline, weight: .semibold)).foregroundStyle(theme.accent).buttonStyle(.plain)
                     .cmsInspectorID("Cms.deviceSetting.calendarCopies.settings")
-            } else if on, allowed == true, !places.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        title
-                        Spacer(minLength: 0)
-                        // On one line, or under its name: a menu's label would sooner break than say how wide it is.
-                        picker.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        title
-                        picker
+            } else if allowed == true, !places.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    CmsSettingHeading(text: placeLabel, theme: theme).padding(.bottom, 4)
+                    ForEach([defaultPlace] + places.map { ($0.id, $0.words) }, id: \.0) { id, words in
+                        CmsSettingChoice(text: words, isChosen: id == chosenPlace, theme: theme) { choose(id) }
+                            .cmsInspectorID("Cms.deviceSetting.calendarCopies.place.\(id.isEmpty ? "default" : id)")
                     }
                 }
-                if !place.isEmpty, !places.contains(where: { $0.id == place }) {
-                    note("The calendar you chose is no longer on this phone, so new ones go to your default calendar.")
+                if !place.isEmpty, chosenPlace.isEmpty {
+                    CmsSettingNote("The calendar you chose is no longer on this phone, so new ones go to your default calendar.", theme: theme)
                 }
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cmsSettingCard(theme)
         // Allowed or not may have changed in Settings meanwhile, and a calendar come or gone.
         .task(id: scenePhase == .active) { await read() }
-        .cmsInspectorID("Cms.deviceSetting.calendarCopies")
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary)).fixedSize(horizontal: false, vertical: true)
-    }
-    private var title: some View {
-        Text(placeLabel).font(theme.words(.body)).foregroundStyle(theme.ink).accessibilityHidden(true)
-    }
-    private var picker: some View {
-        RipulPicker(placeLabel, selection: Binding(get: { places.contains { $0.id == place } ? place : "" }, set: { choose($0) })) {
-            Text(places.first(where: \.isDefault).map { "Default (\($0.title))" } ?? "Default").tag("")
-            ForEach(places) { Text($0.words).tag($0.id) }
-        }
-        .pickerStyle(.menu)
-        .tint(theme.accent)
-        .font(theme.words(.body))
-        .cmsInspectorID("Cms.deviceSetting.calendarCopies.place")
-    }
+    /// Wherever the phone puts a new one by itself.
+    private var defaultPlace: (String, String) { ("", places.first(where: \.isDefault).map { "Default calendar (\($0.words))" } ?? "Default calendar") }
+    /// Empty while it is the phone's default, or the one chosen has gone.
+    private var chosenPlace: String { places.contains { $0.id == place } ? place : "" }
 
     private func read() async {
         allowed = calendar.allowed

@@ -89,8 +89,9 @@ final class CmsItemActionRunner: ObservableObject {
                  openURL: (URL) -> Void) -> Task<String?, Never>? {
         self.swiped = swiped
         switch action {
-        case .openPage(let page, let params, let other):
+        case .openPage(let page, let params, let other, let choices):
             runtime.choose(other, from: query, row: row, params: params)
+            runtime.pick(choices, on: page, row: row)
             runtime.navigate(toPage: page)
         case .openTab(let page):
             runtime.navigate(toPage: page)

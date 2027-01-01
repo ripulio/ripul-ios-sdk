@@ -155,12 +155,14 @@ struct ComposerActionButtons: View {
     /// The buttons' glass, as the composer's other buttons have it ("clear" unless a
     /// composer switch says otherwise).
     var glassStyle: String = "clear"
+    /// As tall as the composer's other buttons in the same row.
+    var size: CGFloat = 36
     var body: some View {
         ForEach(actions) { action in
             Button { onAction?(action.id) } label: {
                 Image(systemName: action.sfSymbol)
-                    .font(.ripulIcon(size: 16, weight: .semibold))
-                    .frame(width: 36, height: 36)
+                    .font(.ripulIcon(size: size >= 40 ? 18 : size >= 36 ? 16 : 14, weight: .semibold))
+                    .frame(width: size, height: size)
                     .contentShape(Circle())
                     .modifier(GlassCircleModifier(glassStyle: glassStyle))
             }

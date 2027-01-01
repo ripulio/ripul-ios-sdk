@@ -242,27 +242,10 @@ struct CmsDevicePreferenceSettingView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(label, isOn: Binding(
-                get: { enabled },
-                set: { next in
-                    enabled = next
-                    CmsLocalImageStore.shared.setPreference(next, forKey: key)
-                }
-            ))
-            .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
-            .tint(theme.accent)
-            .cmsInspectorID("Cms.deviceSetting.preference.toggle")
-
-            if let description, !description.isEmpty {
-                Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
-            }
-        }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cmsSettingCard(theme)
-        .cmsInspectorID("Cms.deviceSetting.preference")
+        CmsSwitchSetting(id: "preference", label: label, description: description, theme: theme, isOn: Binding(get: { enabled }, set: { next in
+            enabled = next
+            CmsLocalImageStore.shared.setPreference(next, forKey: key)
+        }))
     }
 }
 
@@ -331,9 +314,6 @@ struct CmsLocalImageSettingView: View {
                 }
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .cmsSettingCard(theme)
         .onChange(of: pickedItem) { _, next in
             guard let next else { return }

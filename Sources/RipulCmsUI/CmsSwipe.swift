@@ -48,7 +48,7 @@ enum CmsSwipe {
         }
         guard let open = o.object("open") else { return nil }
         if let page = open.string("page"), !page.trimmingCharacters(in: .whitespaces).isEmpty {
-            return .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 })
+            return .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 }, choose: open.object("choose") ?? [:])
         }
         if let form = CmsRowFormSpec(open["form"]) { return .openForm(form) }
         if let url = open.string("url"), url.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("https://")

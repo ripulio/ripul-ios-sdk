@@ -400,6 +400,7 @@ struct CmsFilterBarBlockView: View {
                                         if let symbol {
                                             Image(systemName: symbol)
                                                 .font(.system(size: 16, weight: .regular))
+                                                .ripulEvenIcon()
                                         }
                                         Text(activeLabel ?? ((facet.multiSelect || !facet.allLabel.hasPrefix("All ")) ? facet.allLabel : facet.label))
                                             .font(runtime.theme.font(size: 15, weight: activeLabel != nil ? .semibold : .regular))
@@ -412,6 +413,7 @@ struct CmsFilterBarBlockView: View {
                                         if let symbol {
                                             Image(systemName: symbol)
                                                 .font(.system(size: 11, weight: .medium))
+                                                .ripulEvenIcon()
                                         }
                                         Text(activeLabel ?? ((facet.multiSelect || !facet.allLabel.hasPrefix("All ")) ? facet.allLabel : facet.label))
                                             .font(runtime.theme.font(size: 12, weight: activeLabel != nil ? .semibold : .regular))
@@ -419,6 +421,7 @@ struct CmsFilterBarBlockView: View {
                                         Image(systemName: "chevron.down")
                                             .font(.system(size: 9, weight: .semibold))
                                             .opacity(0.7)
+                                            .ripulEvenIcon()
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)

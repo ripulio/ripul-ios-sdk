@@ -3274,7 +3274,7 @@ private struct CmsArtefactRegisterBlockView: View {
                                         onOpenThread(regItemKey, discussTitle, resolvedBug?.id ?? item.bugId, nil, item.summary)
                                     } label: {
                                         if openingThreadKey == regItemKey {
-                                            ProgressView().controlSize(.small)
+                                            ProgressView().controlSize(.small).ripulEvenLoneIcon(.ripul(.caption).weight(.semibold))
                                         } else {
                                             Label(msgCount > 0 ? "Discuss (\(msgCount))" : "Discuss", systemImage: "bubble.left.and.bubble.right")
                                                 .font(.ripul(.caption).weight(.semibold))
@@ -3302,7 +3302,7 @@ private struct CmsArtefactRegisterBlockView: View {
                                         }
                                     } label: {
                                         if isFiling {
-                                            ProgressView().controlSize(.small)
+                                            ProgressView().controlSize(.small).ripulEvenLoneIcon(.ripul(.caption).weight(.semibold))
                                         } else {
                                             Label("File as bug", systemImage: "ladybug")
                                                 .font(.ripul(.caption).weight(.semibold))
@@ -3313,6 +3313,7 @@ private struct CmsArtefactRegisterBlockView: View {
                                     .disabled(isFiling)
                                 }
                             }
+                            .ripulEvenButtons()
                         }
                     }
                 }

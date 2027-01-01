@@ -111,8 +111,9 @@ package struct CmsTell: Equatable {
 /// What a card or button does.
 package enum CmsCardAction: Equatable {
     /// `open: { page, params?, query? }`. The row, with the params over it, becomes the selection of `query`
-    /// (a page opened from another list than its own), else of the query the row came from.
-    case openPage(String, params: [String: CmsJSON], query: String? = nil)
+    /// (a page opened from another list than its own), else of the query the row came from. `choose` picks in that page's own lists,
+    /// by each list's slug, as an address that opens it can: `{ jobs: "{job}", period: "{from}..{to}" }`.
+    case openPage(String, params: [String: CmsJSON], query: String? = nil, choose: [String: CmsJSON] = [:])
     case openURL(String, inApp: Bool = false, copy: String? = nil, copyMessage: String? = nil)
     case openCopy(String, message: String? = nil)
     /// `open: { share: { title, text, url } }`: the system's share sheet.
@@ -172,7 +173,9 @@ package enum CmsCardAction: Equatable {
         } else if let store = CmsStoreAction(o) {
             self = .store(store)
         } else if let open = o.object("open") {
-            if let page = open.string("page") { self = .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 }) }
+            if let page = open.string("page") {
+                self = .openPage(page, params: open.object("params") ?? [:], query: open.string("query").flatMap { $0.isEmpty ? nil : $0 }, choose: open.object("choose") ?? [:])
+            }
             else if let url = open.string("url") {
                 self = .openURL(url, inApp: open.bool("inApp") == true, copy: open.string("copy"), copyMessage: open.string("copyMessage"))
             }

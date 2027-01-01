@@ -61,6 +61,9 @@ public struct CmsFormDef: Codable, Equatable {
         /// `{ layout: <node> }`: a layout such as a card's (cmsPrimitives.md), drawn from what the form holds now (`CmsFormValues.row`). It is to
         /// be seen, and nothing on it is pressed.
         case layout(CmsJSON)
+        /// `{ setting: {…} }`: one of the phone's own settings (the `deviceSetting` block's), such as a photo kept on this phone. It is kept as
+        /// it is chosen and is none of the form's answers. `itemId` is a template over the form's values.
+        case setting([String: CmsJSON])
     }
 
     public enum Message: String { case any, error, note }
@@ -302,6 +305,8 @@ public struct CmsFormDef: Codable, Equatable {
                             else if let kind = message.stringValue.flatMap(Message.init) { items.append(.message(kind)) }
                         } else if let node = io["layout"], node.objectValue != nil {
                             items.append(.layout(node))
+                        } else if let setting = io.object("setting"), setting.string("setting") != nil {
+                            items.append(.setting(setting))
                         } else if let link: Link = Self.decoded(io["link"]), link.open?.leads == true || link.run?.isEmpty == false {
                             items.append(.link(link))
                         }
@@ -427,6 +432,7 @@ public struct CmsFormDef: Codable, Equatable {
                 case .message(let kind): return .object(["message": kind == .any ? .bool(true) : .string(kind.rawValue)])
                 case .link(let link): return .object(["link": Self.encoded(link) ?? .null])
                 case .layout(let node): return .object(["layout": node])
+                case .setting(let setting): return .object(["setting": .object(setting)])
                 }
             })
             return .object(s)
@@ -455,7 +461,7 @@ public struct CmsFormDef: Codable, Equatable {
                 case .input(let name): return [name]
                 case .row(let names): return names
                 case .summary(let lines, let total): return (lines + [total].compactMap { $0 }).compactMap(\.input)
-                case .message, .link, .layout: return []
+                case .message, .link, .layout, .setting: return []
                 }
             }
         }
@@ -554,6 +560,8 @@ public struct CmsRowFormSpec: Equatable {
         public let instructions: String?
         public let confirmation: String
         public let confirmLabel: String
+        /// False where the records are only read on the way: each is said yes to, and saved, as it came.
+        public let editable: Bool
         public let followUp: FollowUp?
 
         /// The rest at once (`batchFollowUp`), asked after `threshold` saves in a row: `mutationSlug` first, when there is
@@ -625,6 +633,7 @@ public struct CmsRowFormSpec: Equatable {
             contextColumn = o.string("contextColumn")
             instructions = o.string("instructions")
             queueColumn = o.string("queueColumn")
+            editable = o.bool("editable") ?? true
             followUp = FollowUp(o["batchFollowUp"])
         }
 
@@ -1014,7 +1023,7 @@ struct CmsReadOnlyRecord {
                     let lines = lines.compactMap(line)
                     let total = total.flatMap(line)
                     return lines.isEmpty && total == nil ? nil : .summary(lines: lines, total: total)
-                case .message, .link, .layout: return nil
+                case .message, .link, .layout, .setting: return nil
                 }
             }
             return section.items.isEmpty ? nil : section

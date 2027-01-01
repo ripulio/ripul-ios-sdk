@@ -107,6 +107,8 @@ public enum CmsThemePart: String, CaseIterable, Sendable {
     case formHeading = "form.heading"
     /// The name of a section that folds, on the chip that folds it.
     case formSection = "form.section"
+    /// The round behind a numbered card's number, such as 1 Choose the job.
+    case formNumber = "form.number"
     /// A field's name.
     case formLabel = "form.label"
     /// What a switch, a tick box or a choice says.

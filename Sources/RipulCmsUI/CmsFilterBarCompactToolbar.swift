@@ -472,6 +472,7 @@ struct CmsFilterBarCompactToolbar: View {
                                         if let iconName, !iconName.isEmpty {
                                             Image(systemName: iconName)
                                                 .font(.ripulIcon(.caption2))
+                                                .ripulEvenIcon()
                                         }
                                         Text(toggle.label)
                                             .font(runtime.theme.words(.caption))

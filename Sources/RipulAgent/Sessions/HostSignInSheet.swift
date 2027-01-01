@@ -527,6 +527,7 @@ struct ClaudeSignInFlowView: View {
                         .controlSize(.regular)
                         .uiKitIdentifier("HostSignInSheet.awaiting.copyUrl")
                     }
+                    .ripulEvenButtons()
 
                     if embeddedClosedNotice {
                         Text("Sign-in sheet closed before finishing. Tap Sign In with Claude to try again, or use Open in Safari.")
@@ -578,6 +579,7 @@ struct ClaudeSignInFlowView: View {
                             .uiKitIdentifier("HostSignInSheet.awaiting.openElsewhere")
                         }
                     }
+                    .ripulEvenButtons()
 
                     if inAppClosedNotice {
                         Text("In-app sign-in was closed. If your account uses 2FA, tap Open Sign-In in Safari above instead.")

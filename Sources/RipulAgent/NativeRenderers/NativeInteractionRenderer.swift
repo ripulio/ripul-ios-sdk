@@ -21,6 +21,7 @@ private struct NativeInteractionResponsePresentation: Equatable {
   @Published var date = Date()
   @Published var text = ""
   @Published var awaitingSubmission = false
+  @Published var passwordProblem: String?
   var editSequence = 0
   var editing = false
   var event: (([String: Any]) -> Void)?
@@ -75,6 +76,15 @@ private struct NativeInteractionResponsePresentation: Equatable {
       picked = nil
     }
   }
+  /// Sealed to the Mac that asked before the page has it (`SecretSealing`).
+  func sendPassword(_ typed: String) {
+    guard !disabled else { return }
+    passwordProblem = nil
+    Task { @MainActor in
+      do { submit("submitText", ["value": try await SecretSealing.sealed(typed, for: place)]) } catch { passwordProblem = error.localizedDescription }
+    }
+  }
+  var place: SecretSealing.Place { .init(chatId: snapshot?.chatId ?? "", questionId: snapshot?.questionId ?? "") }
   func submit(_ action: String, _ values: [String: Any]) {
     guard !disabled else { return }
     awaitingSubmission = true
@@ -254,10 +264,11 @@ private struct NativeInteractionPanel: View {
         }
         if snapshot.expectsResponse && !snapshot.completed {
           if snapshot.passwordInput == true {
-            SecureField("Enter password or secret", text: Binding(
-              get: { state.text }, set: { value in state.text = value; state.edit("text", ["value": value]) }))
+            // Not told to the page letter by letter, as an answer's draft is: a secret leaves here once, when it is sent.
+            SecureField("Enter password or secret", text: $state.text)
               .textFieldStyle(.roundedBorder).focused($focused).disabled(state.disabled)
               .accessibilityIdentifier("NativeInteraction.text")
+              .ripulPrivateInput()
           } else {
             TextField(snapshot.options.isEmpty && snapshot.dateInput == nil ? "Your answer" : "Or write an answer", text: Binding(
               get: { state.text }, set: { value in state.text = value; state.edit("text", ["value": value]) }), axis: .vertical)
@@ -267,11 +278,22 @@ private struct NativeInteractionPanel: View {
           Button(snapshot.passwordInput == true ? "Send secret" : "Send answer") {
             focused = false
             let submitted = state.text
-            if snapshot.passwordInput == true { state.text = "" }
-            state.submit("submitText", ["value": submitted])
+            if snapshot.passwordInput == true {
+              state.text = ""
+              state.sendPassword(submitted)
+            } else {
+              state.submit("submitText", ["value": submitted])
+            }
           }.modifier(NativeInteractionButtonStyle(prominent: true))
             .disabled(state.disabled || state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("NativeInteraction.submitText")
+          if snapshot.passwordInput == true {
+            if let problem = state.passwordProblem {
+              Text(problem).font(.ripul(.caption)).foregroundStyle(.ripul(.danger)).fixedSize(horizontal: false, vertical: true)
+            } else {
+              SecretSealingNote(state.place)
+            }
+          }
         }
         if snapshot.busy || state.awaitingSubmission {
           ProgressView("Sending answer…").font(.ripul(.caption))

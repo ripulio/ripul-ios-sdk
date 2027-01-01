@@ -2747,6 +2747,7 @@ private struct CmsDesignPill: View {
             HStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .semibold))
+                    .ripulEvenLoneIcon(runtime.theme.font(exactly: 12, weight: .medium))
                 if let label {
                     Text(label)
                         .font(runtime.theme.font(exactly: 12, weight: .medium))

@@ -1165,6 +1165,7 @@ public enum CmsPrimitives {
                 node.reserveLines = n.bool("reserveLines") == true
                 node.minScale = n.double("minScale").flatMap { $0 >= 0.5 && $0 < 1 ? $0 : nil }
                 node.trim = n.bool("trim") == true
+                node.gap = n.string("gap").flatMap { CmsPrimitives.space[$0] }.flatMap { $0 > 0 ? $0 : nil }
                 node.align = CmsPrimitives.oneOf(n["align"], ["leading", "center", "trailing"]) ?? "leading"
                 node.fontFamily = n.string("fontFamily") == "code" ? "code" : nil
                 node.monospacedDigits = n.bool("monospacedDigits") == true

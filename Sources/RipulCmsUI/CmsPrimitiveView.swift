@@ -1021,6 +1021,7 @@ struct CmsPrimitiveDrawnBody: View {
         let colored = fonted
             .foregroundStyle(resolveColor(node.color, defaultRole: .text))
             .multilineTextAlignment(node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading)
+            .lineSpacing(CGFloat(node.gap ?? 0))
         let limited = Group {
             if whole {
                 let words = colored.cmsWholeWords(rawText, relativeTo: Self.textStyle(style))

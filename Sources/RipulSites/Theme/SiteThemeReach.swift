@@ -175,6 +175,7 @@ struct SiteThemeReach: Equatable, Sendable {
         case .formValue: return Words(title: "Just these answers", about: "On every form that shows them like this")
         case .formHeading: return Words(title: "Just form headings", about: "On every form")
         case .formSection: return Words(title: "Just folding sections", about: "On every form")
+        case .formNumber: return Words(title: "Just card numbers", about: "On forms made of numbered cards")
         case .formLabel: return Words(title: "Just field names", about: "On every form")
         case .formChoice: return Words(title: "Just choices", about: "On every form")
         case .formSum: return Words(title: "Just lines of a sum", about: "On every form")

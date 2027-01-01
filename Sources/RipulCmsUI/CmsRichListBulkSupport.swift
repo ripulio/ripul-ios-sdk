@@ -387,6 +387,7 @@ struct CmsFloatingBatchBarOverlay: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
+                        .ripulEvenIcon()
                     Text(progress)
                         .font(theme.font(.subheadline, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
@@ -407,6 +408,7 @@ struct CmsFloatingBatchBarOverlay: View {
                         HStack(spacing: 7) {
                             Image(systemName: symbol)
                                 .font(.subheadline.weight(.semibold))
+                                .ripulEvenIcon()
                             Text(act.label)
                                 .font(theme.font(.subheadline, weight: .semibold))
                                 .lineLimit(1)

@@ -3890,6 +3890,7 @@ private struct NativeUserMessageRowView: View {
                                     HStack(spacing: 4) {
                                         Image(systemName: contextTagSymbol(tag.tagName))
                                             .font(.ripulIcon(size: 10))
+                                            .ripulEvenIcon()
                                         Text(contextTagDisplayLabel(tag))
                                             .font(.ripul(.caption2, weight: .medium))
                                             .lineLimit(1)
@@ -4156,6 +4157,7 @@ private struct NativeAssistantMessageRowView: View {
     @NativeRowState("assistant.multiSelectedValues") private var multiSelectedValues: Set<String> = []
     @NativeRowState("assistant.selectedDate", affectsHeight: false) private var selectedDate: Date = Date()
     @State private var passwordText: String = ""
+    @State private var passwordProblem: String?
     /// The pills a tap shows, as this row animates them.
     private var pills = NativeEdgePills()
 
@@ -4674,6 +4676,7 @@ private struct NativeAssistantMessageRowView: View {
                     .accessibilityIdentifier("NativeChat.rewind.\(message.id)")
                 }
             }
+            .ripulEvenButtons()
             .padding(.top, 2)
         }
         .padding(10)
@@ -4803,16 +4806,13 @@ private struct NativeAssistantMessageRowView: View {
                         .onSubmit {
                             let trimmed = passwordText.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !trimmed.isEmpty, !ask.submitting else { return }
-                            let secret = passwordText
-                            passwordText = ""
-                            submitSingleAnswer(value: secret, label: "••••••••", ask: ask)
+                            submitPassword(ask)
                         }
                         .accessibilityIdentifier("NativeChat.askUser.passwordField.\(message.id)")
+                        .ripulPrivateInput()
 
                     Button {
-                        let secret = passwordText
-                        passwordText = ""
-                        submitSingleAnswer(value: secret, label: "••••••••", ask: ask)
+                        submitPassword(ask)
                     } label: {
                         Label("Send", systemImage: "lock.fill")
                             .font(.ripul(.subheadline, weight: .semibold))
@@ -4820,6 +4820,11 @@ private struct NativeAssistantMessageRowView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(passwordText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ask.submitting)
                     .accessibilityIdentifier("NativeChat.askUser.submitPassword.\(message.id)")
+                }
+                if let passwordProblem {
+                    Text(passwordProblem).font(.ripul(.caption)).foregroundStyle(.ripul(.danger)).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    SecretSealingNote(passwordPlace(ask))
                 }
             }
 
@@ -4965,6 +4970,20 @@ private struct NativeAssistantMessageRowView: View {
             "value": value,
             "label": label,
         ])
+    }
+
+    private func passwordPlace(_ ask: NativeAskUser) -> SecretSealing.Place {
+        .init(chatId: message.chatId ?? bridge?.currentSourceChatId ?? "", questionId: ask.responseKey ?? "")
+    }
+
+    /// Sealed to the Mac that asked before the page has it (`SecretSealing`).
+    private func submitPassword(_ ask: NativeAskUser) {
+        let typed = passwordText, place = passwordPlace(ask)
+        passwordText = ""
+        passwordProblem = nil
+        Task { @MainActor in
+            do { submitSingleAnswer(value: try await SecretSealing.sealed(typed, for: place), label: "••••••••", ask: ask) } catch { passwordProblem = error.localizedDescription }
+        }
     }
 
     private func submitMultiChoiceAnswer(_ ask: NativeAskUser) {
@@ -6854,6 +6873,7 @@ private struct NativeCliEventSeamRowView: View {
                         .disabled(sending || bridge == nil)
                         .accessibilityIdentifier("NativeChat.signIn.sendAgain.\(messageId)")
                 }
+                .ripulEvenButtons()
                 .controlSize(.small)
                 .font(.ripul(.caption, weight: .semibold)) // theme-mapping: new; the notice's buttons, as its caption
                 .padding(.horizontal, 10)

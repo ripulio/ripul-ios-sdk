@@ -36,6 +36,8 @@ extension CmsPortalTheme {
     func formHeading(_ usual: Color) -> Color { part(.formHeading) ?? part(.formLabel) ?? usual }
     /// The name of a section that folds, on the chip that folds it: the site's own (`form.section`), else as its headings are.
     func formSection(_ usual: Color) -> Color { part(.formSection) ?? formHeading(usual) }
+    /// The round behind a numbered card's number: the site's own (`form.number`), else `usual`.
+    func formNumber(_ usual: Color) -> Color { part(.formNumber) ?? usual }
     /// A line of a sum, what it is for and how much: the site's own (`form.sum`), else `usual`.
     func formSum(_ usual: Color) -> Color { part(.formSum) ?? usual }
     /// A field's name: the site's own (`form.label`), else `usual`.

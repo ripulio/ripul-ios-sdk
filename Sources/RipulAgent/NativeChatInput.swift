@@ -1378,6 +1378,7 @@ public struct NativeChatInput: View {
             }
             Spacer()
         }
+        .ripulEvenButtons()
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         }
@@ -1415,6 +1416,7 @@ public struct NativeChatInput: View {
                     }
                     .accessibilityIdentifier("Composer.chatSuggestion.pin")
                 }
+                .ripulEvenButtons()
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
@@ -2637,7 +2639,7 @@ public struct NativeChatInput: View {
             HStack(spacing: 4) {
                 if hasContent {
                     ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction,
-                                          glassStyle: innerButtonGlass ?? "clear")
+                                          glassStyle: innerButtonGlass ?? "clear", size: 40)
                 }
                 if hasContent, !inputConfig.hideNoteButton, let onSubmitNote {
                     noteButton(size: 40, onTap: onSubmitNote, glassStyle: innerButtonGlass)
@@ -3435,6 +3437,7 @@ public struct NativeChatInput: View {
             }
             Spacer()
         }
+        .ripulEvenButtons()
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         }
@@ -4334,7 +4337,7 @@ public struct NativeChatInput: View {
         } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
-                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
+                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction, size: 28)
                 }
                 if hasContent, let onSubmitNote {
                     macNoteButton(onTap: onSubmitNote)
@@ -4469,7 +4472,7 @@ public struct NativeChatInput: View {
         } else if isAgentRunning && !isAgentPaused {
             HStack(spacing: 4) {
                 if hasContent {
-                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction)
+                    ComposerActionButtons(actions: composerActions, pending: composerActionPending, onAction: onComposerAction, size: 40)
                 }
                 if hasContent, let onSubmitNote {
                     Button { onSubmitNote() } label: {

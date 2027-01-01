@@ -104,6 +104,17 @@ final class CmsPrimitivesTests: XCTestCase {
         XCTAssertEqual(two.height, 21, accuracy: 0.001)
     }
 
+    /// A list written as the lines of one text, as far apart as lines of their own would stand.
+    func testATextMayHaveRoomBetweenItsLines() {
+        func gap(_ said: String?) -> Double? {
+            var text: [String: CmsJSON] = ["kind": .string("text"), "text": .string("One\nTwo")]
+            if let said { text["gap"] = .string(said) }
+            return CmsPrimitives.resolve(.object(text)).root?.gap
+        }
+        XCTAssertEqual(gap("xs"), 4)
+        for none in ["none", nil, "wide"] { XCTAssertNil(gap(none)) }
+    }
+
     /// A card's whole row (it has a least height) is as far from every edge once its parts are one under another. Any other row is as it was.
     func testACardsRowHasTheSameRoomOnEverySideOnceStacked() {
         func room(_ more: [String: CmsJSON]) -> EdgeInsets? {

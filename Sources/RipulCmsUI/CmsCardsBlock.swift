@@ -481,8 +481,9 @@ struct CmsCardsBlockView: View {
     private func perform(_ action: CmsCardAction, card: CmsCardInstance, parts: CmsCardParts, label: String = "Run",
                          destructive: Bool = false, held: Bool = false) {
         switch action {
-        case .openPage(let page, let params, let other):
+        case .openPage(let page, let params, let other, let choices):
             runtime.choose(other, from: card.source, row: card.row, params: params)
+            runtime.pick(choices, on: page, row: card.row)
             runtime.navigate(toPage: page)
         case .openURL(let address, let inApp, let copy, let copyMessage):
             let fill: (String) -> String = { template in
@@ -1146,6 +1147,7 @@ struct CmsCardFace: View {
                         if b.image != nil {
                             buttonIcon(b, colour: b.look == "filled" ? style.color("buttons", "onColor") : (customText ?? btnColour),
                                        size: style.number("buttons", "size") + 2)
+                                .frame(height: style.number("buttons", "size"))
                         }
                         else if let symbol = CmsNavIcon.symbol(for: b.icon) { Image(systemName: symbol).frame(height: style.number("buttons", "size")) }
                         Text(b.label)

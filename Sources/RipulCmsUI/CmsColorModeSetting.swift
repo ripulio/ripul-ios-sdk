@@ -75,9 +75,6 @@ struct CmsColorModeBlock: View {
                     Text(description).font(runtime.theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
                 }
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .cmsSettingCard(runtime.theme)
             .cmsInspectorID("Cms.deviceSetting.colorMode")
         } else if runtime.canDesign {

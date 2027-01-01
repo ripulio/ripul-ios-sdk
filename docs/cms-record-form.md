@@ -209,6 +209,12 @@ This is the iPhone half of `docs/plans/cms-add-job.md` (Peter, 30 October 2026: 
   - It is drawn in a clear full-screen cover, which comes and goes without the system's slide. On a phone in Sites it is drawn on that phone.
   - **Before iOS 26, and in a Mac's window,** the same rows are in a pop-over under the field.
 
+## A setting among the fields, and what a form starts with (SDK 0.10.47)
+
+- **`{ "setting": { … } }`** (`CmsFormDef.Item.setting`) draws `CmsDeviceSettingBlockView` in the section, its `itemId` filled from the form. `cmsSettingOnForm` in the environment tells `cmsSettingCard` that the card, and the room inside it, are the form's.
+- **The choice a form opens by itself (`autoOpen`) isn't an edit.** `choiceBinding` sets it as a default (`setDefault`), in the draft and the baseline alike, while nothing else has been changed: the first time from nothing (`startedWith`), and again if it is chosen anew. So Back with only the job chosen asks nothing, as in wac's own app. Once something else is entered, changing it counts like anything else.
+- **`image.fit: "contain"`** on a choice's pictures: `CmsDropdownChoice.tile(_:whole:)` draws the whole picture at 20/26 of its tile.
+
 ## A layout among the fields
 
 `{ layout: <node> }` in a section's `items` (`CmsFormDef.Item.layout`, 1 January 2027) is drawn by `CmsPrimitiveTree` from `CmsFormValues.row`: each input and computed value by its name, and after a point the columns of what is chosen in one, its `label` among them. It takes no touches. One whose own `when` doesn't hold is no entry at all (`CmsPrimitiveTree.hasSomething`), so a card with nothing else on it isn't drawn. The rules and an example are in [cmsRecordForm.md](../../chrome-extension/docs/architecture/cmsRecordForm.md#a-layout-among-the-fields).
@@ -229,6 +235,8 @@ A list of hours has the same picker without its day, beside "Add another", or be
 **A list of hours saved a day at a time** (`timeRanges.batch`, `CmsRangeBatch`) says what became of each. One that got no answer is looked for on the next tap (`reconcile`), never sent again on that tap. If it isn't there, the form says "1 wasn’t saved. Save again to add it." (SDK 0.10.6; before, it said the service had declined it).
 
 **A review of one record** (`review` with no `queueColumn`) may have `load`, so it opens on the server's own copy of the record (SDK 0.10.6).
+
+**A review whose records are only read** (`review.editable: false`, from SDK 0.10.47): nothing on the form can be changed, as with `readOnly.open`, and Save is its yes: it is there from the start, whatever `submitWhenChanged` says, and saves the record as it came. The other action is asked about and run as in any review.
 
 **A form whose record comes from the site's library** (`source`, an edit session) says its mutation's `successMessage` once it is saved, as any other form does (SDK 0.10.31), and it can be one of a queue's: each record is read as it comes up (`review.queueColumn` with `variants`).
 

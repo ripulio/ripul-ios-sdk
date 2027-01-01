@@ -168,6 +168,8 @@ struct CmsColumnPresentation {
 
     struct Picture: Equatable {
         var shape: String?
+        /// `contain`: the whole of it, with a margin round it, where it would fill its tile (a form's choices). As the website names it.
+        var fit: String?
         /// The calendar's image chain; empty = the value is the picture's address.
         var chain: [CmsCalendarDecorations.ImageEntry]
     }
@@ -186,7 +188,7 @@ struct CmsColumnPresentation {
                     icon: l.string("icon").flatMap { $0.isEmpty ? nil : $0 })
         }
         image = o.object("image").map { i in
-            Picture(shape: i.string("shape"), chain: CmsCalendarDecorations.imageChain(i["chain"]))
+            Picture(shape: i.string("shape"), fit: i.string("fit"), chain: CmsCalendarDecorations.imageChain(i["chain"]))
         }
     }
 

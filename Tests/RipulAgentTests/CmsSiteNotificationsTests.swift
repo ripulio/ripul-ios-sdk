@@ -160,9 +160,13 @@ final class CmsSiteNotificationsTests: XCTestCase {
         XCTAssertFalse(CmsPublicField.validates(["notifications": ["token": ["run": "save_phone"]]]), "why the setting isn't called that")
     }
 
-    func testAPageSaysWhichPermissionsItShows() {
+    func testAPageSaysWhichPermissionsItShows() throws {
         XCTAssertEqual(CmsPermissionChannel.list(nil), [.notifications, .location])
         XCTAssertEqual(CmsPermissionChannel.list(" camera, Notifications,camera, wifi"), [.camera, .notifications])
+        XCTAssertEqual(CmsPermissionRow.read(.string("camera,location")), [.init(channel: .camera), .init(channel: .location)])
+        let worded = try JSONDecoder().decode(CmsJSON.self, from: Data(#"[{"channel":"location","label":"Enable location","icon":"location.fill","description":""},{"channel":"wifi"},{"channel":"location"}]"#.utf8))
+        XCTAssertEqual(CmsPermissionRow.read(worded), [.init(channel: .location, label: "Enable location", icon: "location.fill")])
+        XCTAssertEqual(CmsPermissionRow.read(.array([])).map(\.channel), [.notifications, .location])
         XCTAssertEqual(CmsPermissionChannel.microphone.words, "Microphone")
     }
 }

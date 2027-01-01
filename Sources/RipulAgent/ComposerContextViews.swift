@@ -89,14 +89,15 @@ struct ComposerContextChips: View {
                             Button { preview = item } label: {
                                 Label(item.title, systemImage: item.isInstruction ? "text.badge.checkmark" : "rectangle.inset.filled")
                                     .lineLimit(1)
-                                if item.duration == .conversation { Image(systemName: "repeat") }
+                                if item.duration == .conversation { Image(systemName: "repeat").ripulEvenIcon() }
                             }
                             .accessibilityLabel("Preview \(item.title), \(item.duration.rawValue)")
                             Button { store.remove(item.id, from: session) } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.ripul(.textSecondary))
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.ripul(.textSecondary)).ripulEvenLoneIcon()
                             }
                             .accessibilityLabel("Remove \(item.title)")
                         }
+                        .ripulEvenButtons()
                         .buttonStyle(.plain)
                         .font(.ripul(.caption))
                         .padding(.horizontal, 10).padding(.vertical, 8)

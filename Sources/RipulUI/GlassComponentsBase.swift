@@ -249,6 +249,7 @@ public struct GlassSelectButton: View {
                 HStack(spacing: matched ? 5 : 4) {
                     Image(systemName: iconName)
                         .font(.ripulIcon(matched ? .footnote : .caption2, weight: .semibold))
+                        .ripulEvenIcon()
                     Text(label).ripulText()
                         .font(.ripul(matched ? .footnote : .caption, weight: .medium))
                         .lineLimit(1)

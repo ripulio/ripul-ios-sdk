@@ -484,6 +484,8 @@ struct CmsRecordFormSheet: View {
     /// The calendar a copy goes to, by name.
     @State private var copyPlace: String?
     @State private var baseline: [String: CmsActionForm.Draft]
+    /// The choices the form asked for by itself as it opened (`autoOpen`), from nothing.
+    @State private var startedWith: Set<String> = []
     private let updates: CmsRecordSource.Updates?
     @State private var receipt: CmsRecordSource.Receipt?
     @State private var acknowledged: [String: CmsActionForm.Draft]?
@@ -577,6 +579,8 @@ struct CmsRecordFormSheet: View {
     @State private var editingReviewedDate = false
     @State private var editingRecord = false
     private var reviewing: Bool { editLabel != nil && !editingRecord }
+    /// One of a review whose records are only read (`editable: false`): nothing on it can be changed, and Save is its yes.
+    private var asItCame: Bool { reviewItem?.spec.editable == false }
     @State private var collapsed: Set<Int>
     @State private var pickingDate: String?
     /// The locked field the paywall is over this form for, when the form is in a sheet.
@@ -706,8 +710,8 @@ struct CmsRecordFormSheet: View {
 
     private var form: CmsFormDef? { readOnly?.form ?? mutation.action?.form }
     /// None on a page that finishes a record: there is nothing to start from, or to keep, until it is one.
-    private var presets: CmsFormPresets? { panelSections && readOnly == nil && locked == nil && updates?.review == nil ? form?.presets : nil }
-    private func shut(_ input: CmsActionInputDef) -> Bool { locked?.shuts(input.name) == true }
+    private var presets: CmsFormPresets? { panelSections && readOnly == nil && locked == nil && !asItCame && updates?.review == nil ? form?.presets : nil }
+    private func shut(_ input: CmsActionInputDef) -> Bool { asItCame || locked?.shuts(input.name) == true }
     /// The mutation whose form names a copy of what is on this one.
     private var presetSave: (spec: CmsFormPresets.Save, mutation: CmsMutationDef)? {
         guard let spec = presets?.save, let target = runtime.mutationDefs[spec.mutationSlug], target.action?.enabled == true else { return nil }
@@ -800,7 +804,7 @@ struct CmsRecordFormSheet: View {
         switch item {
         case .input(let name): return [name]
         case .row(let names): return names
-        case .summary, .message, .link, .layout: return []
+        case .summary, .message, .link, .layout, .setting: return []
         }
     }
 
@@ -969,7 +973,7 @@ struct CmsRecordFormSheet: View {
     private func entryPlace(_ entry: CmsFormDef.Item, in section: CmsFormDef.Section, at index: Int) -> CmsFormPartPlace {
         switch entry {
         case .input, .row: return CmsFormPartPlace()
-        case .summary, .message, .link, .layout:
+        case .summary, .message, .link, .layout, .setting:
             let at = Self.list(ofSection: index)
             return CmsFormPartPlace(list: "\(at.list).\(at.index).items", index: section.items.firstIndex(of: entry))
         }
@@ -1187,7 +1191,7 @@ struct CmsRecordFormSheet: View {
     }
     /// Cancel and Save are there and off: nothing has changed yet (`submitWhenChanged: "off"`).
     private var rests: Bool { form?.submitRests == true && !dirty && !running && updates?.review == nil }
-    private var showSubmit: Bool { readOnly == nil && !hasSteps && (updates?.review != nil || form?.submitWhenChanged != true && locked == nil || dirty || running) }
+    private var showSubmit: Bool { readOnly == nil && !hasSteps && (updates?.review != nil || reviewItem != nil || form?.submitWhenChanged != true && locked == nil || dirty || running) }
     private var shownSteps: [CmsFormSteps.VisibleStep] {
         CmsFormSteps.visible(inputs, form: form, values: showValues, fixed: bound)
     }
@@ -1301,7 +1305,17 @@ struct CmsRecordFormSheet: View {
     /// What a person picks in a list. One that their plan doesn't have opens the paywall, once the list has closed, and what
     /// was chosen stays.
     private func choiceBinding(_ input: CmsActionInputDef) -> Binding<String> {
-        let chosen = textBinding(input.name)
+        var chosen = textBinding(input.name)
+        if input.autoOpen == true {
+            let pick = chosen
+            chosen = Binding(get: { pick.wrappedValue }, set: { next in
+                // What the form asks by itself as it opens, such as which job, is how it starts: nothing is lost by leaving with only that
+                // said, or said again, so nobody is asked about it.
+                guard !dirty, startedWith.contains(input.name) || baselineText(input.name).isEmpty else { pick.wrappedValue = next; return }
+                startedWith.insert(input.name)
+                setDefault(input.name, .text(next))
+            })
+        }
         guard input.optionsQuery?.needs != nil else { return chosen }
         return Binding(get: { chosen.wrappedValue }, set: { pick in
             guard let need = lacking(input, pick) else { chosen.wrappedValue = pick; return }
@@ -1815,11 +1829,13 @@ struct CmsRecordFormSheet: View {
                         ProgressView()
                     } else {
                         let ready = canTapSave && loaded && (!reloadAfterSave || dirty) && !rests
+                        // A sheet has no band, whatever the site's pages have.
+                        let onBand = mastheadStyle.lightStatusBar ? bandText : nil
                         Button(form?.submitLabel.flatMap { $0.isEmpty ? nil : $0 } ?? (mutation.action?.payment == nil ? "Save" : "Pay"), action: save)
                             .fontWeight(.semibold)
                             // A colour of its own isn't dimmed by the system while the button is off, and nor is one that says why.
-                            .foregroundColor(mastheadStyle.lightStatusBar ? bandText?.opacity(ready ? 1 : 0.45) : nil)
-                            .opacity(!ready && explainsSave && !mastheadStyle.lightStatusBar ? 0.45 : 1)
+                            .foregroundColor(onBand?.opacity(ready ? 1 : 0.45))
+                            .opacity(!ready && explainsSave && onBand == nil ? 0.45 : 1)
                             .disabled(rests || !ready && !explainsSave)
                             .keyboardShortcut("s", modifiers: .command)
                             .cmsFormSave(runtime.theme)
@@ -2229,7 +2245,7 @@ struct CmsRecordFormSheet: View {
             switch item {
             case .input(let n): return [n]
             case .row(let row): return row
-            case .summary, .message, .link, .layout: return []
+            case .summary, .message, .link, .layout, .setting: return []
             }
         }.filter { name in
             guard let inp = input(name) else { return false }
@@ -2305,7 +2321,7 @@ struct CmsRecordFormSheet: View {
             Text(String(number))
                 .font(runtime.theme.font(size: 15, weight: .bold)).foregroundStyle(.white)
                 .fixedSize()
-                .frame(minWidth: max(28, numberCircle), minHeight: max(28, numberCircle)).background(runtime.theme.primary, in: Circle())
+                .frame(minWidth: max(28, numberCircle), minHeight: max(28, numberCircle)).background(runtime.theme.formNumber(runtime.theme.primary), in: Circle())
             Text(title).font(runtime.theme.font(size: 17, weight: .semibold)).foregroundStyle(runtime.theme.textPrimary)
         }
         .accessibilityElement(children: .combine)
@@ -2637,7 +2653,7 @@ struct CmsRecordFormSheet: View {
             switch entry {
             case .summary: true
             case .input(let name): input(name)?.type == "list"
-            case .row, .message, .link, .layout: false
+            case .row, .message, .link, .layout, .setting: false
             }
         }
         guard at > 0 else { return isSum(entries[at]) ? 11 : 9 }
@@ -2891,7 +2907,7 @@ struct CmsRecordFormSheet: View {
         case .link(let link): return link.look == "field" ? .line : .other
         // Two of them side by side, as a first and a last day.
         case .row(let names): return names.allSatisfy { input($0)?.look == "underline" } ? .line : .other
-        case .summary, .message, .layout: return .other
+        case .summary, .message, .layout, .setting: return .other
         }
     }
 
@@ -3003,7 +3019,18 @@ struct CmsRecordFormSheet: View {
             return message(kind) != nil
         case .layout(let node):
             return CmsPrimitiveTree.hasSomething(in: node, row: values.row)
+        case .setting:
+            return readOnly == nil
         }
+    }
+
+    /// One of the phone's own settings among the fields, kept as it is chosen. The card or the panel it stands on is the form's.
+    private func settingOnForm(_ setting: [String: CmsJSON]) -> some View {
+        var props = setting
+        if let item = setting.string("itemId") { props["itemId"] = .string(values.fill(item)) }
+        return CmsDeviceSettingBlockView(block: CmsBlock(id: "form.setting", type: "deviceSetting", props: props))
+            .environmentObject(runtime)
+            .environment(\.cmsSettingOnCard, true)
     }
 
     /// A layout of the site's own among the fields, drawn from what the form holds now. The fields are what is pressed.
@@ -3040,7 +3067,7 @@ struct CmsRecordFormSheet: View {
             switch item {
             case .input(let n): return [n]
             case .row(let row): return row
-            case .summary, .message, .link, .layout: return []
+            case .summary, .message, .link, .layout, .setting: return []
             }
         }
         var bits: [String] = []
@@ -3291,6 +3318,8 @@ struct CmsRecordFormSheet: View {
             linkRow(link)
         case .layout(let node):
             layoutOnForm(node)
+        case .setting(let setting):
+            settingOnForm(setting)
         }
     }
 
@@ -3330,7 +3359,7 @@ struct CmsRecordFormSheet: View {
             guard let form = CmsRowFormSpec(link.open?.form) else { return true }
             return loaded && runtime.mutationDefs[form.mutationSlug]?.action?.enabled == true
         }
-        return loaded && !dirty && !reviewing && updates?.review == nil && runtime.mutationDefs[slug]?.action?.enabled == true
+        return loaded && !dirty && !reviewing && !asItCame && updates?.review == nil && runtime.mutationDefs[slug]?.action?.enabled == true
     }
 
     private func follow(_ link: CmsFormDef.Link) {
@@ -3517,7 +3546,7 @@ struct CmsRecordFormSheet: View {
                 case .row(let names):
                     let there = names.filter(asked.contains)
                     return there.isEmpty ? nil : .row(there)
-                case .summary, .message, .link, .layout: return item
+                case .summary, .message, .link, .layout, .setting: return item
                 }
             }
             return kept.items.isEmpty ? nil : (offset, kept)
@@ -3992,7 +4021,7 @@ struct CmsRecordFormSheet: View {
     // MARK: Sections
 
     private func choicePage(_ section: CmsFormDef.Section) -> CmsChoicePage? {
-        guard !hasSteps, loaded, section.choicePage != nil else { return nil }
+        guard !hasSteps, loaded, !asItCame, section.choicePage != nil else { return nil }
         return CmsChoicePage(section, inputs: inputs, record: recordValues, mutations: runtime.mutationDefs)
     }
 
@@ -4140,6 +4169,8 @@ struct CmsRecordFormSheet: View {
             linkRow(link)
         case .layout(let node):
             layoutOnForm(node)
+        case .setting(let setting):
+            settingOnForm(setting)
         }
     }
 
@@ -4764,11 +4795,12 @@ struct CmsRecordFormSheet: View {
             .padding(.vertical, 2)
         case .number, .text:
             let control = CmsActionForm.control(for: input)
-            if control == .number, !reviewing, input.look == "stepper", input.type == "integer" {
+            let onlyRead = reviewing || asItCame
+            if control == .number, !onlyRead, input.look == "stepper", input.type == "integer" {
                 let bounds = CmsActionForm.stepperBounds(input, inputs: inputs, values: showValues)
                 CmsStepperField(theme: theme, label: label, text: textBinding(input.name),
                                 least: bounds.least, most: bounds.most, disabled: loading)
-            } else if control == .number, !reviewing,
+            } else if control == .number, !onlyRead,
                input.look == "inlineValue" || input.look == "plain" || input.suggestionStyle == "buttons" {
                 let now = CmsActionForm.matchingCase(input, showValues)
                 CmsInlineNumber(theme: theme, input: input,
@@ -4813,7 +4845,7 @@ struct CmsRecordFormSheet: View {
                 )
             } else if onCards || input.look == "underline" {
                 let hint = input.look == "underline" && control == .number ? input.detail : nil
-                let format = reviewing && control == .number ? input.reviewFormat : nil
+                let format = onlyRead && control == .number ? input.reviewFormat : nil
                 CmsLabeledTextField(
                     theme: theme,
                     label: label,
@@ -5015,7 +5047,7 @@ struct CmsRecordFormSheet: View {
         .background(theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .cmsInspectorID("Cms.recordForm.multiline")
         #if os(iOS)
-        if readOnly == nil, locked == nil, let spec = input.attachments, runtime.mutationDefs[spec.add]?.action?.enabled == true {
+        if readOnly == nil, locked == nil, !asItCame, let spec = input.attachments, runtime.mutationDefs[spec.add]?.action?.enabled == true {
             CmsAttachmentField(spec: spec, runtime: runtime, params: attachmentParams(spec), waiting: $waitingFiles,
                                preview: $previewAttachment) { editor }
         } else { editor }
@@ -6728,7 +6760,9 @@ struct CmsDropdownChoice: View {
         let chain = (query.image ?? input.image)?.objectValue?["chain"]
         let hasChain = !(chain?.arrayValue ?? []).isEmpty
         guard (imageColumn?.isEmpty == false) || hasChain else { return nil }
-        return CmsColumnPresentation(key: imageColumn ?? "", json: ["image": .object(["chain": chain ?? .array([])])])
+        var image = ["chain": chain ?? .array([])]
+        image["fit"] = (query.image ?? input.image)?.objectValue?["fit"]
+        return CmsColumnPresentation(key: imageColumn ?? "", json: ["image": .object(image)])
     }
     static let triggerTileSize: CGFloat = 34
 
@@ -7279,7 +7313,7 @@ struct CmsDropdownChoice: View {
                 let candidates = picture.pictureCandidates(option.row)
                 if !candidates.isEmpty,
                    let image = await cache.resolve(candidates, size: CmsCalendarDecorations.imageRequestSize(Double(Self.triggerTileSize))) {
-                    next[option.value] = Self.tile(image)
+                    next[option.value] = Self.tile(image, whole: picture.image?.fit == "contain")
                     continue
                 }
             }
@@ -7331,8 +7365,9 @@ struct CmsDropdownChoice: View {
         #endif
     }
 
-    /// A picture drawn into a rounded tile, in its own colours, for a menu's icon slot.
-    static func tile(_ image: CmsPlatformImage) -> CmsPlatformImage {
+    /// A picture drawn into a rounded tile, in its own colours, for a menu's icon slot. It fills the tile; `whole` (`image.fit: "contain"`), all of it is
+    /// there with a margin round it, as a company's logo stands on its own white square.
+    static func tile(_ image: CmsPlatformImage, whole: Bool = false) -> CmsPlatformImage {
         #if canImport(UIKit)
         let size = CGSize(width: triggerTileSize, height: triggerTileSize)
         return UIGraphicsImageRenderer(size: size).image { _ in
@@ -7340,8 +7375,8 @@ struct CmsDropdownChoice: View {
             UIBezierPath(roundedRect: rect, cornerRadius: 8).addClip()
             UIColor.white.setFill() // theme-exempt: a logo's own backdrop, as WAC's job tiles
             UIRectFill(rect)
-            let s = image.size
-            let scale = max(size.width / max(s.width, 1), size.height / max(s.height, 1))
+            let s = image.size, room = size.width * (whole ? 20.0 / 26 : 1)
+            let across = room / max(s.width, 1), down = room / max(s.height, 1), scale = whole ? min(across, down) : max(across, down)
             let drawn = CGSize(width: s.width * scale, height: s.height * scale)
             image.draw(in: CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2,
                                   width: drawn.width, height: drawn.height))

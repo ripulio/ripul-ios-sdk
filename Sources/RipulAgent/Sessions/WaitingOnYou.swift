@@ -1035,7 +1035,7 @@ struct WaitingOnYouScreen: View {
                     } label: {
                         HStack {
                             Text("OK")
-                            if sending != nil { ProgressView() }
+                            if sending != nil { ProgressView().ripulEvenIcon() }
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -1101,6 +1101,7 @@ struct WaitingOnYouScreen: View {
                 Group {
                     if item.isPassword {
                         SecureField("Enter password or secret", text: text)
+                            .ripulPrivateInput()
                     } else {
                         TextField(placeholder, text: text, axis: .vertical)
                             .lineLimit(1...6)
@@ -1268,7 +1269,14 @@ struct WaitingOnYouScreen: View {
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         phases[item.id] = .sending(shown)
         Task { @MainActor in
-            let result = await bridge.answerPendingQuestion(item, value: value)
+            var sent = value
+            if item.isPassword, item.options?.contains(where: { $0.value == value || $0.label == value }) != true {
+                do { sent = try await SecretSealing.sealed(value, for: .init(chatId: item.chatId, questionId: item.questionId, machineId: item.machineId)) } catch {
+                    phases[item.id] = .failed(error.localizedDescription)
+                    return
+                }
+            }
+            let result = await bridge.answerPendingQuestion(item, value: sent)
             if result.ok {
                 phases[item.id] = .sent(shown)
                 drafts[item.id] = nil

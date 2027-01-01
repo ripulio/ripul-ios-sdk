@@ -350,7 +350,8 @@ public struct CmsActionAfter: Codable, Equatable {
     public var missingStartMessage: String?
     public var missingEndMessage: String?
     /// What becomes of this moment as the one before it is moved. Unset, it moves as far, so the length between them stays, as in
-    /// Apple's Calendar. `needed`: it stays where it is, as in a time sheet, unless the other goes to another day or on past it.
+    /// Apple's Calendar. `needed`: it stays where it is, as in a time sheet, unless the other goes on past it, or to another day by six hours or
+    /// more (less is the same one with its start put right, across midnight), or so early that what was a day long at most would be longer.
     public var carry: String?
 
     /// This moment, once the one it comes after has been moved.
@@ -359,8 +360,11 @@ public struct CmsActionAfter: Codable, Equatable {
         guard carry == "needed" else { return along }
         // One that wasn't after the other has no length to keep: it is wrong already, and moving it would hide that.
         guard own.timeIntervalSince(previous) >= 60 else { return own }
-        guard calendar.isDate(next, inSameDayAs: previous) else { return along }
-        return calendar.compare(next, to: own, toGranularity: .minute) == .orderedAscending ? own : along
+        let day = 86_400.0
+        let isAnother = !calendar.isDate(next, inSameDayAs: previous) && abs(next.timeIntervalSince(previous)) >= day / 4
+        let isTooLong = own.timeIntervalSince(next) > day && own.timeIntervalSince(previous) <= day
+        let isPast = calendar.compare(next, to: own, toGranularity: .minute) != .orderedAscending
+        return isPast || isAnother || isTooLong ? along : own
     }
 
     public init(input: String, message: String? = nil, checkOnPick: Bool? = nil,

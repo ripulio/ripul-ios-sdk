@@ -319,6 +319,7 @@ public struct ConnectionDiagnosisSheet: View {
                         .buttonStyle(.bordered)
                     }
                 }
+                .ripulEvenButtons()
                 Button { onClose() } label: {
                     Text("Close").frame(maxWidth: .infinity)
                 }

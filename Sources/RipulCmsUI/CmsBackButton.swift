@@ -67,9 +67,6 @@ struct CmsBackButtonSetting: View {
                 ], selection: Binding(get: { CmsMasthead.BackStyle.of(site, viewer: stored).rawValue }, set: { stored = $0 }))
                 .cmsInspectorID("Cms.deviceSetting.backButtonStyle")
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .cmsSettingCard(theme)
         }
     }

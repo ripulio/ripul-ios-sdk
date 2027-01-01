@@ -181,6 +181,7 @@ struct CmsReportLibraryBlockView: View {
                         .buttonStyle(.bordered)
                 }
             }
+            .ripulEvenButtons()
             .controlSize(.small)
             .tint(runtime.theme.primary)
             .padding(.top, 4)

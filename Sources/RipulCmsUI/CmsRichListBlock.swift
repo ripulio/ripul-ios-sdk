@@ -2231,6 +2231,7 @@ private struct CmsRichListBody: View, Equatable {
                     HStack(spacing: compact ? 5 : 6) {
                         Image(systemName: act.icon)
                             .font(iconFont)
+                            .ripulEvenLoneIcon(labelFont)
                         if !iconOnly {
                             Text(resolvedLabel)
                                 .font(labelFont)

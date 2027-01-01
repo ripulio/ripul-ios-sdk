@@ -920,8 +920,9 @@ final class CmsTabBarFeatureRunner: ObservableObject {
 
     func perform(_ action: CmsCardAction, row: [String: CmsJSON]?, runtime: CmsRuntime, openURL: (URL) -> Void, skipConfirm: Bool = false) {
         switch action {
-        case .openPage(let page, let params, let other):
+        case .openPage(let page, let params, let other, let choices):
             runtime.choose(other, from: nil, row: row, params: params)
+            runtime.pick(choices, on: page, row: row)
             runtime.navigate(toPage: page)
         case .openTab(let page):
             runtime.navigate(toPage: page)

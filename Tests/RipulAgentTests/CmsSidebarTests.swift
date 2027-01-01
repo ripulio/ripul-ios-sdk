@@ -365,6 +365,47 @@ final class CmsSidebarTests: XCTestCase {
         runtime.pick("between", in: periods)
         XCTAssertEqual(CmsChoiceList.period(of: runtime.parameters["range"]), "thisWeek", "a range needs its dates")
         XCTAssertEqual(runtime.listChoices["shops"]?.selection, ["3"], "a period isn't a value")
+
+        runtime.pick("2027-01-04..2027-01-10", in: periods)
+        XCTAssertEqual(CmsChoiceList.period(of: runtime.parameters["range"]), "between")
+        let week = runtime.parameters["range"]
+        XCTAssertEqual(week?.objectValue?.string("start"), "2027-01-04")
+        XCTAssertEqual(week?.objectValue?.string("end"), "2027-01-10")
+        runtime.pick("2027-01-11..2027-01-17", in: try list(#"{"parameterId":"range","options":[{"label":"Week","predicate":{"operator":"thisWeek"}}]}"#))
+        XCTAssertEqual(runtime.parameters["range"], week, "a list with no days of its own")
+        for nothing in ["..", "2027-01-04..", "2027-01-10..2027-01-04", "2027-13-04..2027-13-10", "4 Jan..10 Jan"] { XCTAssertNil(CmsChoiceList.days(nothing), nothing) }
+    }
+
+    /// A card says what to pick in the lists of the page it opens, with values of its own row. A list that remembers keeps what somebody left it with.
+    @MainActor
+    func testACardPicksInTheListsOfThePageItOpens() throws {
+        var config = CmsClientConfig(getToken: { nil })
+        config.keepsNothing = true
+        let runtime = CmsRuntime(cmsId: "c", client: CmsClient(config: config))
+        let page = try JSONDecoder().decode(CmsPage.self, from: Data(#"""
+        {"id":"p1","slug":"shifts","title":"Shifts","bodyType":"blocks","blocks":{"layout":"list","items":[
+          {"id":"b0","slug":"side","type":"container","props":{},"children":{"layout":"list","items":[
+            {"id":"b1","slug":"jobs","type":"listSelector","props":{"optionsSource":"query","querySlug":"my_jobs","valueColumn":"id"}}]}},
+          {"id":"b2","slug":"period","type":"listSelector","props":{"parameterId":"range","options":[{"label":"Custom","predicate":{"operator":"between"}}]}},
+          {"id":"b3","slug":"note","type":"text","props":{}}]}}
+        """#.utf8))
+        runtime.pagesOnOffer = ["shifts": page]
+        let card = json([String: CmsJSON].self, #"{"open":{"page":"shifts","choose":{"jobs":"{id}","period":"{from}..{to}","note":"{id}","gone":"{id}"}}}"#)
+        guard case .openPage("shifts", params: [:], query: nil, choose: let choices)? = CmsCardAction(.object(card)) else { return XCTFail("no page to open") }
+
+        runtime.pick(choices, on: "shifts", row: ["from": .string("2027-01-04")])
+        XCTAssertNil(runtime.listChoices["jobs"], "a row with no id picks nothing")
+        XCTAssertNil(runtime.parameters["range"])
+        runtime.pick(choices, on: "elsewhere", row: ["id": .number(3)])
+        XCTAssertNil(runtime.listChoices["jobs"])
+
+        runtime.pick(choices, on: "shifts", row: ["id": .number(3), "from": .string("2027-01-04"), "to": .string("2027-01-10")])
+        XCTAssertEqual(runtime.listChoices["jobs"]?.selection, ["3"])
+        XCTAssertEqual(CmsChoiceList.period(of: runtime.parameters["range"]), "between")
+        XCTAssertEqual(Set(runtime.listChoices.keys), ["jobs"])
+
+        // A swipe and a menu row read it as a card does.
+        XCTAssertEqual(CmsSwipe.action(card), CmsCardAction(.object(card)))
     }
 
     func testOpenSidebarOnACard() {

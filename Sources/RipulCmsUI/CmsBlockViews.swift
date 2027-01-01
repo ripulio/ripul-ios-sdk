@@ -258,6 +258,7 @@ struct CmsSectionBlockView: View {
     @Environment(\.cmsInDrawer) private var inDrawer
     @Environment(\.cmsBlockHidden) private var blockHidden
     @Environment(\.cmsPanelFollowsTopCorners) private var panelFollowsTopCorners
+    @Environment(\.cmsSettingOnCard) private var onCard
     @Environment(\.dynamicTypeSize) private var typeSize
     #if os(iOS)
     @Environment(\.cmsInsideSectionScrollHost) private var insideSectionScrollHost
@@ -387,6 +388,7 @@ struct CmsSectionBlockView: View {
             }
             if !folded, !blockHidden, let children = block.children {
                 CmsBlockContainerView(container: children, defaultGap: isPanel ? 0 : 16)
+                    .environment(\.cmsSettingOnCard, onCard || isPanel || CmsPortalTheme.isPaper(block.presentationFrame?.background))
             }
             if !folded, !blockHidden, let footer {
                 Text(footer)

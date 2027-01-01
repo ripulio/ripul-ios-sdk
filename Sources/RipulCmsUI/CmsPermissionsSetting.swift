@@ -23,6 +23,26 @@ enum CmsPermissionChannel: String, CaseIterable {
     }
 }
 
+/// One of them as the site shows it. With words of the site's own it is a switch (`permissionChannels` as a list).
+struct CmsPermissionRow: Equatable, Identifiable {
+    let channel: CmsPermissionChannel
+    var label: String?
+    var description: String?
+    var icon: String?
+    var id: CmsPermissionChannel { channel }
+
+    static func read(_ json: CmsJSON?) -> [Self] {
+        guard let list = json?.arrayValue else { return CmsPermissionChannel.list(json?.stringValue).map { .init(channel: $0) } }
+        var seen = Set<CmsPermissionChannel>()
+        let rows = list.compactMap { entry -> Self? in
+            guard let o = entry.objectValue, let channel = o.string("channel").flatMap(CmsPermissionChannel.init(rawValue:)), seen.insert(channel).inserted else { return nil }
+            func words(_ key: String) -> String? { o.string(key).flatMap { $0.isEmpty ? nil : $0 } }
+            return .init(channel: channel, label: words("label"), description: words("description"), icon: words("icon"))
+        }
+        return rows.isEmpty ? read(nil) : rows
+    }
+}
+
 #if os(iOS)
 import AVFoundation
 import CoreLocation
@@ -32,7 +52,8 @@ import UserNotifications
 /// Each one with how it stands, and the way to change it: what nobody has been asked is asked here, and the rest is
 /// changed in Settings, as iOS wants it. One the app isn't built for is left out.
 struct CmsPermissionsSetting: View {
-    let channels: [CmsPermissionChannel]
+    let rows: [CmsPermissionRow]
+    let heading: String?
     let label: String?
     let description: String?
     let theme: CmsPortalTheme
@@ -43,35 +64,54 @@ struct CmsPermissionsSetting: View {
 
     enum Standing: String { case on = "On", off = "Off", inUse = "While using", notAsked = "Not set" }
 
-    private var shown: [CmsPermissionChannel] {
-        channels.filter { $0.reason.map { Bundle.main.object(forInfoDictionaryKey: $0) != nil } ?? true }
+    private var shown: [CmsPermissionRow] {
+        rows.filter { $0.channel.reason.map { Bundle.main.object(forInfoDictionaryKey: $0) != nil } ?? true }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let worded = rows.contains { $0.label != nil }
+        VStack(alignment: .leading, spacing: worded ? 10 : 0) {
+            if let heading, !heading.isEmpty { CmsSettingHeading(text: heading, theme: theme) }
             if let label, !label.isEmpty {
                 Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).padding(.bottom, 4)
             }
-            ForEach(shown, id: \.self) { channel in
-                Button { change(channel) } label: { row(channel) }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(standing[channel] == .notAsked ? "Asks for it" : "Opens Settings")
-                    .cmsInspectorID("Cms.deviceSetting.permissions." + channel.rawValue)
-                if channel != shown.last { Divider() }
+            ForEach(shown) { row in
+                Button { change(row.channel) } label: {
+                    if let name = row.label { switched(row, name) } else { self.row(row.channel) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(row.label == nil ? "" : isOn(row.channel) ? "On" : "Off")
+                .accessibilityHint(standing[row.channel] == .notAsked ? "Asks for it" : "Opens Settings")
+                .cmsInspectorID("Cms.deviceSetting.permissions." + row.channel.rawValue)
+                if !worded, row != shown.last { Divider() }
             }
-            if let description, !description.isEmpty {
-                Text(description).font(theme.words(.footnote)).foregroundStyle(theme.textSecondary).padding(.top, 8)
-            }
+            if let description, !description.isEmpty { CmsSettingNote(description, theme: theme).padding(.top, worded ? 0 : 8) }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cmsSettingCard(theme)
+        .cmsSettingCard(theme, isSites: worded)
         .task { await look() }
         .onReceive(CmsNotifications.changed) { Task { await look() } }
         // Asked, or back from Settings: neither tells the app.
         .onChange(of: scenePhase) { phase in if phase == .active { Task { await look() } } }
         .cmsInspectorID("Cms.deviceSetting.permissions")
+    }
+
+    private func isOn(_ channel: CmsPermissionChannel) -> Bool { [.on, .inUse].contains(standing[channel]) }
+
+    /// In the site's own words. The switch shows what the phone allows and never moves by itself: the phone asks, or its Settings open.
+    private func switched(_ row: CmsPermissionRow, _ name: String) -> some View {
+        HStack(spacing: 12) {
+            if let icon = row.icon { CmsSettingSymbol(name: icon, theme: theme) }
+            VStack(alignment: .leading, spacing: 2) {
+                CmsSettingName(text: name, theme: theme, isSites: true)
+                if let description = row.description { CmsSettingNote(description, theme: theme) }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(name, isOn: .constant(isOn(row.channel))).labelsHidden().tint(theme.accent)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     private func row(_ channel: CmsPermissionChannel) -> some View {
@@ -89,7 +129,7 @@ struct CmsPermissionsSetting: View {
 
     private func look() async {
         var now: [CmsPermissionChannel: Standing] = [:]
-        for channel in shown {
+        for channel in shown.map(\.channel) {
             switch channel {
             case .notifications:
                 let status = await CmsNotifications.allowed()

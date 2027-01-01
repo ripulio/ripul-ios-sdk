@@ -1554,6 +1554,29 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(CmsRecordFormSheet.words("At {address}", from: read([])), "")
     }
 
+    /// One of the phone's own settings among the fields, such as a photo kept on this phone: none of the form's answers, and written as it was read.
+    func testASettingStandsAmongAFormsFields() throws {
+        let form = try XCTUnwrap(json(CmsActionConfigDef.self, #"""
+        { "form": { "sections": [ { "items": [ "icon", { "setting": { "setting": "localImage", "itemId": "{id}", "label": "Your own photo" } },
+                                               { "setting": { "label": "Which one isn't said" } }, { "setting": "localImage" } ] } ] } }
+        """#).form)
+        XCTAssertEqual(form.sections[0].items, [.input("icon"), .setting(["setting": .string("localImage"), "itemId": .string("{id}"), "label": .string("Your own photo")])])
+        XCTAssertEqual(form.namesUsed, ["icon"])
+        XCTAssertEqual(CmsFormSteps.inputNames(CmsFormStep(sections: form.sections)), ["icon"])
+        XCTAssertEqual(json(CmsActionConfigDef.self, String(decoding: try JSONEncoder().encode(["form": form]), as: UTF8.self)).form, form)
+    }
+
+    /// `image.fit` of a choice's pictures: whole with a margin round it, or filling its tile.
+    func testAChoicesPictureSaysHowItStandsInItsTile() {
+        let read = { (image: String) in
+            CmsDropdownChoice.picture(input: self.json(CmsActionInputDef.self, #"{"name":"pick","type":"string"}"#),
+                                      query: self.json(CmsActionOptionsQuery.self, #"{"querySlug":"jobs","valueColumn":"id","image":"# + image + "}"))?.image
+        }
+        XCTAssertEqual(read(#"{"chain":[{"source":"logos","column":"brand"}],"fit":"contain"}"#)?.fit, "contain")
+        XCTAssertEqual(read(#"{"chain":[{"source":"logos","column":"brand"}],"fit":"contain"}"#)?.chain.count, 1)
+        XCTAssertNil(read(#"{"chain":[{"source":"logos","column":"brand"}]}"#)?.fit)
+    }
+
     /// A layout on a form is drawn from what the form holds now, as a card's is from its row: what is chosen, its label and its own columns,
     /// and what was worked out. One whose `when` doesn't hold is nothing.
     func testALayoutOnAFormShowsWhatIsChosen() throws {
@@ -1764,6 +1787,13 @@ final class CmsRecordFormTests: XCTestCase {
         XCTAssertEqual(try end("needed", at(24, 9)), at(24, 17), "to another day: the whole of it moves")
         let needed = try JSONDecoder().decode(CmsActionAfter.self, from: Data(#"{"input":"start","carry":"needed"}"#.utf8))
         XCTAssertEqual(needed.moved(at(26, 9), from: at(26, 9), to: at(26, 10), calendar: calendar), at(26, 9), "with no length to keep, it is left to be put right")
+        // A night: its start put right across midnight is the same night. Six hours or more, it is another one.
+        func night(_ start: Date) -> Date { needed.moved(at(27, 6), from: at(26, 22), to: start, calendar: calendar) }
+        XCTAssertEqual([at(27, 0, 30), at(27, 3, 59), at(27, 4), at(25, 22)].map(night), [at(27, 6), at(27, 6), at(27, 12), at(26, 6)])
+        XCTAssertEqual(needed.moved(at(27, 6), from: at(27, 0, 30), to: at(26, 22), calendar: calendar), at(27, 6))
+        // Of a day at most, it gets no longer than one.
+        func long(_ start: Date, _ own: Date) -> Date { needed.moved(own, from: at(26, 20), to: start, calendar: calendar) }
+        XCTAssertEqual([long(at(26, 19, 30), at(27, 19, 30)), long(at(26, 19), at(27, 19, 30)), long(at(26, 19), at(27, 21))], [at(27, 19, 30), at(27, 18, 30), at(27, 21)])
 
         // A wheel stops at hours on its way. What it leaves is worked out from where both stood as it opened.
         for along in [[18], [14, 18], [10, 11, 12, 13, 14, 15, 16, 17, 18], [23, 18], [17, 18]] {

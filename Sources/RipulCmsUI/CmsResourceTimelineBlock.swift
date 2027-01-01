@@ -102,9 +102,9 @@ struct CmsResourceTimelineBlockView: View {
                 Picker("", selection: $scale) { Text("Week").tag("week"); Text("Month").tag("month") }
                     .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 180)
                 Spacer()
-                Button { viewDate = cal.date(byAdding: scale == "week" ? .day : .month, value: scale == "week" ? -7 : -1, to: ref) } label: { Image(systemName: "chevron.left") }
+                Button { viewDate = cal.date(byAdding: scale == "week" ? .day : .month, value: scale == "week" ? -7 : -1, to: ref) } label: { Image(systemName: "chevron.left").ripulEvenLoneIcon() }
                 Button("Today") { viewDate = Date() }
-                Button { viewDate = cal.date(byAdding: scale == "week" ? .day : .month, value: scale == "week" ? 7 : 1, to: ref) } label: { Image(systemName: "chevron.right") }
+                Button { viewDate = cal.date(byAdding: scale == "week" ? .day : .month, value: scale == "week" ? 7 : 1, to: ref) } label: { Image(systemName: "chevron.right").ripulEvenLoneIcon() }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)

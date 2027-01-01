@@ -982,6 +982,7 @@ public struct GlassSessionsList: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "text.magnifyingglass")
                                         .font(.ripulIcon(.caption2))
+                                        .ripulEvenIcon()
                                     Text("In messages")
                                         .font(.ripul(.caption))
                                 }
@@ -1003,6 +1004,7 @@ public struct GlassSessionsList: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: remoteSearch.includesArchived ? "archivebox.fill" : "archivebox")
                                         .font(.ripulIcon(.caption2))
+                                        .ripulEvenIcon()
                                     Text("Archived")
                                         .font(.ripul(.caption))
                                 }
@@ -2789,6 +2791,7 @@ public struct GlassSessionsList: View {
                         Image(systemName: "folder")
                             .font(iconFont)
                             .uiKitIdentifier("GlassSessionsList.batch.moveIcon")
+                            .ripulEvenIcon()
                         Text(showCounts ? "Move To (\(count))" : "Move To")
                             .font(labelFont)
                             .lineLimit(1)
@@ -2817,6 +2820,7 @@ public struct GlassSessionsList: View {
                         Image(systemName: "tag")
                             .font(iconFont)
                             .uiKitIdentifier("GlassSessionsList.batch.tagIcon")
+                            .ripulEvenLoneIcon(labelFont)
                         if !tagIconOnly {
                             Text(showCounts ? "Tag (\(count))" : "Tag")
                                 .font(labelFont)
@@ -2842,6 +2846,7 @@ public struct GlassSessionsList: View {
                     Image(systemName: "archivebox.fill")
                         .font(iconFont)
                         .uiKitIdentifier("GlassSessionsList.batch.archiveIcon")
+                        .ripulEvenIcon()
                     Text(showCounts ? "Archive (\(count))" : "Archive")
                         .font(labelFont)
                         .lineLimit(1)
@@ -2864,6 +2869,7 @@ public struct GlassSessionsList: View {
                     Image(systemName: "trash")
                         .font(iconFont)
                         .uiKitIdentifier("GlassSessionsList.batch.deleteIcon")
+                        .ripulEvenIcon()
                     Text(showCounts ? "Delete (\(count))" : "Delete")
                         .font(labelFont)
                         .lineLimit(1)

@@ -70,6 +70,17 @@ final class CmsReviewFollowUpTests: XCTestCase {
         XCTAssertTrue(CmsRecordFormRequest(spec: try spec(nil), row: [:]).spec.variants.isEmpty)
     }
 
+    /// `editable: false`: its records are only read on the way. One that says nothing of it can be put right.
+    func testOnlyOneThatSaysSoIsOnlyRead() throws {
+        func review(_ more: [String: Any] = [:]) throws -> CmsRowFormSpec.Review {
+            let raw: [String: Any] = ["heading": "Waiting", "confirmation": "Sure?", "confirmLabel": "Leave it"].merging(more) { $1 }
+            return try XCTUnwrap(CmsRowFormSpec.Review(try JSONDecoder().decode(CmsJSON.self, from: JSONSerialization.data(withJSONObject: raw))))
+        }
+        XCTAssertTrue(try review().editable)
+        XCTAssertTrue(try review(["editable": true]).editable)
+        XCTAssertFalse(try review(["editable": false]).editable)
+    }
+
     /// A choice a review holds fixed is a heading, not a capsule with nothing to press. One of another look keeps it.
     func testAFixedChoiceStandsAsAHeading() throws {
         let trigger = try XCTUnwrap(CmsReviewTrigger(["sourceQuerySlug": .string("running"), "pendingReview": .object([

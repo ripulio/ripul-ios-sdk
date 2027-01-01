@@ -191,10 +191,17 @@ final class CmsTerminalSessionState: ObservableObject {
         }
     }
 
-    func sendInput(_ text: String, bridge: AgentBridge?) async {
+    func sendInput(_ typed: String, isSecret: Bool = false, bridge: AgentBridge?) async {
         guard let bridge, let sid = sessionId, let machineId = sessionMachineId, running else { return }
         submitting = true
         defer { submitting = false }
+        var text = typed
+        if isSecret, let seal = SecretSealing.seal {
+            do { text = try await seal(typed, .init(chatId: "", machineId: machineId)) } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
 
         let result = await bridge.executeRemoteAction(
             machineId: machineId,
@@ -596,11 +603,13 @@ struct CmsTerminalView: View {
                 Image(systemName: "lock.fill")
                     .font(.ripulIcon(.caption))
                     .foregroundStyle(.ripul(.warning))
-                Text("Password prompt — sent straight to \(state.displayMachineName)’s terminal, never saved or sent to chat.")
+                Text("Password for \(state.displayMachineName)’s terminal. It isn’t saved or shown in the chat.")
                     .font(.ripul(.caption, weight: .medium))
                     .foregroundStyle(.ripul(.text))
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            SecretSealingNote(.init(chatId: "", machineId: state.sessionMachineId))
 
             HStack(spacing: 8) {
                 SecureField("Mac password", text: $secretText)
@@ -619,6 +628,7 @@ struct CmsTerminalView: View {
                     )
                     .onSubmit { submitSecret() }
                     .accessibilityIdentifier("NativeMarkdown.cmsBlock.terminal.passwordInput")
+                    .ripulPrivateInput()
 
                 Button("Send") {
                     submitSecret()
@@ -727,7 +737,7 @@ struct CmsTerminalView: View {
     private func submitSecret() {
         let payload = secretText
         secretText = ""
-        Task { await state.sendInput(payload, bridge: bridge) }
+        Task { await state.sendInput(payload, isSecret: true, bridge: bridge) }
     }
 
     private func submitStdin() {

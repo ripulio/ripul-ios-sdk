@@ -105,7 +105,7 @@ public struct GlassBatchBar: View {
             ForEach(actions) { action in
                 Button(action: action.perform) {
                     HStack(spacing: 6) {
-                        Image(systemName: action.systemImage)
+                        Image(systemName: action.systemImage).ripulEvenIcon()
                         Text(action.title).fontWeight(.medium)
                     }
                     .padding(.horizontal, 16)

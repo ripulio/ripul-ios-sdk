@@ -197,12 +197,13 @@ struct ChatPinsPanel: View {
                     HStack(spacing: 3) {
                         Image(systemName: "plus")
                             .font(.ripulIcon(size: 10, weight: .bold))
+                            .ripulEvenIcon()
                         Text("Add")
                             .font(.ripul(.caption, weight: .semibold))
                     }
                     .foregroundStyle(.ripul(.accent))
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .frame(minHeight: 28) // as tall as the round close button beside it
                     .background(Color.ripul(.accent).opacity(0.14), in: Capsule())
                     .frame(minHeight: 32)
                     .contentShape(Rectangle())

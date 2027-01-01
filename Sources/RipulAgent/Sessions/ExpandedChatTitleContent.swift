@@ -169,6 +169,7 @@ public struct ExpandedChatTitleContent: View {
             HStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.ripulIcon(size: 10, weight: .semibold))
+                    .ripulEvenIcon()
                 Text(label)
                     .font(.ripul(.caption2, weight: .medium))
             }

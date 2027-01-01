@@ -142,11 +142,12 @@ struct CmsRotaBuilderBlockView: View {
                     Label("Publish into the employee app", systemImage: "iphone")
                 }
             } label: {
-                Image(systemName: "ellipsis").frame(width: 36, height: 34)
+                Image(systemName: "ellipsis").frame(width: 36).ripulEvenLoneIcon()
             }
             .buttonStyle(.bordered)
             .accessibilityLabel("More")
         }
+        .ripulEvenButtons()
         .disabled(busy || m.account.isEmpty)
     }
 

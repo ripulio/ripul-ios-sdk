@@ -450,6 +450,8 @@ final class KeyboardAttachedOverlayController: UIViewController {
     private var onKeyboardStateChange: ((CGFloat, Bool) -> Void)?
     private var lastReportedKeyboardOverlap: CGFloat = 0
     private var lastReportedKeyboardWebContent = false
+    private var latestKeyboardOverlap: CGFloat = 0
+    private var keyboardReportScheduled = false
 
     private var isChromeFollowActive: Bool {
         screenIsShown
@@ -896,18 +898,30 @@ final class KeyboardAttachedOverlayController: UIViewController {
         )
     }
 
+    /// Told where the keyboard ends up, not each step on the way. Every time iOS sets a page's keyboard up it announces it
+    /// without its bar and, in the same turn, with it. Told of both, the Browser redrew and rebuilt the menu open over the
+    /// keyboard, for which iOS set the keyboard up again: twelve times a second, and no tap on the menu landed (1 January 2027).
     private func reportKeyboardState(overlap: CGFloat) {
-        guard let onKeyboardStateChange else { return }
         // Keep hidden tabs quiet when another tab raises the keyboard (smoothness rule 3).
-        guard screenIsShown else { return }
-        let roundedOverlap = overlap.rounded()
-        let isWeb = roundedOverlap > 0 && KeyboardObserver.webViewHasFocus()
-        guard abs(roundedOverlap - lastReportedKeyboardOverlap) > 0.5 || isWeb != lastReportedKeyboardWebContent else { return }
-        lastReportedKeyboardOverlap = roundedOverlap
-        lastReportedKeyboardWebContent = isWeb
-        DispatchQueue.main.async {
-            onKeyboardStateChange(roundedOverlap, isWeb)
+        guard onKeyboardStateChange != nil, screenIsShown else { return }
+        latestKeyboardOverlap = overlap.rounded()
+        guard !keyboardReportScheduled, newKeyboardState() != nil else { return }
+        keyboardReportScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            keyboardReportScheduled = false
+            guard screenIsShown, let (overlap, isWeb) = newKeyboardState() else { return }
+            lastReportedKeyboardOverlap = overlap
+            lastReportedKeyboardWebContent = isWeb
+            onKeyboardStateChange?(overlap, isWeb)
         }
+    }
+
+    /// The keyboard as it is now, when that isn't what was last told.
+    private func newKeyboardState() -> (CGFloat, Bool)? {
+        let isWeb = latestKeyboardOverlap > 0 && KeyboardObserver.webViewHasFocus()
+        guard abs(latestKeyboardOverlap - lastReportedKeyboardOverlap) > 0.5 || isWeb != lastReportedKeyboardWebContent else { return nil }
+        return (latestKeyboardOverlap, isWeb)
     }
 
     /// `fold` and `navigationFrame` are the values being published, when called from
@@ -1037,15 +1051,15 @@ private final class KeyboardOverlayPassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0, isUserInteractionEnabled, let contentView else { return nil }
         let localPoint = convert(point, to: contentView)
+        let marked = overflowHitRegions.allObjects.compactMap { $0 as? KeyboardOverlayHitRegionView }
+        // Over a page whose own boxes may lie beside what is shown here, the rest of the row is the page's.
+        if marked.contains(where: { $0.isAllThereIs && $0.window === window }), !marked.contains(where: { $0.takes(point, in: self) }) { return nil }
         // The reserved space above the input contains only the jump button.
         // A transparent UIHostingView still claims taps, so admit them there
         // only over the visible button's actual bounds.
         if reservesTopScrollButtonStrip,
            localPoint.y < ComposerContentLayout.scrollButtonHeight,
-           !overflowHitRegions.allObjects.contains(where: {
-               ($0 as? KeyboardOverlayHitRegionView)?.isActive != false
-                   && $0.window === window && $0.bounds.insetBy(dx: -4, dy: -4).contains(convert(point, to: $0))
-           }) {
+           !marked.contains(where: { $0.takes(point, in: self) }) {
             return nil
         }
         // The full-screen layout container must not intercept the chat behind it.
@@ -1054,14 +1068,17 @@ private final class KeyboardOverlayPassthroughView: UIView {
     }
 }
 
-/// Marks the jump button's bounds without publishing per-frame SwiftUI geometry.
+/// Marks a button's bounds (the jump button's) without publishing per-frame SwiftUI geometry.
 struct KeyboardOverlayHitRegion: UIViewRepresentable {
     /// Whether the button can be pressed now. It stays built while hidden, and its
     /// place lets touches through to the chat then.
     var isActive = true
+    /// While one of these is there, only marked places take touches (`ripulOverlayTouchesOnlyHere`).
+    var isAllThereIs = false
     func makeUIView(context: Context) -> UIView {
         let view = KeyboardOverlayHitRegionView()
         view.isActive = isActive
+        view.isAllThereIs = isAllThereIs
         return view
     }
     func updateUIView(_ view: UIView, context: Context) {
@@ -1070,8 +1087,12 @@ struct KeyboardOverlayHitRegion: UIViewRepresentable {
 }
 
 private final class KeyboardOverlayHitRegionView: UIView {
-    var isActive = true
+    var isActive = true, isAllThereIs = false
     private weak var overlay: KeyboardOverlayPassthroughView?
+
+    func takes(_ point: CGPoint, in overlay: UIView) -> Bool {
+        isActive && window === overlay.window && bounds.insetBy(dx: -4, dy: -4).contains(overlay.convert(point, to: self))
+    }
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
@@ -1143,6 +1164,16 @@ struct KeyboardAttachedOverlayModifier: ViewModifier {
 
 @available(iOS 16.0, macOS 14.0, *)
 public extension View {
+    /// For something small in that overlay with a page behind it, such as a pill above the keyboard. While one is there,
+    /// only these take touches: a hosting view takes them over its whole row, and a box of the page's could lie there.
+    @ViewBuilder func ripulOverlayTouchesOnlyHere() -> some View {
+        #if os(iOS)
+        background(KeyboardOverlayHitRegion(isAllThereIs: true))
+        #else
+        self
+        #endif
+    }
+
     /// Mounts bottom companion chrome (Chat Composer, Browser / Remote Tabs address bar)
     /// inside the shared UIKit keyboard-and-tab-bar-coordinated overlay controller.
     func ripulKeyboardAttachedOverlay(

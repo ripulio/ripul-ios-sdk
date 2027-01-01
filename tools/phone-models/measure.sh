@@ -2,7 +2,7 @@
 # measure.sh [device type]…: what each iPhone gives an app, upright and on its side, read from its own simulator, for
 # `RipulPhone.all` (docs/cms-phone-preview.md). With none named, every iPhone from the 12 up, and the Duo closed and open.
 # Then: write.py <what this printed>
-cd "$(dirname "$0")" || exit 1; export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.1.app/Contents/Developer}
+cd "$(dirname "$0")" || exit 1; export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.3.app/Contents/Developer}
 APP=$(mktemp -d)/Model.app; mkdir -p "$APP"; ID=io.ripul.tests.phonemodel
 xcrun -sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios17.0-simulator Model.swift -o "$APP/Model" || exit 1
 cat > "$APP/Info.plist" <<P

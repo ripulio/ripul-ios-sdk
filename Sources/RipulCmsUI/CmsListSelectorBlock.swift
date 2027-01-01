@@ -226,6 +226,13 @@ struct CmsChoiceList: Equatable {
         ])
     }
 
+    /// `2027-01-04..2027-01-10`: a first and a last day. Nil for anything else.
+    static func days(_ text: String) -> (String, String)? {
+        let parts = text.components(separatedBy: "..")
+        guard parts.count == 2, parts.allSatisfy({ $0.count == 10 && CmsDatePredicate.date(fromIso: $0) != nil }), parts[0] <= parts[1] else { return nil }
+        return (parts[0], parts[1])
+    }
+
     /// The period the date parameter holds, for the list's highlight.
     static func period(of parameter: CmsJSON?) -> String? {
         let raw = parameter?.objectValue
@@ -235,15 +242,30 @@ struct CmsChoiceList: Equatable {
 }
 
 extension CmsRuntime {
-    /// Picks an option in a choice list as a tap on it would, loaded or not: a value of its own, or
-    /// a period by its operator (`thisWeek`).
-    func pick(_ value: String, in list: CmsBlock) {
-        let props = resolvedProps(for: list), slug = list.slug ?? list.id
-        if CmsChoiceList.writtenOptions(props).contains(where: { $0.predicate == value }) {
-            // `between` needs its dates, which only a person can give.
-            guard value != "between", let parameter = props.string("parameterId"), !parameter.isEmpty else { return }
-            return setParameter(parameter, value: CmsChoiceList.parameterValue(value))
+    /// What a card picks in the lists of the page it opens (`open.choose`), its values from the card's row. One that comes to nothing, or a list
+    /// that isn't there, leaves things as they were. It is how the page is opened, not what somebody chose: a list that remembers keeps theirs.
+    func pick(_ choices: [String: CmsJSON], on page: String, row: [String: CmsJSON]?) {
+        guard !choices.isEmpty, let blocks = pagesOnOffer[page]?.blocks?.allBlocks() else { return }
+        for (slug, raw) in CmsCards.resolvedInputs(choices, row: row) {
+            let value = CmsPrimitives.text(raw)
+            guard !value.isEmpty, let list = blocks.first(where: { $0.slug == slug && $0.type == "listSelector" }) else { continue }
+            pick(value, in: list)
         }
+    }
+
+    /// Picks an option in a choice list as a tap on it would, loaded or not: a value of its own, a period by its operator (`thisWeek`), or the
+    /// days of a list that lets somebody choose them (`2027-01-04..2027-01-10`).
+    func pick(_ value: String, in list: CmsBlock) {
+        let props = resolvedProps(for: list), slug = list.slug ?? list.id, written = CmsChoiceList.writtenOptions(props)
+        let days = CmsChoiceList.days(value), period = days == nil ? value : "between"
+        if days != nil || written.contains(where: { $0.predicate == value }) {
+            // `between` by itself needs its dates, which only a person can give.
+            guard days != nil || value != "between", written.contains(where: { $0.predicate == period }),
+                  let parameter = props.string("parameterId"), !parameter.isEmpty else { return }
+            return setParameter(parameter, value: CmsChoiceList.parameterValue(period, range: days))
+        }
+        // A query's options may still be coming. A list's own are all here.
+        guard props.string("optionsSource") == "query" || written.contains(where: { $0.value == value && !$0.placeholder }) else { return }
         listChoices[slug] = .init(selection: [value], range: nil, knownOptionIDs: listChoices[slug]?.knownOptionIDs)
         setSelectedRows(slug, rows: [CmsChoiceList.row([value])])
     }
@@ -531,8 +553,8 @@ struct CmsListSelectorBlockView: View {
     /// What is chosen, with its picture, as a form's own drop-down has it (`CmsDropdownChoice`): the rest open from it.
     private func field(_ options: [CmsChoiceOption]) -> some View {
         // The pictures' chain, written alone or in an object, or only their column.
-        let chain = (props["image"]?.objectValue?["chain"] ?? props["image"])?.arrayValue ?? [], column = props.string("imageColumn") ?? ""
-        let picture = chain.isEmpty && column.isEmpty ? nil : CmsColumnPresentation(key: column, json: ["image": .object(["chain": .array(chain)])])
+        let image = props["image"]?.objectValue ?? props["image"]?.arrayValue.map { ["chain": .array($0)] } ?? [:], column = props.string("imageColumn") ?? ""
+        let picture = image["chain"]?.arrayValue?.isEmpty != false && column.isEmpty ? nil : CmsColumnPresentation(key: column, json: ["image": .object(image)])
         return CmsDropdownChoice(runtime: runtime, label: props.string("label") ?? "",
                                  options: options.filter { !$0.placeholder }.map {
                                      CmsFormChoice(value: $0.id, label: $0.label, row: $0.row, icon: $0.symbol, color: $0.color)

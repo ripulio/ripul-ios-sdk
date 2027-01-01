@@ -2083,7 +2083,7 @@ public struct QuestionThreadView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("OK")
-                        if sendingAnswer { ProgressView().controlSize(.small) }
+                        if sendingAnswer { ProgressView().controlSize(.small).ripulEvenIcon() }
                     }
                     .frame(maxWidth: .infinity)
                 }

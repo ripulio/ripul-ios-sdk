@@ -244,7 +244,7 @@ final class CmsSelling {
     private func offer(_ wanted: Next) {
         next = wanted
         // A card that says something is locked opens the paywall itself. That is not what they were doing.
-        if case .openPage(site.paywall, _, _)? = wanted.action?.inner { next?.action = nil }
+        if case .openPage(site.paywall, _, _, _)? = wanted.action?.inner { next?.action = nil }
         runtime?.navigate(toPage: about(wanted.need))
     }
 

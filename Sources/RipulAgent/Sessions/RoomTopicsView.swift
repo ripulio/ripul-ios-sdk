@@ -863,6 +863,7 @@ package struct RoomTopicsBarPanel: View {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.ripulIcon(size: 11, weight: .semibold))
+                    .ripulEvenIcon()
                 Text(label)
                     .font(.ripul(.caption, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
@@ -962,6 +963,7 @@ package struct RoomTopicsBarPanel: View {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
                         .font(.ripulIcon(size: 10, weight: .semibold))
+                        .ripulEvenIcon()
                     Text("New topic")
                         .font(.ripul(.caption2, weight: .semibold))
                         .lineLimit(1)
@@ -983,6 +985,7 @@ package struct RoomTopicsBarPanel: View {
                     HStack(spacing: 4) {
                         Image(systemName: controller.showClosed ? "eye.slash" : "checkmark.circle")
                             .font(.ripulIcon(size: 10, weight: .semibold))
+                            .ripulEvenIcon()
                         Text(controller.showClosed ? "Hide resolved" : "Resolved (\(controller.closedCount))")
                             .font(.ripul(.caption2, weight: .semibold))
                             .lineLimit(1)
@@ -1006,6 +1009,7 @@ package struct RoomTopicsBarPanel: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.ripulIcon(size: 11, weight: .semibold))
+                    .ripulEvenLoneIcon(.ripul(.caption2, weight: .semibold))
                     .foregroundStyle(.ripul(.textSecondary))
                     .padding(.vertical, 7)
                     .padding(.horizontal, 10)
@@ -1130,6 +1134,7 @@ package struct RoomTopicInfoBarPanel: View {
             HStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.ripulIcon(size: 10, weight: .semibold))
+                    .ripulEvenIcon()
                 Text(label)
                     .font(.ripul(.caption2, weight: .semibold))
                     .lineLimit(1)

@@ -721,7 +721,7 @@ reported the error. 151 of the SDK's files are iOS-only.
 App streams build the app, with no install and no simulator:
 
 ```bash
-cd ripul-native-app && DEVELOPER_DIR=/Applications/Xcode-27.1.app/Contents/Developer \
+cd ripul-native-app && DEVELOPER_DIR=/Applications/Xcode-27.3.app/Contents/Developer \
   xcodebuild build -project RipulNativeApp.xcodeproj -scheme RipulApp -configuration Debug \
   -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=NO RIPUL_SKIP_STANDALONE_BUILD=1 -derivedDataPath /tmp/ripul-theme-<stream>-dd

@@ -888,6 +888,8 @@ struct CmsLabeledTextField: View {
     var hideLabel: Bool = false
     var helpAction: CmsInputHelpAction? = nil
     @FocusState private var typing: Bool
+    /// A form shuts a field from outside it: one that can't be changed has nothing to clear.
+    @Environment(\.isEnabled) private var enabled
 
     /// A number and its unit read as one, so the unit follows what is typed rather than standing at the line's end.
     private var hugsUnit: Bool { underlined && suffix != nil }
@@ -1005,7 +1007,7 @@ struct CmsLabeledTextField: View {
             }
             if presetMenu && !alone { presets }
 
-            if reviewValue == nil && !text.isEmpty && !disabled && !underlined {
+            if reviewValue == nil && !text.isEmpty && !disabled && enabled && !underlined {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))

@@ -21,6 +21,9 @@ struct NativeInteractionSnapshot: Decodable {
   let selectedIndices: [Int]
   let dateInput: DateInput?
   let passwordInput: Bool?
+  /// The chat and question a password is for, so that it can be sealed to the Mac that asked. Absent from an older web build.
+  let chatId: String?
+  let questionId: String?
   let selectedDate: String
   let text: String
   let editSequence: Int

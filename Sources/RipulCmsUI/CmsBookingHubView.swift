@@ -79,6 +79,7 @@ struct CmsBookingHubPanel: View {
                         Label("Share link", systemImage: "square.and.arrow.up")
                             .font(runtime.theme.words(.caption, weight: .semibold))
                     }
+                    .ripulEvenButtons()
                     .buttonStyle(.bordered)
                     .buttonBorderShape(runtime.theme.buttonShape)
                     .controlSize(.small)

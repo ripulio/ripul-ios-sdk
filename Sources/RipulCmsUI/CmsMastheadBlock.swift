@@ -522,6 +522,10 @@ struct CmsDeviceSettingBlockView: View {
     @EnvironmentObject var runtime: CmsRuntime
 
     var body: some View {
+        setting.environment(\.cmsSettingSymbol, block.props.string("icon").flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    @ViewBuilder private var setting: some View {
         switch block.props.string("setting") {
         case "backButtonStyle":
             #if os(iOS)
@@ -560,8 +564,8 @@ struct CmsDeviceSettingBlockView: View {
             #endif
         case "permissions":
             #if os(iOS)
-            CmsPermissionsSetting(channels: CmsPermissionChannel.list(block.props.string("permissionChannels")), label: block.props.string("label"),
-                                  description: block.props.string("description"), theme: runtime.theme)
+            CmsPermissionsSetting(rows: CmsPermissionRow.read(block.props["permissionChannels"]), heading: block.props.string("heading"),
+                                  label: block.props.string("label"), description: block.props.string("description"), theme: runtime.theme)
             #endif
         case "colorMode":
             CmsColorModeBlock(label: block.props.string("label"), description: block.props.string("description"), runtime: runtime)
@@ -635,7 +639,6 @@ private struct CmsRoundingSettingView: View {
     let runtime: CmsRuntime
     /// Where the person's account keeps the choice, on a site that does.
     let kept: CmsMutationAfter.Kept?
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var enabled: Bool
     @State private var windowMinutes: Int
     @State private var saving: Task<Void, Never>?
@@ -694,26 +697,11 @@ private struct CmsRoundingSettingView: View {
 
     private func show() { (enabled, windowMinutes) = runtime.rounding(key, kept: kept) }
 
-    /// A name in the site's accent, as its other controls have it, with its symbol when there is one.
-    private func name(_ text: String, _ symbol: String?) -> some View {
-        HStack(spacing: 14) {
-            if let symbol, !symbol.isEmpty {
-                // In the colour of the symbols before the site's other rows.
-                Image(systemName: symbol).font(.system(size: 20)) // theme-exempt: an SF Symbol's size, not text
-                    .foregroundStyle(theme.secondary).frame(width: 26).accessibilityHidden(true)
-            }
-            // On one line beside its control on the narrowest iPhone too, a little smaller.
-            Text(text).font(theme.font(size: 17, weight: .medium)).foregroundStyle(theme.accent)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
-        }
-    }
+    private func name(_ text: String, _ symbol: String?) -> some View { CmsSettingName(text: text, symbol: symbol, theme: theme, isSites: true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let heading {
-                Text(heading).font(theme.font(size: 14, weight: .regular)).foregroundStyle(theme.textPrimary)
-                    .padding(.bottom, -2)
-            }
+            if let heading { CmsSettingHeading(text: heading, theme: theme).padding(.bottom, -2) }
             Toggle(isOn: Binding(
                 get: { enabled },
                 set: { next in
@@ -749,14 +737,9 @@ private struct CmsRoundingSettingView: View {
                 }
             }
 
-            if let description, !description.isEmpty {
-                Text(description).font(theme.font(size: 13, weight: .regular)).foregroundStyle(theme.textSecondary)
-            }
+            if let description, !description.isEmpty { CmsSettingNote(description, theme: theme) }
         }
-        .padding(.vertical, 20)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.paper).shadow(color: .black.opacity(0.08), radius: 10, y: 5) }
+        .cmsSettingCard(theme, isSites: true)
         // The account's own choice may come after the page has.
         .onReceive(runtime.queriesDidChange) { if $0 == kept?.query, saving == nil { show() } }
         .cmsInspectorID("Cms.deviceSetting.rounding")
@@ -779,27 +762,10 @@ private struct CmsLocationTrackingSettingView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(label, isOn: Binding(
-                get: { enabled },
-                set: { next in
-                    enabled = next
-                    CmsMutationAfter.setLocationTracking(key, on: next)
-                }
-            ))
-            .font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.ink)
-            .tint(theme.accent)
-            .cmsInspectorID("Cms.deviceSetting.locationTracking.toggle")
-
-            if let description, !description.isEmpty {
-                Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
-            }
-        }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cmsSettingCard(theme)
-        .cmsInspectorID("Cms.deviceSetting.locationTracking")
+        CmsSwitchSetting(id: "locationTracking", label: label, description: description, theme: theme, isOn: Binding(get: { enabled }, set: { next in
+            enabled = next
+            CmsMutationAfter.setLocationTracking(key, on: next)
+        }))
     }
 }
 
@@ -834,9 +800,6 @@ struct CmsFormPresentationPicker: View {
                 Text(description).font(theme.words(.footnote)).foregroundStyle(.ripul(.textSecondary))
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .cmsSettingCard(theme)
         .cmsInspectorID("Cms.deviceSetting")
     }
