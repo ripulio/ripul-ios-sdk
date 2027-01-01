@@ -58,6 +58,7 @@ public enum CmsBlockRegistry {
         "block.simpleCalendar.dayDetails.tiles.image@1",
         "block.listSelector.image@1",
         "page.masthead.slots@1",
+        "section.headerLayout@1",
         "block.fallback@1",
         "block.comments",
         "block.elapsedTimer.style@1",

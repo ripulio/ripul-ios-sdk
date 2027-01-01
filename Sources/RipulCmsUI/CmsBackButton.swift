@@ -116,6 +116,13 @@ struct CmsBandArrow: View {
     }
 }
 
+extension ToolbarContent {
+    /// Words alone in a bar, where iOS 26 puts glass behind them: a screen in the site's own look has none round its Back either.
+    @ToolbarContentBuilder func cmsBare(_ isBare: Bool) -> some ToolbarContent {
+        if #available(iOS 26, macOS 26, *) { sharedBackgroundVisibility(isBare ? .hidden : .automatic) } else { self }
+    }
+}
+
 /// Applies only to pushed destinations. A form's discard guard wins in both styles.
 struct CmsNavigationBack: ViewModifier {
     /// Whether the system's Back is a bare arrow in the app's tint, and not on glass of its own.

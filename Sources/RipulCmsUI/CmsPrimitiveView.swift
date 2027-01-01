@@ -640,14 +640,15 @@ struct CmsPrimitiveDrawnBody: View {
         }
         let hasBoxFrame = paddingInsets != nil || aspect != nil || widthPts != nil || heightPts != nil || minH != nil || maxW != nil || maxH != nil
 
-        let bgColor: Color? = node.isGlass ? nil : node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) } ?? (node.mayHaveBackground ? .clear : nil)
+        let card = node.isCard ? theme.cardGround : nil
+        let bgColor: Color? = node.isGlass ? nil : node.background.map { resolveColor($0).opacity(node.backgroundOpacity ?? 1) } ?? card?.fill ?? (node.mayHaveBackground ? .clear : nil)
         let runsTo: Color? = node.isGlass ? nil : node.background.flatMap { spec in
             if case .role(let role) = spec { theme.run(role.rawValue)?.opacity(node.backgroundOpacity ?? 1) } else { nil }
         }
-        let borderColor: Color? = node.border.map { resolveColor($0).opacity(node.borderOpacity ?? 1) } ?? (node.mayHaveBorder ? .clear : nil)
-        let borderWidth = CGFloat(node.borderWidth ?? 1)
+        let borderColor: Color? = node.border.map { resolveColor($0).opacity(node.borderOpacity ?? 1) } ?? card?.line ?? (node.mayHaveBorder ? .clear : nil)
+        let borderWidth = node.border == nil ? card?.lineWidth ?? 1 : CGFloat(node.borderWidth ?? 1)
         let isDashed = node.borderStyle == "dashed"
-        let cornerRadius = CGFloat(node.radius ?? 0)
+        let cornerRadius = node.radius.map { CGFloat($0) } ?? card?.corner ?? 0
         let isCapsuleOrCircle = ((node.kind == "shape" || node.kind == "image") && node.shape == "circle")
             || (node.kind == "shape" && node.shape == "capsule")
             || cornerRadius >= 999
@@ -680,6 +681,9 @@ struct CmsPrimitiveDrawnBody: View {
                 isCapsuleOrCircle: isCapsuleOrCircle,
                 shouldClip: shouldClip,
                 boxShape: (shouldClip || (borderColor != nil && isDashed && isCapsuleOrCircle)) ? boxShape : nil,
+                shadow: card?.shadow,
+                gradient: node.background == nil && card?.hasGradient == true ? theme : nil,
+                inside: card != nil && hasPictureToItsEdge ? boxCorners(cornerRadius) : nil,
                 glass: glass,
                 hover: node.hover == nil ? nil : { say(node.hover, ["hovering": $0 ? "true" : "false"]) }
             ))
@@ -702,6 +706,15 @@ struct CmsPrimitiveDrawnBody: View {
             }
         }
         return false
+    }
+
+    /// A picture that fills it to an edge, which a card's corners cut.
+    private var hasPictureToItsEdge: Bool {
+        node.padding == nil && (node.children ?? []).contains { $0.kind == "image" && $0.fit != "fit" && ($0.radius ?? 0) <= 0 }
+    }
+
+    private func boxCorners(_ radius: CGFloat) -> AnyShape {
+        radius >= 999 ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
     /// The box's outline: a circle or capsule shape's own, an image's circle, else its radius.
@@ -1007,7 +1020,14 @@ struct CmsPrimitiveDrawnBody: View {
         let struck = node.strikethrough ? underlined.strikethrough() : underlined
         let digitized = node.monospacedDigits ? struck.monospacedDigit() : struck
         let fonted = Group {
-            if theme.isHostTheme {
+            if let pieces = node.pieces, !hasWaiting {
+                CmsTextInPieces(pieces: pieces, node: node, size: CGFloat(named?.size ?? CmsPrimitives.textStyles[style] ?? 17), weight: weight, relativeTo: Self.textStyle(style),
+                                colour: { resolveColor($0) }, named: { [theme] in CmsLettering.weight(theme.lettering(of: $0)?.weight) },
+                                font: { [theme, face = theme.face(of: named)] size, weight in
+                                    theme.isHostTheme ? .ripul(Self.ripulTextRole(style), weight: weight, family: node.fontFamily == "code" ? .code : nil)
+                                        : CmsScaledFont.font(theme, size: size, weight: weight, monospaced: node.fontFamily == "code", face: face)
+                                })
+            } else if theme.isHostTheme {
                 digitized.font(.ripul(Self.ripulTextRole(style), weight: explicitWeight, family: node.fontFamily == "code" ? .code : nil))
             } else {
                 digitized.modifier(CmsScaledFont(theme: theme, size: CGFloat(named?.size ?? CmsPrimitives.textStyles[style] ?? 17), weight: weight,
@@ -1985,6 +2005,41 @@ private struct CmsPrimitiveChildList<Content: View>: View {
     }
 }
 
+/// A text in pieces, in one run of words that breaks as any text does: each with the weight, the colour or the line it was given, and the
+/// size of the whole.
+private struct CmsTextInPieces: View {
+    let pieces: [CmsPrimitive.TextPiece]
+    let node: CmsPrimitive
+    let weight: Font.Weight
+    let colour: (CmsPrimitive.ColorSpec) -> Color
+    /// The weight the name of a colour says.
+    let named: (CmsPrimitive.ColorSpec) -> Font.Weight?
+    let font: (CGFloat, Font.Weight) -> Font
+    @ScaledMetric private var size: CGFloat
+
+    init(pieces: [CmsPrimitive.TextPiece], node: CmsPrimitive, size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle,
+         colour: @escaping (CmsPrimitive.ColorSpec) -> Color, named: @escaping (CmsPrimitive.ColorSpec) -> Font.Weight?,
+         font: @escaping (CGFloat, Font.Weight) -> Font) {
+        (self.pieces, self.node, self.weight, self.colour, self.named, self.font) = (pieces, node, weight, colour, named, font)
+        _size = ScaledMetric(wrappedValue: size, relativeTo: style)
+    }
+
+    var body: some View {
+        Text(pieces.reduce(into: AttributedString()) { whole, piece in
+            var words = AttributedString(piece.text)
+            // What it says itself, then what its colour's name does, then the whole's.
+            var lettering = font(size, CmsLettering.weight(piece.weight) ?? piece.color.flatMap(named) ?? weight)
+            if piece.italic || node.italic { lettering = lettering.italic() }
+            if node.monospacedDigits { lettering = lettering.monospacedDigit() }
+            words.font = lettering
+            if let own = piece.color { words.foregroundColor = colour(own) }
+            if piece.underline || node.underline { words.underlineStyle = .single }
+            if piece.strikethrough || node.strikethrough { words.strikethroughStyle = .single }
+            whole += words
+        })
+    }
+}
+
 /// Linearly composes optional box layout & surface modifiers so plain nodes skip
 /// unused `.background`/`.overlay`/`.clipShape` AttributeGraph registrations
 /// without creating exponential nested `_ConditionalContent` generic types.
@@ -2009,6 +2064,12 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
     let isCapsuleOrCircle: Bool
     let shouldClip: Bool
     let boxShape: AnyShape?
+    /// A card's, under its ground alone: on all of it, its words would have one too.
+    let shadow: CmsCardShadow?
+    /// The site's gradient, as its ground.
+    let gradient: CmsPortalTheme?
+    /// What is in it is cut to this, and its ground isn't: the shadow is past it.
+    let inside: AnyShape?
     let glass: CmsOptGlass.Kind?
     /// Told as a pointer comes over it and as it leaves.
     let hover: ((Bool) -> Void)?
@@ -2019,13 +2080,16 @@ private struct CmsPrimitiveBoxModifier: ViewModifier {
             .modifier(CmsOptAspect(aspect: aspect))
             .modifier(CmsOptFixedFrame(width: widthPts, height: heightPts, alignment: fixedAlignment))
             .modifier(CmsOptFlexFrame(maxWidth: maxW, minHeight: minH, maxHeight: maxH, alignment: boxAlignment))
+            .modifier(CmsOptClip(shape: inside))
             .modifier(CmsOptSurfaceBg(
                 bgColor: bgColor,
                 runsTo: runsTo,
                 borderColor: (!isDashed && !overlayBorder) ? borderColor : nil,
                 borderWidth: (!isDashed && !overlayBorder && borderColor != nil) ? borderWidth : 0,
                 cornerRadius: cornerRadius,
-                isCapsuleOrCircle: isCapsuleOrCircle
+                isCapsuleOrCircle: isCapsuleOrCircle,
+                shadow: shadow,
+                gradient: gradient
             ))
             .modifier(CmsOptSurfaceOverlayBorder(
                 borderColor: (isDashed || overlayBorder) ? borderColor : nil,
@@ -2113,12 +2177,23 @@ private struct CmsOptSurfaceBg: ViewModifier {
     let borderWidth: CGFloat
     let cornerRadius: CGFloat
     let isCapsuleOrCircle: Bool
+    let shadow: CmsCardShadow?
+    let gradient: CmsPortalTheme?
 
     func body(content: Content) -> some View {
         if bgColor != nil || borderColor != nil {
             let fill = bgColor ?? .clear
             content.background {
-                if let runsTo {
+                if shadow != nil || gradient != nil {
+                    let shape = isCapsuleOrCircle ? AnyShape(Capsule(style: .circular)) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    if let gradient {
+                        // scroll-ok: one behind a card that has it, whose size a gradient from corner to corner is worked out from
+                        GeometryReader { shape.fill(gradient.gradient(across: $0.size)).cmsCardShadow(shadow) }
+                    } else {
+                        shape.fill(runsTo.map { AnyShapeStyle(CmsPortalTheme.fill(fill, to: $0)) } ?? AnyShapeStyle(fill)).cmsCardShadow(shadow)
+                    }
+                    if let borderColor, borderWidth > 0 { shape.stroke(borderColor, lineWidth: borderWidth) }
+                } else if let runsTo {
                     let shape = isCapsuleOrCircle ? AnyShape(Capsule(style: .circular)) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     shape.fill(CmsPortalTheme.fill(fill, to: runsTo))
                     if let borderColor, borderWidth > 0 { shape.stroke(borderColor, lineWidth: borderWidth) }

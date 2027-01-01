@@ -252,6 +252,33 @@ struct CmsDividerBlockView: View {
 
 // MARK: - section (container block with optional heading)
 
+/// A section's heading as a layout of its own (`headerLayout`): it reads its row, and `folded` of a section that folds, and all of it is what
+/// is pressed. It brings its own room over and under it.
+private struct CmsSectionOwnHeading: View {
+    let id: String
+    let layout: CmsJSON
+    let row: [String: CmsJSON]?
+    /// Nil for a section that doesn't fold.
+    let folded: Bool?
+    let testId: String
+    let fold: () -> Void
+
+    var body: some View {
+        let given = (row ?? [:]).merging(folded.map { ["folded": .bool($0)] } ?? [:]) { $1 }
+        let drawn = CmsLayoutBlockView(block: CmsBlock(id: id + ".heading", type: "layout", props: ["root": layout]), suppliedRow: given)
+        if let folded {
+            Button(action: fold) { drawn.allowsHitTesting(false).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(folded ? "Folded" : "Open")
+                .accessibilityHint(folded ? "Shows this section" : "Folds this section away")
+                .uiKitIdentifier("\(testId).fold")
+        } else {
+            drawn.accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
 struct CmsSectionBlockView: View {
     let block: CmsBlock
     @EnvironmentObject var runtime: CmsRuntime
@@ -314,29 +341,31 @@ struct CmsSectionBlockView: View {
         let fillHeight = block.props.bool("fillHeight") == true
         let align = align
 
-        let sectionStack = VStack(alignment: align.stack, spacing: isPanel ? 0 : (isGroupedHeading ? 6 : 12)) {
-            if heading != nil || resolvedAction != nil || headerMeta != nil || stepper != nil {
+        let fold = {
+            #if os(iOS)
+            if insideSectionScrollHost {
+                runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
+                return
+            }
+            #endif
+            withAnimation(.snappy(duration: 0.28)) {
+                runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
+            }
+        }
+        let ownHeading = block.props["headerLayout"].flatMap { $0.objectValue == nil ? nil : $0 }
+
+        let sectionStack = VStack(alignment: align.stack, spacing: isPanel || ownHeading != nil ? 0 : (isGroupedHeading ? 6 : 12)) {
+            if let ownHeading {
+                CmsSectionOwnHeading(id: block.id, layout: ownHeading, row: row, folded: collapsible ? folded : nil,
+                                     testId: customTestId ?? "CmsSection.\(sectionKey)", fold: fold)
+            } else if heading != nil || resolvedAction != nil || headerMeta != nil || stepper != nil {
                 // Beside a button, a heading in very large text would be broken in the middle of a word.
                 let stacked = typeSize.isAccessibilitySize && heading != nil && resolvedAction != nil
                 let line = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
                 line {
                     if let heading {
                         if collapsible {
-                            Button {
-                                #if os(iOS)
-                                if insideSectionScrollHost {
-                                    runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
-                                } else {
-                                    withAnimation(.snappy(duration: 0.28)) {
-                                        runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
-                                    }
-                                }
-                                #else
-                                withAnimation(.snappy(duration: 0.28)) {
-                                    runtime.toggleSectionFold(sectionKey, defaultCollapsed: defaultCollapsed)
-                                }
-                                #endif
-                            } label: {
+                            Button(action: fold) {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text(heading)
                                         .font(runtime.theme.words(isGroupedHeading ? .subheadline : inDrawer ? .headline : .title3, weight: .semibold))

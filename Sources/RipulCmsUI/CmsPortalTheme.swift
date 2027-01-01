@@ -521,7 +521,7 @@ public struct CmsPortalTheme {
     /// What the site's own control style says of the parts an iPhone reads it for. Empty for a site that has none.
     let controls: CmsControlStyle
     /// See `cardShadow`.
-    let cardShadowSpec: [String: CmsJSON]?
+    let cardSurfaceSpec: [String: CmsJSON]?
 
     /// True when the site's palette (its dark one when dark) names a page
     /// background. Only then does a native page paint `background`; a site
@@ -735,8 +735,8 @@ public struct CmsPortalTheme {
         buttonFontWeight = config?.buttons?.fontWeight.map(CmsTypography.weight(css:))
         buttonUppercase = config?.buttons?.textTransform == "uppercase"
         controls = source == .host ? CmsControlStyle() : CmsControlStyle(config)
-        cardShadowSpec = source == .host ? nil
-            : CmsCardStyles.get(CmsCardStyles.resolve(config: config, name: CmsCardStyles.name(config: config, block: nil)).json, ["surface", "shadow"])?.objectValue
+        cardSurfaceSpec = source == .host ? nil
+            : CmsCardStyles.get(CmsCardStyles.resolve(config: config, name: CmsCardStyles.name(config: config, block: nil)).json, ["surface"])?.objectValue
 
         // In host mode, let the embedding Ripul screen's own background shine through edge-to-edge.
         setsPageBackground = source == .host ? false : (palette[.background] != nil)

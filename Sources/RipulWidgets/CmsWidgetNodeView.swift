@@ -237,7 +237,7 @@ struct CmsWidgetNodeView: View {
         case "spacer":
             Spacer(minLength: CGFloat(node.min ?? 0))
         case "text":
-            styled(Text(node.text ?? ""))
+            styled(node.pieces.map(inPieces) ?? Text(node.text ?? ""))
         case "time":
             time
         case "image":
@@ -320,12 +320,26 @@ struct CmsWidgetNodeView: View {
         return (node.italic ? digits.italic() : digits)
             .font(font(node.style, weight))
             // A widget drew a text style's weight as regular when it came only with the font.
-            .fontWeight(palette.faces[weight] == nil ? Self.weights[weight] : nil)
+            .fontWeight(palette.faces[weight] == nil && node.pieces == nil ? Self.weights[weight] : nil)
             .foregroundStyle(palette.color(node.color, default: .text))
             .widgetAccentable(branded)
             .multilineTextAlignment(node.align == "center" ? .center : node.align == "trailing" ? .trailing : .leading)
             .lineLimit(node.lines)
             .minimumScaleFactor(CGFloat(node.minScale ?? 1))
+    }
+
+    /// A text in pieces, in one run of words: each with the weight, the colour or the line it was given.
+    private func inPieces(_ pieces: [CmsPrimitive.TextPiece]) -> Text {
+        Text(pieces.reduce(into: AttributedString()) { whole, piece in
+            var words = AttributedString(piece.text)
+            let own = piece.weight ?? weight, lettering = font(node.style, own)
+            let weighed = palette.faces[own] == nil ? lettering.weight(Self.weights[own] ?? .regular) : lettering
+            words.font = piece.italic ? weighed.italic() : weighed
+            if let colour = piece.color { words.foregroundColor = palette.color(colour, default: .text) }
+            if piece.underline { words.underlineStyle = .single }
+            if piece.strikethrough { words.strikethroughStyle = .single }
+            whole += words
+        })
     }
 
     private static let weights: [String: Font.Weight] = ["regular": .regular, "medium": .medium, "semibold": .semibold, "bold": .bold]

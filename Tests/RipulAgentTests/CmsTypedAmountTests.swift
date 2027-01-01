@@ -26,6 +26,11 @@ final class CmsTypedAmountTests: XCTestCase {
         }
     }
 
+    /// What is typed after one that ends in punctuation is the rest of it; a currency's sign keeps its room. The website's test has the same ones.
+    func testWhatStandsBeforeAValueRunsOnIntoItAfterPunctuation() {
+        XCTAssertEqual(["INV-2027-", "@", "#", "https://", "£", "$", "+44", "Ref"].map(CmsActionForm.prefixRunsOn), [true, true, true, true, false, false, false, false])
+    }
+
     /// A plain number's comma is its decimal point, whatever comes after it.
     func testAPlainNumberHasAnyNumberOfDecimals() {
         for (typed, number) in ["7,333": 7.333, "1,250": 1.25, "1.250": 1.25, " 12,5 ": 12.5, "-3": -3, "٧٫٥": 7.5] {

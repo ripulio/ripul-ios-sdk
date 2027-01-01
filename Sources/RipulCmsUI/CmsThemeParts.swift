@@ -78,6 +78,12 @@ extension CmsPortalTheme {
         return ownLettering[role.rawValue]
     }
 
+    /// What a colour's name says of how its words are lettered.
+    func lettering(of colour: CmsPrimitive.ColorSpec) -> CmsLettering? {
+        guard !isHostTheme, case .role(let role) = colour else { return nil }
+        return ownLettering[role.rawValue]
+    }
+
     /// The font of the theme's that words are to be in by what their name says. Nil where it says none.
     func face(of lettering: CmsLettering?) -> CmsFontFace? { isHostTheme ? nil : lettering?.font.flatMap(picker.face(named:)) }
 

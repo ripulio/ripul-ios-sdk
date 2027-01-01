@@ -65,7 +65,11 @@ struct CmsScaledFont: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.font(monospaced ? .system(size: size, weight: weight, design: .monospaced) : face?.font(exactly: size, weight: weight) ?? theme.font(exactly: size, weight: weight))
+        content.font(Self.font(theme, size: size, weight: weight, monospaced: monospaced, face: face))
+    }
+
+    static func font(_ theme: CmsPortalTheme, size: CGFloat, weight: Font.Weight, monospaced: Bool, face: CmsFontFace?) -> Font {
+        monospaced ? .system(size: size, weight: weight, design: .monospaced) : face?.font(exactly: size, weight: weight) ?? theme.font(exactly: size, weight: weight)
     }
 }
 

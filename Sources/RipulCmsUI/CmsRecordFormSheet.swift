@@ -2521,6 +2521,8 @@ struct CmsRecordFormSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+        // Under cards of their own it stands a little further off than they do from each other.
+        .padding(.top, raisedCards && !raisedHoldsSave && !sheetFooter && !pinnedSave ? 8 : 0)
         .padding(.horizontal, sheetFooter || raisedCards ? 0 : (inCardSave ? 24 : 16))
         .padding(.bottom, !inCardSave ? 0 : endings.isEmpty ? 18 : 6)
     }
@@ -5488,12 +5490,17 @@ struct CmsRecordChoicePicker: View {
                 switch CmsFormSteps.optionsParams(query.params, values: formValues) {
                 case .waiting(let on):
                     // Waits on the inputs its params name.
-                    LabeledContent {
-                        Text("Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: ", ")) first")
-                            .cmsLettered(theme, .formValue)
-                            // Beside answers the site letters, as quiet as "Choose" is on one that can be answered.
-                            .foregroundStyle(theme.formHint(theme.partFont(.formValue) == nil ? Color.ripul(.textTertiary) : theme.textSecondary))
-                    } label: { CmsFieldName(label) }
+                    let first = "Choose \(on.map { CmsFormText.named(labelFor($0)) }.joined(separator: ", ")) first"
+                    // Beside answers the site letters, as quiet as "Choose" is on one that can be answered.
+                    let quiet = theme.formHint(theme.partFont(.formValue) == nil ? Color.ripul(.textTertiary) : theme.textSecondary)
+                    Group {
+                        if input.look == "underline" {
+                            // The field it will be, so that the form stays as it is when it has its list.
+                            CmsUnderlinedValue(theme: theme, label: label, value: first, tint: quiet, mark: "chevron.up.chevron.down")
+                        } else {
+                            LabeledContent { Text(first).cmsLettered(theme, .formValue).foregroundStyle(quiet) } label: { CmsFieldName(label) }
+                        }
+                    }
                     .cmsInspectorID("Cms.recordForm.choiceWaiting")
                 case .ready(let params):
                     if (query.params ?? [:]).isEmpty {

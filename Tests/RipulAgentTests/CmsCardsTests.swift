@@ -96,6 +96,25 @@ final class CmsCardsTests: XCTestCase {
         XCTAssertNil(shadow(source: .host).cardShadow)
     }
 
+    /// A box of a layout that is a card (`surface: "card"`) stands on what the site's cards do, whatever the colour of the page.
+    func testABoxThatIsACardStandsOnWhatTheSitesCardsDo() throws {
+        func ground(_ style: String, source: CmsThemeSource = .site) -> CmsCardGround? {
+            CmsPortalTheme(config: theme("""
+            { "palette": { "paper": "#FFFFFF", "background": "#EFEFEF", "divider": "#CCCCCC" }, "defaultCardStyle": "\(style)", "cardStyles": {
+              "row": { "surface": { "cornerRadius": 10, "shadow": { "opacity": 0.2, "radius": 10, "offsetY": 2 } } },
+              "ruled": { "base": "row", "surface": { "fill": "divider", "border": { "width": 2, "color": "divider" }, "shadow": { "opacity": 0 } } } } }
+            """), source: source).cardGround
+        }
+        let row = try XCTUnwrap(ground("row")), ruled = try XCTUnwrap(ground("ruled"))
+        XCTAssertEqual([row.corner, row.lineWidth, row.shadow?.radius, row.shadow?.y], [10, 0, 10, 2])
+        XCTAssertNil(row.line)
+        XCTAssertEqual(row.fill, CmsRGBA(css: "#FFFFFF")!.color)
+        XCTAssertEqual([ruled.fill, ruled.line], [CmsRGBA(css: "#CCCCCC")!.color, CmsRGBA(css: "#CCCCCC")!.color])
+        XCTAssertEqual(ruled.lineWidth, 2)
+        XCTAssertNil(ruled.shadow)
+        XCTAssertNil(ground("row", source: .host), "Ripul's own screens have cards of their own")
+    }
+
     func testCardStyleColoursAndTones() {
         let t = theme(##"{ "palette": { "primary": "#6F2D80", "paper": "#FFFFFF" }, "darkPalette": { "paper": "#1C1C1E" } }"##)
         let light = CmsResolvedCardStyle(config: t, block: nil, theme: CmsPortalTheme(config: t, effectiveDark: false))

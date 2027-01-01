@@ -10,14 +10,35 @@ struct CmsCardShadow: Equatable {
     let y: CGFloat
 }
 
+/// What the site's cards stand on, for a box of a layout that is one (`surface: "card"`): the default card style's fill, corners, line and shadow.
+struct CmsCardGround {
+    let fill: Color
+    /// The site's gradient stands in its place.
+    let hasGradient: Bool
+    let corner: CGFloat
+    let line: Color?
+    let lineWidth: CGFloat
+    let shadow: CmsCardShadow?
+}
+
 extension CmsPortalTheme {
+    /// Nil on Ripul's own screens, whose cards are their own.
+    var cardGround: CmsCardGround? {
+        guard let spec = cardSurfaceSpec else { return nil }
+        let line = spec.object("border"), width = line?.double("width") ?? 0
+        return .init(fill: resolve(spec.string("fill")) ?? paper, hasGradient: spec.bool("gradient") == true, corner: spec.double("cornerRadius") ?? cardRadius,
+                     line: width > 0 ? resolve(line?.string("color")) : nil, lineWidth: width, shadow: shadow(spec.object("shadow")))
+    }
+
+    private func shadow(_ spec: [String: CmsJSON]?) -> CmsCardShadow? {
+        let opacity = spec?.double("opacity") ?? 0, radius = spec?.double("radius") ?? 0
+        guard opacity > 0, radius > 0 else { return nil }
+        return .init(color: (resolve(spec?.string("color")) ?? textPrimary).opacity(min(1, opacity)), radius: radius, y: spec?.double("offsetY") ?? 0)
+    }
+
     /// Nil where a card can be told from the page by its colour, where the site's cards have no shadow, and on Ripul's own screens.
     var cardShadow: CmsCardShadow? {
-        guard pageIsPaper, let shadow = cardShadowSpec else { return nil }
-        let opacity = shadow.double("opacity") ?? 0, radius = shadow.double("radius") ?? 0
-        guard opacity > 0, radius > 0 else { return nil }
-        let ink = resolve(shadow.string("color")) ?? textPrimary
-        return .init(color: ink.opacity(min(1, opacity)), radius: radius, y: shadow.double("offsetY") ?? 0)
+        pageIsPaper ? shadow(cardSurfaceSpec?.object("shadow")) : nil
     }
 
     /// For a block's frame: one in paper is a card.

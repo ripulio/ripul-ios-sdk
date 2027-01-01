@@ -775,6 +775,10 @@ public struct CmsColumnConditional: Codable, Equatable {
 /// it sends: the native twin of the web's `actionInputForm.ts`, judged by the
 /// same rules as `validateActionValues`.
 public enum CmsActionForm {
+    /// What is typed after a prefix that ends in punctuation is the rest of it, and stands straight after it: INV-2027-0004, @sam. A
+    /// currency's sign keeps its room.
+    static func prefixRunsOn(_ prefix: String) -> Bool { prefix.unicodeScalars.last.map(CharacterSet.punctuationCharacters.contains) ?? false }
+
     /// The choice styles an input can name.
     static let choiceStyles: Set<String> = ["menu", "list", "inline", "cards", "chips", "dropdown", "segmented", "dayOfMonthGrid", "iconGrid", "colorGrid", "times"]
 

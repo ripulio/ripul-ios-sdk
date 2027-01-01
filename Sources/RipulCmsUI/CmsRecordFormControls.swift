@@ -16,27 +16,36 @@ struct CmsCircleChoices: View {
     let items: [Item]
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// Side by side they go from edge to edge, as what stands over and under them does.
     var body: some View {
-        let expanded = typeSize.isAccessibilitySize || items.count > 7
-        let layout = expanded ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
-        layout {
-            ForEach(items) { item in
-                Button(action: item.select) {
-                    Text(expanded ? item.label : String(item.label.prefix(1)))
-                        .font(theme.font(.body, weight: .semibold))
-                        .foregroundStyle(item.selected ? Color.white : theme.textPrimary)
-                        .frame(minWidth: expanded ? nil : 36, minHeight: 36)
-                        .padding(.horizontal, expanded ? 12 : 0)
-                        .background(item.selected ? theme.formSelected(theme.accent) : theme.surfaceMuted, in: Capsule())
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+        if typeSize.isAccessibilitySize || items.count > 7 {
+            VStack(spacing: 4) { ForEach(items) { circle($0, expanded: true) } }
+        } else {
+            HStack(spacing: 0) {
+                ForEach(items) { item in
+                    if item.id != items.first?.id { Spacer(minLength: 2) }
+                    circle(item, expanded: false)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.label)
-                .accessibilityAddTraits(item.selected ? .isSelected : [])
-                .cmsFormBox(item.id)
             }
         }
+    }
+
+    private func circle(_ item: Item, expanded: Bool) -> some View {
+        Button(action: item.select) {
+            Text(expanded ? item.label : String(item.label.prefix(1)))
+                .font(theme.font(.body, weight: .semibold))
+                .foregroundStyle(item.selected ? Color.white : theme.textPrimary)
+                .frame(minWidth: expanded ? nil : 36, minHeight: 36)
+                .padding(.horizontal, expanded ? 12 : 0)
+                .background(item.selected ? theme.formSelected(theme.accent) : theme.surfaceMuted, in: Capsule())
+                .frame(maxWidth: expanded ? .infinity : nil, minHeight: 44)
+                // A finger has some of the room between two as well.
+                .contentShape(Rectangle().inset(by: expanded ? 0 : -5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.label)
+        .accessibilityAddTraits(item.selected ? .isSelected : [])
+        .cmsFormBox(item.id)
     }
 }
 
@@ -971,6 +980,8 @@ struct CmsLabeledTextField: View {
 
     /// A field that is the whole of its card: its presets stand beside it, clear of its line.
     private var alone: Bool { raised && underlined }
+    /// What is typed is the rest of what stands before it: INV-2027-0004.
+    private var runsOn: Bool { prefix.map(CmsActionForm.prefixRunsOn) ?? false }
 
     var body: some View {
         if alone {
@@ -1034,7 +1045,7 @@ struct CmsLabeledTextField: View {
     }
 
     private var entry: some View {
-        HStack(spacing: alone ? 5 : 8) {
+        HStack(spacing: runsOn ? 0 : alone ? 5 : 8) {
             if let symbol = CmsNavIcon.symbol(for: icon) {
                 Image(systemName: symbol)
                     .font(.system(size: 12))
@@ -1049,7 +1060,7 @@ struct CmsLabeledTextField: View {
                 if let prefix {
                     Text(prefix).font(theme.lettered(.formValue, fieldFont)).foregroundStyle(theme.formValue(theme.accent))
                         // On a line of its own it is written as money is: £15.00.
-                        .padding(.trailing, underlined && !alone ? -7 : 0)
+                        .padding(.trailing, underlined && !alone && !runsOn ? -7 : 0)
                 }
                 TextField(placeholder, text: $text, prompt: theme.formPrompt(placeholder))
                     .font(fieldFont)

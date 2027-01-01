@@ -334,6 +334,7 @@ private struct ConfiguredCollection: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { target = nil }.tint(raised ? theme.warning : nil)
                 }
+                .cmsBare(raised)
             }
             .navigationDestination(isPresented: Binding(get: { selected != nil },
                                                        set: { if !$0 { selected = nil } })) {

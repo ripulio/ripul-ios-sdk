@@ -68,6 +68,16 @@ public struct CmsPrimitive: Equatable, Identifiable {
         public var row: [String: CmsJSON]?
     }
 
+    /// A piece of a text that stands out of its sentence, as a figure in bold does. Its size and all else are the whole's.
+    public struct TextPiece: Equatable {
+        public var text: String
+        public var weight: String?
+        public var color: ColorSpec?
+        public var italic = false
+        public var underline = false
+        public var strikethrough = false
+    }
+
     public struct SegmentedOption: Equatable, Identifiable {
         public var id: String { value }
         public var value: String
@@ -101,6 +111,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     package var mayHaveBorder = false
     /// It is made of iOS's glass, which a background tints.
     public var isGlass = false
+    /// It is a card as the site's own are, less whatever fill, line and corners are its own.
+    public var isCard = false
     public var borderOpacity: Double?
     public var borderWidth: Double?
     public var borderStyle: String?
@@ -149,6 +161,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var min: Double?
     // Content
     public var text: String?
+    /// A text in pieces: `text` is all of them together.
+    public var pieces: [TextPiece]?
     public var style: String?
     public var color: ColorSpec?
     public var weight: String?
@@ -388,6 +402,8 @@ public enum CmsPrimitives {
         "primitive.segmentedColumn@1",
         "primitive.widthColumn@1",
         "primitive.surface@1",
+        "primitive.surface@2",
+        "primitive.textPieces@1",
         "primitive.sizeBelow@1",
         "primitive.hover@1",
         "primitive.menuRows@1",
@@ -887,7 +903,7 @@ public enum CmsPrimitives {
             node.borderWidth = n.double("borderWidth").flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             node.borderStyle = n.string("borderStyle") == "dashed" ? "dashed" : nil
             node.radius = n.string("radius").flatMap { CmsPrimitives.radii[$0] }
-            node.isGlass = n.string("surface") == "glass"
+            (node.isGlass, node.isCard) = (n.string("surface") == "glass", n.string("surface") == "card")
             node.hover = queryWaiting ? nil : n["hover"].flatMap { $0.objectValue == nil ? nil : $0 }
             if let op = CmsPrimitives.unitOpacity(n["opacity"]) {
                 node.opacity = op
@@ -1140,20 +1156,31 @@ public enum CmsPrimitives {
             case "spacer":
                 node.min = n.double("min").flatMap { $0 >= 0 ? $0 : nil } ?? 0
             case "text":
-                var text: String?
-                if let expr = n.string("expr") {
+                /// What a text, or a piece of one, says: an expression's answer, or its words with their slots filled.
+                func words(_ o: [String: CmsJSON]) -> String? {
+                    guard let expr = o.string("expr") else {
+                        return o.string("text").flatMap { CmsPrimitives.fill($0, valueOf: valueOf(row)) }
+                    }
                     switch CmsPrimitives.evaluate(expr, row: row) {
                     case .number(let v)?:
-                        text = n.string("format").flatMap { f in format.map { $0(.number(v), f) } } ?? CmsSlots.numberString(v)
+                        return o.string("format").flatMap { f in format.map { $0(.number(v), f) } } ?? CmsSlots.numberString(v)
                     case .text(let t)? where !t.isEmpty:
-                        text = n.string("format").flatMap { f in format.map { $0(.text(t), f) } } ?? t
+                        return o.string("format").flatMap { f in format.map { $0(.text(t), f) } } ?? t
                     default:
-                        text = queryWaiting ? CmsPrimitives.waitingMark : nil
+                        return queryWaiting ? CmsPrimitives.waitingMark : nil
                     }
-                } else if let template = n.string("text") {
-                    text = CmsPrimitives.fill(template, valueOf: valueOf(row))
                 }
-                guard let text else { count -= 1; return [] }
+                if let given = n["children"]?.arrayValue, !given.isEmpty {
+                    node.pieces = given.compactMap { each in
+                        guard let o = each.objectValue, o.string("kind") == "text",
+                              CmsPrimitives.holds(o["when"], row: row, rows: rows, queryWaiting: queryWaiting),
+                              let said = words(o) else { return nil }
+                        return CmsPrimitive.TextPiece(text: said, weight: CmsPrimitives.oneOf(o["weight"], CmsPrimitives.weights),
+                                                      color: CmsPrimitives.colorSpec(o["color"], valueOf: val), italic: o.bool("italic") == true,
+                                                      underline: resolveBoolFlag(o["underline"]), strikethrough: resolveBoolFlag(o["strikethrough"]))
+                    }
+                }
+                guard let text = node.pieces.map({ $0.map(\.text).joined().nilIfEmpty }) ?? words(n) else { count -= 1; return [] }
                 node.text = text
                 node.waiting = text.contains(CmsPrimitives.waitingMark)
                 node.style = n.string("style").flatMap { CmsPrimitives.textStyles[$0] != nil ? $0 : nil } ?? "body"
@@ -1649,6 +1676,7 @@ extension CmsPrimitive {
         if let v = borderWidth { o["borderWidth"] = v }
         if let v = borderStyle { o["borderStyle"] = v }
         if let v = radius { o["radius"] = v }
+        if isGlass || isCard { o["surface"] = isGlass ? "glass" : "card" }
         if let v = opacity { o["opacity"] = v }
         if let v = place { o["place"] = v }
         if let v = tap { o["tap"] = plain(v) }
@@ -1672,6 +1700,15 @@ extension CmsPrimitive {
         if let v = expanded { o["expanded"] = v }
         if let v = min { o["min"] = v }
         if let v = text { o["text"] = v }
+        if let v = pieces {
+            o["pieces"] = v.map { piece in
+                var said: [String: Any] = ["text": piece.text]
+                if let v = piece.weight { said["weight"] = v }
+                if let v = piece.color { said["color"] = v.rawValue }
+                for (name, on) in [("italic", piece.italic), ("underline", piece.underline), ("strikethrough", piece.strikethrough)] where on { said[name] = true }
+                return said
+            }
+        }
         if let v = style { o["style"] = v }
         if let v = color { o["color"] = v.rawValue }
         if let v = weight { o["weight"] = v }
