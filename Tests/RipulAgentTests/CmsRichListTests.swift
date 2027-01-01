@@ -256,6 +256,14 @@ final class CmsRichListTests: XCTestCase {
         XCTAssertEqual(plainBuilt.engine.originsY[0], 0)
         XCTAssertEqual(plainBuilt.engine.originsY[1], 30)
         XCTAssertEqual(plainBuilt.engine.originsY[3], 190)
+
+        // A card for each row: twelve points between them, or as many as the site says (rowGap).
+        func cards(_ props: [String: CmsJSON]) -> [CGFloat] {
+            let spec = CmsRichListSpec(props: props)
+            return CmsRichListVirtualLayoutEngine.build(entries: entries, sectionColumn: nil, effectiveSurface: spec.surface, rowGap: spec.rowGap, hasPagination: false, defaultRowHeight: 80).engine.originsY
+        }
+        XCTAssertEqual(Array(cards(["surface": .string("cards")]).prefix(3)), [0, 92, 184]); XCTAssertEqual(Array(cards(["surface": .string("cards"), "rowGap": .number(10)]).prefix(3)), [0, 90, 180])
+        XCTAssertEqual(CmsRichListSpec(props: ["rowGap": .number(900)]).rowGap, 40)
     }
 
     func testVirtualLayoutEngineBinarySearchHeightUpdatesAndSeeding() {

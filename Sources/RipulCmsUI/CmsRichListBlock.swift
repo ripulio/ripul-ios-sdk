@@ -451,6 +451,8 @@ struct CmsRichListSpec: Equatable {
     var scroll: String
     var height: CGFloat
     var surface: String
+    /// Between the rows of a list with a card for each.
+    var rowGap: CGFloat
     var showSeparators: Bool
     var rowPadding: String
     var separatorInset: CGFloat?
@@ -480,6 +482,7 @@ struct CmsRichListSpec: Equatable {
         height = CGFloat(props.double("height") ?? 480)
         let rawSurface = props.nonEmptyString("surface") ?? "card"
         surface = (rawSurface == "plain" || rawSurface == "cards" || rawSurface == "panel") ? rawSurface : "card"
+        rowGap = props.double("rowGap").map { CGFloat(min(max($0, 0), 40)) } ?? 12
         showSeparators = props.bool("showSeparators") ?? true
         rowPadding = props.nonEmptyString("rowPadding") == "none" ? "none" : "default"
         separatorInset = props.double("separatorInset").flatMap { $0.isFinite && $0 >= 0 ? CGFloat($0) : nil }
@@ -1611,13 +1614,13 @@ private struct CmsRichListBody: View, Equatable {
             #endif
             Group {
                 if useEagerVStack {
-                    VStack(spacing: 12) {
+                    VStack(spacing: spec.rowGap) {
                         ForEach(entries) { entry in
                             cardsRowCell(entry: entry, hasRowTap: hasRowTap)
                         }
                     }
                 } else {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: spec.rowGap) {
                         ForEach(entries) { entry in
                             cardsRowCell(entry: entry, hasRowTap: hasRowTap)
                         }
@@ -2609,7 +2612,7 @@ private struct CmsRichListFoldRow: View {
         Button(action: action) {
             if section || trailing || detail != nil {
                 HStack(spacing: 8) {
-                    if !trailing { glyph(icon) }
+                    if !trailing { sized(glyph(icon), section: section) }
                     (Text(labelText).font(section ? theme.lettered(.listHeading, words(.semibold, section: true)) : words(.medium, section: false))
                         .foregroundColor(section ? theme.part(.listHeading) ?? theme.textPrimary : theme.textSecondary)
                      + Text(detail.map { "  " + $0 } ?? "").font(detailFont(section: section)).foregroundColor(theme.textSecondary))
@@ -2617,7 +2620,7 @@ private struct CmsRichListFoldRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if trailing {
                         Spacer(minLength: 0)
-                        glyph(icon)
+                        sized(glyph(icon), section: section)
                     }
                 }
                 .font(words(.regular, section: section))
@@ -2632,6 +2635,11 @@ private struct CmsRichListFoldRow: View {
         .accessibilityLabel(a11y)
     }
 
+    /// A section's arrow is a small one, whatever size its heading is, as iOS's own are.
+    @ViewBuilder private func sized(_ arrow: some View, section: Bool) -> some View {
+        if section, !theme.isHostTheme { arrow.font(.system(.caption, weight: .semibold)) } else { arrow }
+    }
+
     private struct FoldRowFrame: ViewModifier {
         let section: Bool
         let theme: CmsPortalTheme
@@ -2641,7 +2649,8 @@ private struct CmsRichListFoldRow: View {
                 .foregroundStyle(theme.textSecondary)
                 .padding(.leading, section ? 0 : 6)
                 .padding(.bottom, section ? 0 : 2)
-                .frame(maxWidth: .infinity, minHeight: section ? 44 : nil, alignment: .leading)
+                // A section's heading stands on its own rows, with the room over it, and can be pressed in all of it.
+                .frame(maxWidth: .infinity, minHeight: section ? 44 : nil, alignment: .bottomLeading)
                 .contentShape(Rectangle())
         }
     }

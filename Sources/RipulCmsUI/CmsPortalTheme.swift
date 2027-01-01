@@ -330,6 +330,25 @@ public struct CmsPortalThemeConfig: Codable, Equatable {
         return config
     }
 
+    /// The theme as a screen this wide has it: a name with smaller sizes for narrower ones (`sizeBelow`) is that large, and so are the
+    /// styles in it. Before anything else is read from the theme, and always from the site's own, never from one already settled.
+    package func at(width: Double) -> CmsPortalThemeConfig {
+        let meanings = CmsLettering.at(width: width, semantic), parts = CmsLettering.at(width: width, components)
+        guard meanings != nil || parts != nil else { return self }
+        var config = self
+        config.semantic = meanings ?? semantic
+        config.components = parts ?? components
+        let tokens = config.tokens
+        config.cardStyles = cardStyles?.mapValues(tokens.lettered)
+        config.mastheads = mastheads?.mapValues(tokens.lettered)
+        config.listStyles = listStyles?.mapValues { style in
+            // main-thread-ok: a few settings, and only where the site has sizes for narrower screens
+            guard let json = try? JSONDecoder().decode(CmsJSON.self, from: JSONEncoder().encode(style)) else { return style }
+            return CmsListStyle(json: tokens.lettered(json)) ?? style
+        }
+        return config
+    }
+
     /// The theme's colours as names linked to names, and the way through them.
     public var tokens: CmsThemeTokens {
         CmsThemeTokens(primitives: primitives, palette: palette?.links ?? [:], darkPalette: darkPalette?.links ?? [:],
@@ -468,6 +487,8 @@ public struct CmsPortalTheme {
     let partRuns: [CmsThemePart: CmsRGBA]
     /// The parts the site gives a colour of its own.
     let partRGBA: [CmsThemePart: CmsRGBA]
+    /// How much of its round a badge's symbol takes (`badge.icon`'s `scale`, from 0.3 to 0.9).
+    let badgeScale: CGFloat
     /// How words in the site's own meanings and in its parts are lettered, where its theme says: by `color.jobName`, and by part.
     package let ownLettering: [String: CmsLettering]
     let partLettering: [CmsThemePart: CmsLettering]
@@ -680,6 +701,8 @@ public struct CmsPortalTheme {
         var parts: [CmsThemePart: CmsRGBA] = [:]
         for part in CmsThemePart.allCases { parts[part] = tokens.part(part, dark: dark).flatMap(colour) }
         partRGBA = parts
+        let scale = config?.components?[CmsThemePart.badgeIcon.rawValue]?.objectValue?["scale"]?.doubleValue
+        badgeScale = scale.flatMap { (0.3...0.9).contains($0) ? CGFloat($0) : nil } ?? 0.6
         ownLettering = Dictionary(uniqueKeysWithValues: tokens.semantic.keys.compactMap { name in tokens.lettering(of: name).map { ("color.\(name)", $0) } })
         partLettering = Dictionary(uniqueKeysWithValues: CmsThemePart.allCases.compactMap { part in tokens.lettering(of: part).map { (part, $0) } })
         // brandGradient (portalTheme.ts): own stops, dark ones when dark, else
@@ -1248,6 +1271,7 @@ struct CmsSiteColorScheme: ViewModifier {
         // puts `cmsColorMode` around its own stack.
         content.modifier(CmsHeldColorScheme(scheme: held, ownsWindow: ownsWindow && phone == nil))
             .environment(\.cmsBadgeInk, runtime.theme.part(.badgeIcon))
+            .environment(\.cmsBadgeScale, runtime.theme.badgeScale)
             .onChange(of: held, initial: true) { _, held in phone?.wear(held) }
     }
 }

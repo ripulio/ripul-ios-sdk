@@ -443,6 +443,14 @@ struct CmsPinnedGeometry: Equatable {
         return largeText ? canKeep(line, viewport: viewport) : viewport - line >= leastRoom
     }
 
+    /// Whether a slim header is over a page scrolled this far: once what follows the page's first block, which starts at `next`, has come
+    /// up to where the header ends (`header`, from under the status bar), or, on a page whose first block isn't pinned, once as much of the
+    /// page has gone. Never at its top; and one that is in takes a few points to go, or a finger resting on the line would have it flicker.
+    static func comesIn(scrolled: CGFloat, next: CGFloat?, header: CGFloat, isIn: Bool) -> Bool {
+        let line = next.map { max(0, $0 - header) } ?? max(0, header)
+        return scrolled > max(1, line - (isIn ? 4 : 0))
+    }
+
     /// The top of its content: below the status bar's area for a top bleed.
     var contentTop: CGFloat
     /// The bottom of its surface, overlap included: where a sheet starts.
@@ -469,6 +477,8 @@ extension EnvironmentValues {
 @MainActor
 final class CmsScrollTracker: ObservableObject {
     @Published var scrolled: CGFloat = 0
+    /// Where what follows a pinned first block starts, in the page's own points. Read as the page is scrolled, never drawn from.
+    var coverTop: CGFloat?
 }
 
 #if os(iOS)
@@ -601,6 +611,7 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
             geometry = new
         }
         if restingGeometry == nil || !liveResize.active { restingGeometry = new }
+        tracker.coverTop = new.surfaceBottom - CGFloat(frame?.overlap ?? 0)
     }
 }
 

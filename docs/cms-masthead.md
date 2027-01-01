@@ -29,6 +29,16 @@ A page's header stays where it is for as long as the page has 220 points under i
 
 Until 0.10.37 the page went over a pushed page's tall header: headings ran across its words, and it took what was pressed there, so Back did nothing. The Money Manager in WAC Next, whose header holds a large ring, did that on an iPhone 13 mini at the usual text size (B202, 31 December 2026).
 
+### A slim header for a page that is scrolled
+
+A page's `scrolledMasthead` (from SDK 0.10.38; the setting is in `cmsMasthead.md`) is drawn by `CmsScrolledMasthead`, over the scroll view and not in it, so nothing of the page moves for it.
+
+- **When it comes and goes** is `CmsPinnedGeometry.comesIn`: what follows a pinned first block starts at `CmsScrollTracker.coverTop`, which `CmsPinnedLayers` writes as it measures, and the header's own height is measured where it is drawn. Only its coming and going are state. The scroll itself is heard (`onReceive`) and never drawn from, so a scroll redraws nothing.
+- **One that is in takes four points to go**, or a finger resting on the line would have it flicker.
+- **Its words grow** with the phone's text size as far as `xxxLarge`, about as far as the system's own bars let theirs.
+- **While it is away** it takes no press and VoiceOver passes it over.
+- **The page is drawn by the ordinary scroll body**: one with a `scrolledMasthead` doesn't take the observed path (`CmsObservedVerticalPageBody`), which has no tracker.
+
 ## Title beside Back on iOS
 
 Set `masthead.titlePlacement` on a page or `action.form.titlePlacement` on a form to `"navigationBar"` to place the title and subtitle alongside Back on a pushed screen. The band still supplies the colour and overlap. The system bar owns the buttons and the stack. A pushed form passes the placement to its steps and choice pages. Root pages, embedded pages and accessibility text sizes keep the full band. Sheets and forms with `masthead: false` retain their own controls.

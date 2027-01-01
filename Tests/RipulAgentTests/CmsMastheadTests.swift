@@ -106,6 +106,20 @@ final class CmsMastheadTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["page_masthead", "a"])
     }
 
+    /// The slim one a page has for when it is scrolled is drawn over it, so it takes no place among its blocks and hides no title.
+    func testASlimHeaderForWhenAPageIsScrolled() throws {
+        func page(_ more: String) throws -> CmsPage { try JSONDecoder().decode(CmsPage.self, from: Data(#"{"id":"p","slug":"home","title":"Home","bodyType":"blocks","blocks":{"layout":"list","items":[]}\#(more)}"#.utf8)) }
+        let own = try page(#","scrolledMasthead":{"style":"slim","title":"Good {timeOfDay}","body":{"kind":"text","text":"a"},"titlePlacement":"navigationBar","scroll":"under","cut":"straight","actions":[{"label":"a","actionType":"openSidebar"}]}"#)
+        let band = try XCTUnwrap(CmsMasthead.scrolledBlock(own))
+        XCTAssertEqual(band.type, "masthead"); XCTAssertEqual(Set(band.props.keys), ["style", "title", "body"]); XCTAssertEqual(band.props.string("title"), "Good {timeOfDay}")
+        XCTAssertEqual(CmsMasthead.applied(own, theme: nil), own, "nothing of it is in the page")
+        XCTAssertEqual(try CmsMasthead.scrolledBlock(page(#","scrolledMasthead":true"#))?.props, ["title": .string("Home")])
+        // A row can be for what it holds alone, with no words of its own to fill.
+        XCTAssertEqual(try CmsMasthead.scrolledBlock(page(#","scrolledMasthead":{"title":"","record":{"querySlug":"me"},"body":{"kind":"text","text":"{name}"}}"#))?.props.object("record")?.string("querySlug"), "me")
+        XCTAssertNil(try CmsMasthead.scrolledBlock(page(#","scrolledMasthead":{"record":{"querySlug":"me"}}"#))?.props["record"])
+        for none in ["", #","scrolledMasthead":false"#, #","scrolledMasthead":null"#, #","scrolledMasthead":"""#] { XCTAssertNil(try CmsMasthead.scrolledBlock(page(none)), none) }
+    }
+
     /// A calendar as wide as the screen right under a header in the site's gradient goes on with it.
     @MainActor func testWhatGoesOnWithAHeadersGradient() throws {
         func next(_ masthead: String, _ blocks: String, theme: String = #"{"mastheads":{"flat":{"fill":"color.primary"},"brand":{"fill":"gradient"}}}"#) throws -> String? {

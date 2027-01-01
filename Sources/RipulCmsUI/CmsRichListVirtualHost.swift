@@ -66,6 +66,7 @@ struct CmsRichListVirtualLayoutEngine {
         sectionFooterColumn: String? = nil,
         sectionHeaderHidden: Bool = false,
         effectiveSurface: String,
+        rowGap: CGFloat = 12,
         hasPagination: Bool,
         defaultRowHeight: CGFloat = 76
     ) -> (engine: CmsRichListVirtualLayoutEngine, normalizedEntries: [CmsRichListEntry]) {
@@ -166,7 +167,7 @@ struct CmsRichListVirtualLayoutEngine {
                     id: "row:\(entry.id)",
                     kind: .row(entryIndex: idx, id: entry.id),
                     cardGroupId: nil,
-                    topSpacing: idx > 0 ? 12 : 0,
+                    topSpacing: idx > 0 ? rowGap : 0,
                     defaultHeight: defaultRowHeight
                 ))
             }
@@ -795,6 +796,7 @@ private final class CmsRichListVirtualController: UIViewController {
                 sectionFooterColumn: spec.grouping?.sectionFooterColumn,
                 sectionHeaderHidden: spec.grouping?.sectionHeaderHidden ?? false,
                 effectiveSurface: effectiveSurface,
+                rowGap: spec.rowGap,
                 hasPagination: hasPagination,
                 defaultRowHeight: lastAverageRowHeight
             )

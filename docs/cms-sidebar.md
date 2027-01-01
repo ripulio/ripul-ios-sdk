@@ -27,9 +27,10 @@ A list with `remember: true` starts with what this person left in it (`CmsRememb
 
 - **Options:**
   - `options: [{ value?, label, media?: { symbol | image, template? }, color?, predicate?: { operator }, placeholder? }]`, which win over `manualOptions` (still read when `options` is unset). An option with neither a value nor a predicate takes its label as its value. A predicate operator that isn't a range operator makes no period.
-  - From a query: `valueColumn`, `labelColumn`, `colorColumn` and `imageColumn`. `image: { chain }` is a list row picture's chain; without it, the column holds an address. A value seen before is left out.
+  - From a query: `valueColumn`, `labelColumn`, `colorColumn` and `imageColumn`. `image: { chain }` is a list row picture's chain; without it, the column holds an address. A value seen before is left out. `accessoryIconColumn` has a symbol drawn after an option's words, in `accessoryColor` (else `primary`): a link on a job tied to an employer.
+  - `sectionColumn` (headings that fold), `lockedWhen` with `lockedAction`, and `hideActionWhen` are the website's, to its own example in the tests (1 January 2027). A locked row ends with a lock, or with its own symbol where `accessoryIconColumn` gives it one. What is folded is forgotten as the drawer closes.
 - **Looks:**
-  - `look: 'highlight'`: the chosen row on the glass lozenge, with a semibold label: in `primary` on a page, and clear glass in a drawer, which is glass already.
+  - `look: 'highlight'`: the chosen row on the glass lozenge, which is all that marks it (its label was semibold until 0.10.38): in `primary` on a page, and clear glass in a drawer, which is glass already.
   - `look: 'field'`: one line with what is chosen, drawn by a form's own drop-down (`CmsDropdownChoice`), so it is glass where the site's fields are.
   - `look: 'check'`: tick boxes in each option's colour (a palette role or a CSS colour, else `primary`), filled with a tick when chosen. `checkShape: 'circle'` makes them round.
   - Unset, as before: tick boxes when choosing several, else a trailing tick.

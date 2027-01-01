@@ -154,6 +154,8 @@ public struct CmsPrimitive: Equatable, Identifiable {
     public var weight: String?
     /// Its size and weight are written here, and not the theme's for the name of its colour.
     public var ownLettering = false
+    /// Another of the theme's names, `color.<name>`, that says how large and heavy it is in place of its colour's.
+    public var letteredAs: String?
     public var lines: Int?
     public var reserveLines = false
     public var minScale: Double?
@@ -1130,6 +1132,7 @@ public enum CmsPrimitives {
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.text)
                 node.weight = CmsPrimitives.oneOf(n["weight"], CmsPrimitives.weights)
                 node.ownLettering = n.string("lettering") == "own"
+                node.letteredAs = n.string("lettering").flatMap { CmsColourName($0).flatMap { $0.isRole || $0.variant != nil ? nil : "color." + $0.name } }
                 node.lines = n.double("lines").flatMap { $0 >= 1 ? Int($0) : nil }
                 node.reserveLines = n.bool("reserveLines") == true
                 node.minScale = n.double("minScale").flatMap { $0 >= 0.5 && $0 < 1 ? $0 : nil }
@@ -1266,6 +1269,8 @@ public enum CmsPrimitives {
                 node.material = material
                 node.waiting = iconWaiting && (name ?? "").isEmpty && (sf ?? "").isEmpty && (material ?? "").isEmpty
                 node.size = n.double("size").flatMap { $0 > 0 ? $0 : nil } ?? 20
+                // Its drawing whole in a square of that size, and not as a letter that large, whose width is its own.
+                node.fit = CmsPrimitives.oneOf(n["fit"], ["fit"])
                 node.weight = CmsPrimitives.oneOf(n["weight"], CmsPrimitives.weights)
                 node.color = CmsPrimitives.colorSpec(n["color"], valueOf: val) ?? .role(.text)
                 if let rawRotate = n["rotate"] {

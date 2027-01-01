@@ -177,6 +177,19 @@ final class CmsThemeTokensTests: XCTestCase {
         }
     }
 
+    /// A row's words step down on a phone narrower than so many points, as wac's own list does, and so does all that follows the name.
+    func testWordsAreSmallerOnNarrowerScreensAsOnTheWeb() throws {
+        let sized = try XCTUnwrap(try table()["sized"] as? [String: Any]), site = try config(try XCTUnwrap(sized["theme"]))
+        for case let want as [String: Any] in try XCTUnwrap(sized["at"] as? [Any]) {
+            let width = try XCTUnwrap(want["width"] as? Double), config = site.at(width: width)
+            for (name, size) in try XCTUnwrap(want["names"] as? [String: Any]) { XCTAssertEqual(config.tokens.lettering(of: name)?.size, size as? Double, "\(name) at \(width)") }
+            XCTAssertEqual(config.tokens.lettering(of: .formLabel)?.size, want["label"] as? Double, "the part, at \(width)")
+            XCTAssertEqual(CmsCardStyles.get(CmsCardStyles.resolve(config: config, name: "entry").json, ["title", "size"])?.doubleValue, want["card"] as? Double, "a card's title, at \(width)")
+            XCTAssertEqual(config.listStyle(block: "rows").style.title?.size, want["list"] as? Double, "a list's, at \(width)")
+        }
+        XCTAssertEqual(site.at(width: 800).semantic, site.semantic, "and as it is written on any wider")
+    }
+
     func testWordsAreLetteredAsOnTheWeb() throws {
         let cases = try XCTUnwrap(try table()["lettering"] as? [String: Any]), config = try config(try XCTUnwrap(cases["theme"]))
         func expected(_ value: Any?) -> CmsLettering? { (value as? [String: Any]).map { CmsLettering(size: $0["size"] as? Double, weight: $0["weight"] as? String) } }
@@ -327,5 +340,13 @@ final class CmsThemeTokensTests: XCTestCase {
         let theme = CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(json.utf8)))
         XCTAssertEqual([theme.onRaisedCards.part(.formLabel), theme.onRaisedCards.part(.formLine)], [theme.part(.formRaisedLabel), theme.part(.formRaisedLine)])
         XCTAssertEqual([theme.onRaisedSteps.part(.formLabel), theme.onRaisedSteps.part(.formLine)], [theme.part(.formLabel), theme.part(.formRaisedLine)])
+    }
+
+    /// As the website reads it (cmsThemeTokens.test.ts).
+    func testABadgesSymbolTakesTheSitesShareOfItsRound() throws {
+        func share(_ scale: String) throws -> CGFloat {
+            CmsPortalTheme(config: try JSONDecoder().decode(CmsPortalThemeConfig.self, from: Data(#"{"components":{"badge.icon":{"scale":\#(scale)}}}"#.utf8))).badgeScale
+        }
+        XCTAssertEqual(try ["0.47", "0.3", "0.2", "1", "\"0.5\""].map(share), [0.47, 0.3, 0.6, 0.6, 0.6]); XCTAssertEqual(CmsPortalTheme(config: nil).badgeScale, 0.6)
     }
 }

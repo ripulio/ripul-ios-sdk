@@ -65,8 +65,10 @@ extension CmsPortalTheme {
         return partLettering[part].map { font($0) }
     }
 
-    /// How a text of a layout is lettered by the name of its colour. Nil where that says nothing, or the text asks for its own.
+    /// How a text of a layout is lettered by the name of its colour, or by the name it gives for that. Nil where that says nothing, or the
+    /// text asks for its own.
     func lettering(of node: CmsPrimitive) -> CmsLettering? {
+        if let name = node.letteredAs { return isHostTheme ? nil : ownLettering[name] }
         guard !isHostTheme, !node.ownLettering, case .role(let role)? = node.color else { return nil }
         return ownLettering[role.rawValue]
     }

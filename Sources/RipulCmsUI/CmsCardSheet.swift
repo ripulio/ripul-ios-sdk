@@ -34,6 +34,8 @@ extension EnvironmentValues {
 
     /// The site's own colour for the symbol on a badge (`badge.icon`); nil for black or white, whichever is read on it.
     @Entry var cmsBadgeInk: Color?
+    /// And how much of its round the symbol takes.
+    @Entry var cmsBadgeScale: CGFloat = 0.6
 
     var cmsBadgeImages: [String: Image] {
         get { self[BadgeImagesKey.self] }

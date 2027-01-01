@@ -875,7 +875,7 @@ struct CmsCardFace: View {
         if let body = parts.body { line(body, look: "body", color: tone?.text, relativeTo: .body).modifier(CmsPieceMark("line.body")) }
         if let value = parts.value { line(value, look: "value", color: tone?.text, relativeTo: .largeTitle).modifier(CmsPieceMark("line.value")) }
         if let figures = parts.figures, let summaries = breakdowns(for: figures) {
-            CmsCardBreakdowns(values: summaries, foreground: tone?.text ?? style.color("figures", "valueColor"), theme: runtime.theme)
+            CmsCardBreakdowns(values: summaries, foreground: tone?.text ?? style.color("figures", "valueColor"), theme: runtime.theme, runtime: runtime)
         } else if let figures = parts.figures, !figures.isEmpty {
             CmsSideBySide(spacing: style.number("figures", "gap"), alignment: .top) {
                 ForEach(figures.indices, id: \.self) { i in

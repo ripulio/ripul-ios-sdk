@@ -30,7 +30,7 @@ extension CmsChoiceList {
     /// Nothing of it left: nil, and the list starts as it would for anybody.
     func restored(_ kept: CmsRememberedChoice?, _ options: [CmsChoiceOption]) -> [String]? {
         guard let chosen = kept?.selection else { return nil }
-        let live = options.filter { !$0.placeholder && $0.predicate == nil }.map(\.id)
+        let live = options.filter { !$0.placeholder && !$0.locked && $0.predicate == nil }.map(\.id)
         let next = selectNewOptions ? refreshed(chosen, previous: Set(kept?.known ?? live), available: live)
             : Array(chosen.filter(Set(live).contains).prefix(multi ? .max : 1))
         return next.count < max(minSelected, chosen.isEmpty ? 0 : 1) ? nil : next

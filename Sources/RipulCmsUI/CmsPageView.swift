@@ -559,6 +559,7 @@ struct CmsPageBody: View {
     @Environment(\.cmsOverTabBar) private var overTabBar
     @Environment(\.cmsViewportWidth) private var viewportWidth
     @Environment(\.cmsViewportHeight) private var viewportHeight
+    @Environment(\.ripulPhone) private var phone
     #if os(iOS)
     @Environment(\.cmsBackArrow) private var backArrow
     #endif
@@ -611,6 +612,8 @@ struct CmsPageBody: View {
         // scrolls up over it (CmsPinnedLayers).
         let pinned = CmsLevers.pinnedBlock(page.blocks)
         let fixed = isStackDestination && pinned?.id == CmsMasthead.pageBlockId ? pinned : nil
+        // A slim one that comes as the page is scrolled. A page whose own stays at the top has no need of it.
+        let scrolled = fixed == nil && !embeddedInScrollView ? CmsMasthead.scrolledBlock(page) : nil
         let leading = CmsMasthead.style(runtime.themeConfig, named: fixed?.props.string("style"))
             .placingTitle(fixed?.props.string("titlePlacement")).leadingTitle && fixed != nil
         // The page's own frame (the web's page container): its padding is the
@@ -645,6 +648,7 @@ struct CmsPageBody: View {
                 }
             } else if pinned == nil,
                       topBleedId == nil,
+                      scrolled == nil,
                       // The rows keep clear of the button by measuring it in the space of one scroll view.
                       !avoidRows,
                       let blocks = parts.body,
@@ -667,6 +671,7 @@ struct CmsPageBody: View {
                         blocks: parts.body,
                         pinned: pinned,
                         fixed: fixed,
+                        scrolled: nil,
                         topBleedId: topBleedId,
                         floating: floating,
                         avoidRows: avoidRows,
@@ -680,6 +685,7 @@ struct CmsPageBody: View {
                     blocks: parts.body,
                     pinned: pinned,
                     fixed: fixed,
+                    scrolled: scrolled,
                     topBleedId: topBleedId,
                     floating: floating,
                     avoidRows: avoidRows,
@@ -700,6 +706,8 @@ struct CmsPageBody: View {
             }
         }
         .modifier(CmsPagePlaceModifier(pageId: page.id))
+        // The sizes of its words may be others on a screen of another width: an iPhone Duo as it is opened, or another phone in Sites.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in runtime.updateWidth(phone?.size.width ?? RipulScreenMeasures.viewportWidth) }
         .onAppear {
             runtime.selling?.shown(page)
             runtime.pageOpenedSubject.send(page.slug)
@@ -869,6 +877,7 @@ struct CmsPageBody: View {
         blocks: CmsPageBlocks?,
         pinned: CmsBlock?,
         fixed: CmsBlock?,
+        scrolled: CmsBlock?,
         topBleedId: String?,
         floating: CmsBlock?,
         avoidRows: Bool,
@@ -877,11 +886,11 @@ struct CmsPageBody: View {
         margin: CGFloat
     ) -> some View {
         let body = { (viewport: CGFloat, topInset: CGFloat) in
-            scrollBody(blocks: blocks, pinned: pinned, fixed: fixed, topBleedId: topBleedId, floating: floating,
+            scrollBody(blocks: blocks, pinned: pinned, fixed: fixed, scrolled: scrolled, topBleedId: topBleedId, floating: floating,
                        avoidRows: avoidRows, rootInsets: rootInsets, rootMaxWidth: rootMaxWidth, margin: margin,
                        viewport: viewport, topInset: topInset)
         }
-        if pinned != nil || topBleedId != nil {
+        if pinned != nil || topBleedId != nil || scrolled != nil {
             // The band is laid out from these two numbers, so they are read in place: the first frame has them.
             // scroll-ok: around the scroll view, never inside it
             GeometryReader { geometry in
@@ -897,6 +906,7 @@ struct CmsPageBody: View {
         blocks: CmsPageBlocks?,
         pinned: CmsBlock?,
         fixed: CmsBlock?,
+        scrolled: CmsBlock?,
         topBleedId: String?,
         floating: CmsBlock?,
         avoidRows: Bool,
@@ -960,6 +970,9 @@ struct CmsPageBody: View {
                     CmsBlockContainerView(container: blocks)
                         .padding(margin)
                         .frame(maxWidth: .infinity, alignment: rootMaxWidth != nil ? .top : .topLeading)
+                        #if os(iOS)
+                        .background { if scrolled != nil { CmsScrollTrackerProbe(tracker: scrollTracker) } }
+                        #endif
                 }
             } else {
                 Text("Page '\(page.slug)' has no blocks body")
@@ -985,6 +998,7 @@ struct CmsPageBody: View {
         .modifier(CmsFixedPageBand(block: fixed, next: Self.goesOn(from: fixed, in: blocks, frame: page.blocks?.containerFrame, theme: runtime.themeConfig), top: topInset, margin: margin,
                                    gap: page.blocks?.containerFrame?.gapPoints ?? 16,
                                    radius: runtime.theme.cardRadius))
+        .modifier(CmsScrolledMasthead(block: scrolled, tracker: scrollTracker, top: topInset))
         // What a bleeding block gives back: the page's own side padding when it sets one.
         .environment(\.cmsPageMargin, rootInsets?.leading ?? 16)
         .environment(\.cmsFloatingActionFrame, avoidRows ? floatingFrame : .zero)
@@ -1243,6 +1257,44 @@ private struct CmsFixedPageBand: ViewModifier {
                 #if os(iOS)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 #endif
+        } else {
+            content
+        }
+    }
+}
+
+/// A page's `scrolledMasthead`: a slim header that comes in over the top once what follows the page's first block has come up to where
+/// it ends, and goes again as the page is pulled back down. The page goes under it, as under the bar of one of Apple's own pages, and a
+/// tab whose own header is tall keeps its name in sight. Only its coming and going are state here, never the scroll itself.
+private struct CmsScrolledMasthead: ViewModifier {
+    let block: CmsBlock?
+    let tracker: CmsScrollTracker
+    let top: CGFloat
+    @State private var isShown = false
+    @State private var height: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let block {
+            content
+                .overlay(alignment: .top) {
+                    CmsMastheadBlockView(block: block)
+                        .environment(\.cmsBleed, .underStatusBar(top))
+                        // As large as the system's own bars let their words grow.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        .opacity(isShown ? 1 : 0)
+                        .allowsHitTesting(isShown)
+                        .accessibilityHidden(!isShown)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .ignoresSafeArea(edges: .top)
+                }
+                .onReceive(tracker.$scrolled) { scrolled in
+                    let shows = CmsPinnedGeometry.comesIn(scrolled: scrolled, next: tracker.coverTop, header: height - top, isIn: isShown)
+                    guard height > 0, shows != isShown else { return }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { isShown = shows }
+                }
         } else {
             content
         }

@@ -1265,9 +1265,15 @@ struct CmsPrimitiveDrawnBody: View {
             let size = CGFloat(node.size ?? 20)
             Circle().fill(theme.surfaceMuted).frame(width: size, height: size)
         } else if let symbol = node.sf ?? node.name.map({ CmsNavIcon.symbol(for: $0) ?? $0 }) {
-            let glyph = Image(systemName: symbol)
-                .font(.system(size: CGFloat(node.size ?? 20), weight: explicitWeight ?? .regular))
-                .foregroundStyle(resolveColor(node.color, defaultRole: .text))
+            let size = CGFloat(node.size ?? 20), weight = explicitWeight ?? .regular
+            let glyph = Group {
+                if node.fit == "fit" {
+                    Image(systemName: symbol).resizable().scaledToFit().fontWeight(weight).frame(width: size, height: size)
+                } else {
+                    Image(systemName: symbol).font(.system(size: size, weight: weight))
+                }
+            }
+            .foregroundStyle(resolveColor(node.color, defaultRole: .text))
             if let degrees = node.rotate {
                 CmsRotatableIcon(glyph: glyph, degrees: degrees)
             } else if let effect = node.effect {

@@ -70,6 +70,20 @@ final class CmsCalendarDecorationsTests: XCTestCase {
         XCTAssertEqual(mark(ring, count: 3)?.labels, ["Cafe", "Deli"])
     }
 
+    /// A day's icons stand in the order of the site's own jobs, and not as its entries were read (1 January 2027). The web's test has the same rows.
+    func testADaysMarkersStandInTheOrderOfAColumn() throws {
+        let placed: [[String: Any]] = [["job": "Café", "at": 3], ["job": "Shop", "at": "1"], ["job": "Bar"], ["job": "Pub", "at": 0], ["job": "Inn", "at": "x"]]
+        let rows = rows(placed.map { $0.merging(["day": "2026-10-05"]) { a, _ in a } })
+        func shown(_ more: [String: Any]) throws -> [String] {
+            let markers = D.markers(json(["keyColumn": "job", "max": 4].merging(more) { $1 }))
+            return try XCTUnwrap(D.decorate(rows: rows, dateColumn: "day", fill: nil, markers: markers)["2026-10-05"]).markers.map(\.key)
+        }
+        XCTAssertEqual(try shown(["orderColumn": "at"]), ["Pub", "Shop", "Café", "Bar"])
+        XCTAssertEqual(try shown([:]), ["Café", "Shop", "Bar", "Pub"]); XCTAssertEqual(try shown(["orderColumn": "nowhere"]), ["Café", "Shop", "Bar", "Pub"])
+        XCTAssertEqual(D.markers(json(["keyColumn": "job", "accessoryColor": "color.recordEvent", "overflowColor": "nope"]))?.accessoryColor, "color.recordEvent")
+        XCTAssertNil(D.markers(json(["keyColumn": "job", "overflowColor": "nope"]))?.overflowColor)
+    }
+
     func testTitleMarkersDeduplicateBeforeCountingOverflowAndSkipBlankKeys() throws {
         let config = json(["column": "chosen", "keyColumn": "id", "iconColumn": "icon",
                            "colorColumn": "ink", "labelColumn": "name", "look": "images",

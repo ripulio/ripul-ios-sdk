@@ -60,18 +60,35 @@ final class CmsSidebarTests: XCTestCase {
 
     func testQuerySymbolsUseTheFirstDistinctRowAndLeaveOtherListsAlone() throws {
         let rows = [
-            props(##"{"id":1,"badge":"  cup.and.saucer.fill ","ink":"#256C66","name":"Cafe"}"##),
+            props(##"{"id":1,"badge":"  cup.and.saucer.fill ","ink":"#256C66","name":"Cafe","tie":"link"}"##),
             props(#"{"id":1,"badge":"bag.fill","name":"Second role"}"#),
             props(#"{"id":2,"badge":"  "}"#),
             props(#"{"id":3,"badge":false}"#)
         ]
-        let config = props(#"{"valueColumn":"id","labelColumn":"name","iconColumn":"badge","colorColumn":"ink"}"#)
+        let config = props(#"{"valueColumn":"id","labelColumn":"name","iconColumn":"badge","colorColumn":"ink","accessoryIconColumn":"tie"}"#)
         let options = CmsChoiceList.queryOptions(rows, props: config)
         XCTAssertEqual(options.map(\.id), ["1", "2", "3"])
         XCTAssertEqual(options.compactMap(\.symbol), ["cup.and.saucer.fill"])
+        XCTAssertEqual(options.map(\.accessory), ["link", nil, nil])
         XCTAssertEqual(options.first?.color, "#256C66")
         XCTAssertEqual(options.first?.row, rows.first)
         XCTAssertTrue(CmsChoiceList.queryOptions(rows, props: ["valueColumn": .string("id")]).allSatisfy { $0.symbol == nil })
+    }
+
+    /// The website's own example (CalendarAndRichListExtensions.test.ts): headings, a locked one and one without its button.
+    func testHeadingsLocksAndRowsWithoutTheirButton() {
+        let rows = [props(#"{"id":"a","name":"Alpha","group_name":"Active","is_locked":false,"archived":"0"}"#), props(#"{"id":"b","name":"Beta","group_name":"Archived","is_locked":false,"archived":"1"}"#),
+                    props(#"{"id":"c","name":"Gamma","group_name":"Active","is_locked":true,"archived":"0"}"#)]
+        let config = props(#"{"valueColumn":"id","labelColumn":"name","selectionMode":"multi","defaultSelection":"all","selectNewOptions":true,"remember":true,"sectionColumn":"group_name","lockedWhen":{"column":"is_locked","truthy":true},"hideActionWhen":{"column":"archived","equals":"1"}}"#)
+        let options = CmsChoiceList.queryOptions(rows, props: config), list = CmsChoiceList(config)
+        XCTAssertEqual(options.map(\.section), ["Active", "Archived", "Active"]); XCTAssertEqual(options.map(\.locked), [false, false, true]); XCTAssertEqual(options.map(\.hidesAction), [false, true, false])
+        XCTAssertEqual(CmsChoiceList.groups(options).map(\.section), ["Active", "Archived"]); XCTAssertEqual(CmsChoiceList.groups(options).map { $0.options.map(\.id) }, [["a", "c"], ["b"]])
+        XCTAssertEqual(list.initialSelection(options), ["a", "b"], "a locked one is never ticked")
+        XCTAssertEqual(list.restored(.init(selection: ["a", "c"], known: ["a", "b", "c"]), options), ["a"], "nor one that was locked since")
+        XCTAssertEqual(CmsChoiceList.groups(CmsChoiceList.queryOptions(rows, props: ["valueColumn": .string("id")])).count, 1, "no headings: one list of them")
+        for (rule, row, so) in [(#"{"column":"x","truthy":false}"#, #"{"x":"0"}"#, true), (#"{"column":"x"}"#, #"{"x":"No"}"#, false), (#"{"column":"x"}"#, #"{"x":2}"#, true), (#"{"column":"x"}"#, "{}", false), (#"{"equals":"1"}"#, #"{"x":"1"}"#, false)] {
+            XCTAssertEqual(CmsChoiceList.isSo(props(rule), props(row)), so, rule + row)
+        }
     }
 
     // MARK: Choosing

@@ -187,6 +187,12 @@ public struct CmsLettering: Hashable, Sendable {
     /// A token that says this of it, and keeps the rest of what it says. One that says no more than its link is that link again.
     package func said(by token: CmsJSON?) -> CmsJSON? {
         var o = token?.objectValue ?? token.map { ["light": $0] } ?? [:]
+        // Made larger or smaller, it is so on every screen: a narrower one keeps its share of the size, in whole points.
+        if let below = o["sizeBelow"]?.objectValue {
+            if let size, let was = o["size"]?.doubleValue, was > 0, size != was {
+                o["sizeBelow"] = .object(below.mapValues { own in own.doubleValue.map { .number(min(max(($0 * size / was).rounded(), Self.sizes.lowerBound), Self.sizes.upperBound)) } ?? own })
+            } else if size == nil { o["sizeBelow"] = nil }
+        }
         o["size"] = size.map(CmsJSON.number)
         o["weight"] = weight.map(CmsJSON.string)
         o["font"] = font.map(CmsJSON.string)
@@ -195,6 +201,29 @@ public struct CmsLettering: Hashable, Sendable {
 
     /// This, and what `other` says where this says nothing.
     func over(_ other: CmsLettering?) -> CmsLettering { CmsLettering(size: size ?? other?.size, weight: weight ?? other?.weight, font: font ?? other?.font) }
+
+    /// The screens a token has a size of its own for, narrowest first (`sizeBelow`: the size on one narrower than so many points, by that
+    /// width). What no screen or no text can have is left out.
+    static func narrow(_ token: CmsJSON) -> [(below: Double, size: Double)] {
+        (token.objectValue?["sizeBelow"]?.objectValue ?? [:]).compactMap { width, size in
+            guard width.range(of: "^[1-9][0-9]{2,3}$", options: .regularExpression) != nil, let below = Double(width),
+                  let size = size.doubleValue, sizes.contains(size) else { return nil }
+            return (below, size)
+        }.sorted { $0.below < $1.below }
+    }
+
+    /// A theme's meanings, or its parts, as a screen this wide has them: each with a size for one as narrow is that large. Nil where
+    /// nothing is. The web's `themeAt`.
+    package static func at(width: Double, _ tokens: [String: CmsJSON]?) -> [String: CmsJSON]? {
+        var out = tokens, changed = false
+        for (name, token) in tokens ?? [:] {
+            guard let own = narrow(token).first(where: { width < $0.below })?.size, var o = token.objectValue, o["size"]?.doubleValue != own else { continue }
+            o["size"] = .number(own)
+            out?[name] = .object(o)
+            changed = true
+        }
+        return changed ? out : nil
+    }
 
     /// The nearest of the CMS's own text sizes, which says how it grows with the phone's.
     public static func style(near size: Double) -> String {

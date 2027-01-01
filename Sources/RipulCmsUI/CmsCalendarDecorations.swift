@@ -107,6 +107,8 @@ enum CmsCalendarDecorations {
         /// `markerGap`, which stops it at half a marker.
         var gap: Double = 2
         var overflow: MarkerOverflow = .count
+        /// What "+n" is written in on a badge of its own; nil = the site's primary colour.
+        var overflowColor: String?
         var border: MarkerBorder? = nil
         var imageShape: ImageShape = .circle
         var onlyWithFill: Bool = false
@@ -120,6 +122,10 @@ enum CmsCalendarDecorations {
         var iconColumn: String? = nil
         /// An independent glyph on the date, outside the distinct marker count.
         var accessoryIconColumn: String? = nil
+        /// The colour of that symbol; nil = the ink of the calendar's surface.
+        var accessoryColor: String? = nil
+        /// The column whose number says which of a day's markers comes first, the lowest. Nil = as the rows come.
+        var orderColumn: String? = nil
 
         /// Whether markers draw images (or their placeholders) rather than plain dots; icons are sized as images are.
         var usesImages: Bool { look == .images || (look == .auto && (!image.isEmpty || iconColumn != nil)) }
@@ -261,6 +267,7 @@ enum CmsCalendarDecorations {
                        placement: obj["placement"]?.stringValue.flatMap(MarkerPlacement.init(rawValue:)) ?? .below,
                        gap: obj["gap"]?.doubleValue.flatMap { $0.isFinite ? $0 : nil } ?? 2,
                        overflow: obj["overflow"]?.stringValue.flatMap(MarkerOverflow.init(rawValue:)) ?? .count,
+                       overflowColor: color(obj["overflowColor"]),
                        border: border,
                        imageShape: obj["imageShape"]?.stringValue.flatMap(ImageShape.init(rawValue:)) ?? .circle,
                        onlyWithFill: obj["onlyWithFill"]?.boolValue ?? false,
@@ -268,7 +275,9 @@ enum CmsCalendarDecorations {
                        imageFallback: obj["imageFallback"]?.stringValue.flatMap(ImageFallback.init(rawValue:)) ?? .placeholder,
                        labelColumn: obj.words("label"),
                        iconColumn: text(obj["iconColumn"]),
-                       accessoryIconColumn: text(obj["accessoryIconColumn"]))
+                       accessoryIconColumn: text(obj["accessoryIconColumn"]),
+                       accessoryColor: color(obj["accessoryColor"]),
+                       orderColumn: text(obj["orderColumn"]))
     }
 
     /// The space between markers: as written, but never overlapping past half
@@ -620,7 +629,7 @@ enum CmsCalendarDecorations {
         for day in Set(best.keys).union(keys.keys).union(ringBest.keys).union(accessories.keys).union(written.keys) {
             let dayFill = best[day].flatMap { fill?.values[$0] }
             // `onlyWithFill`: markers only on a day that has a fill colour.
-            let all = markers?.onlyWithFill == true && dayFill == nil ? [] : (keys[day] ?? [])
+            let all = markers?.onlyWithFill == true && dayFill == nil ? [] : inOrder(keys[day] ?? [], markers?.orderColumn)
             let shown = markers.map { config in
                 all.prefix(max).map { marker($0.0, row: $0.1, config: config) }
             } ?? []
@@ -641,6 +650,16 @@ enum CmsCalendarDecorations {
                            ring: mark, accessoryIcon: accessories[day], names: said.0, moreNames: said.1)
         }
         return out
+    }
+
+    /// A day's markers by the number their rows have for it, the lowest first and one with none last; otherwise as the rows came.
+    private static func inOrder(_ keys: [(String, [String: CmsJSON])], _ column: String?) -> [(String, [String: CmsJSON])] {
+        guard let column, keys.count > 1 else { return keys }
+        func place(_ row: [String: CmsJSON]) -> Double {
+            cellText(row[column]).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }.flatMap { $0.isFinite ? $0 : nil } ?? .greatestFiniteMagnitude
+        }
+        return keys.enumerated().map { (at: $0.offset, place: place($0.element.1), key: $0.element) }
+            .sorted { ($0.place, $0.at) < ($1.place, $1.at) }.map(\.key)
     }
 
     /// What follows the shown markers: "+n", "+", or nothing (the web's `markerOverflowText`).

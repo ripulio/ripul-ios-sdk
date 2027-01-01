@@ -25,6 +25,8 @@ struct CmsSimpleCalendarBlockView: View {
     @State private var choosingRange = false
     @State private var showingKey = false
     @Environment(\.cmsReportFoldSignal) private var foldSignal
+    /// Of the room under a month, what rolls up with it.
+    private static let rolledRoom: CGFloat = 9
     @State private var revealSignal = 0
     #if os(iOS)
     /// The header arrows' last page, which the pager slides on and settles.
@@ -182,7 +184,9 @@ struct CmsSimpleCalendarBlockView: View {
             }
             if displayMode != "slim" { legend }
         }
-        .padding(12)
+        .padding([.horizontal, .top], 12)
+        // Most of the room under a month that rolls up goes with it, so the row that stays is near the card under it.
+        .padding(.bottom, foldSignal == nil ? 12 : 12 - Self.rolledRoom)
         // A report's header is a row of buttons 40 tall, with room of its own over its icons.
         .padding(.top, reportPeriod == nil || bleed == nil ? 0 : -6)
         // Bleeding under the status bar: the content stays below it.
@@ -379,7 +383,7 @@ struct CmsSimpleCalendarBlockView: View {
         #if os(iOS)
         if let foldSignal {
             CmsReportFold(period: period, scrollSignal: foldSignal, revealSignal: revealSignal) {
-                reportChart(period, config: config, ink: ink, accent: accent)
+                reportChart(period, config: config, ink: ink, accent: accent).padding(.bottom, Self.rolledRoom)
             }
         } else {
             reportChart(period, config: config, ink: ink, accent: accent)
@@ -1018,6 +1022,7 @@ struct CmsSimpleCalendarBlockView: View {
         }
         let markers = look.markers.map { markerRow(decoration, config: $0, look: look, sizing: sizing) }
         let placement = look.markers?.placement ?? .below
+        let accessoryColor = look.markers?.accessoryColor.flatMap { runtime.color($0) }
         let shape = look.shape(outset: 0)
 
         let number = Text("\(cal.component(.day, from: day))")
@@ -1065,7 +1070,7 @@ struct CmsSimpleCalendarBlockView: View {
                 if let icon = decoration?.accessoryIcon {
                     Image(systemName: CmsNavIcon.symbol(for: icon) ?? icon)
                         .resizable().scaledToFit()
-                        .foregroundColor(surfaceText ?? runtime.theme.primary)
+                        .foregroundColor(accessoryColor ?? surfaceText ?? runtime.theme.primary)
                         .frame(width: look.markerSize,
                                height: decoration?.hasMarkers == true ? look.accessorySize : look.markerSize)
                         .offset(y: decoration?.hasMarkers == true
@@ -1450,7 +1455,7 @@ struct CmsSimpleCalendarBlockView: View {
                     .font(runtime.theme.font(exactly: size * 0.58, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.45)
-                    .foregroundColor(runtime.theme.primary)
+                    .foregroundColor(config.overflowColor.flatMap { runtime.color($0) } ?? runtime.theme.primary)
                     .frame(width: size, height: size)
                     .background(Circle().fill(imageBackground ?? runtime.theme.paper)
                         .padding(-(border?.0 ?? 0)))
@@ -1997,6 +2002,7 @@ struct CmsDayLook {
 struct CmsMarkerView: View {
     @Environment(\.cmsBadgeImages) private var badgeImages
     @Environment(\.cmsBadgeInk) private var badgeInk
+    @Environment(\.cmsBadgeScale) private var badgeScale
     /// A local symbol needs neither a remote image source nor an image cache.
     static func badge(_ name: String, color: Color, size: CGFloat) -> Self {
         Self(candidates: [], color: color, size: size, request: 0, cache: nil, fallback: .icon(name))
@@ -2106,7 +2112,7 @@ struct CmsMarkerView: View {
                             } else {
                                 Image(systemName: CmsNavIcon.symbol(for: name) ?? name)
                                     .resizable().scaledToFit().fontWeight(.semibold)
-                                    .frame(width: (size * 0.6).rounded(), height: (size * 0.6).rounded())
+                                    .frame(width: (size * badgeScale).rounded(), height: (size * badgeScale).rounded())
                                     .foregroundColor(badgeInk ?? CmsDayLook.autoText(on: color))
                             }
                         }

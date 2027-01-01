@@ -68,12 +68,15 @@ The app follows at once. On a phone: Control Centre → Text Size, which can als
 
 The same rules since 31 December 2026 (`CmsWholeWords.kt`, and `cmsReadsLarge` for "one under another", from 1.5 times the usual size):
 words whole in text nodes, a card's figures, totals and buttons, a breakdown, a form's heading and the calendar's weekday names; a card's
-figures and buttons, a breakdown and a choice's row stacked; a tall pinned block let go (`CmsPinnedLayers`), when the clock takes the
-page's own colours; a floating button's menu held at 1.35. A tab's name grows to 1.3 and gives way before it is cut, since Material's
+figures and buttons, a breakdown, a choice's row and a numbered card's heading stacked, the circle of its number as large as the number; a tall
+pinned block let go (`CmsPinnedLayers`), when the clock takes the page's own colours, and of a pushed page's header or a form's all but the row
+with Back, which stays on the header's fill (1 January 2027); a title that shares Back's row (`titlePlacement`) under it, with the header to
+itself; a floating button's menu held at 1.35. A tab's name grows to 1.3 and gives way before it is cut, since Material's
 bar scales it where iOS's doesn't. An icon in a line of words grows with them (`Dp.withWords()`), as one sized by a text style does here. A
 calendar's days grow to 1.15 and no further. A text with a `height` of its own is as tall as its words need: here one that is taller than
 that is cut to "…". And no word is broken in a text with more words than it has `lines` for, which is only cut at its end: here
-"Contracts – 2026" under a folder is "Contr" over "acts". `adb shell settings put system font_scale 2.0` is the largest there is.
+"Contracts – 2026" under a folder is "Contr" over "acts". An amount with a `minScale` and any number of lines is kept whole too: here it is broken
+by the letter. `adb shell settings put system font_scale 2.0` is the largest there is.
 
 ## VoiceOver
 

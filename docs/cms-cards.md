@@ -72,6 +72,7 @@ The web half is `chrome-extension/src/cms/blocks/cards/`. The shared shapes are 
   - `rows` checks whether a query has rows.
 - **Variants:**
   - **Which applies:** a variant shown on request (`show`, kept while the row is the same), else the first whose `when` holds. A variant with no `when` shows only on request.
+  - **What a figure is made of** (`breakdownColumn`): a pop-over over the figure, as tall as its words. Where its lines would take more than half the screen they scroll, and the total stays in sight under them: until 0.10.38 a month of seven jobs had its total under the fold, with nothing to say so. A line has its marker by its `key` (`breakdownMarkers`). The rules between the columns are placed by the figures themselves: an empty row in the grid, to measure the columns by, made the card a third taller than what it says, since a grid asked for its ideal size gives each of its columns as much (`CmsCardBreakdownTests` measures it as a pop-over does).
   - **Replacing parts:** a part the variant sets replaces the card's. An empty list, such as `figures: []`, clears it.
   - **While a mutation runs:** a run with `pending` shows that variant meanwhile.
   - **Running a button** clears a variant shown on request.

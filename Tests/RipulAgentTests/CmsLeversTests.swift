@@ -9,6 +9,18 @@ import RipulCmsCore
 /// page titles, bleeding blocks, groups open by default, the floating button,
 /// and the built-in `{today}` and `{timeOfDay}` slots.
 final class CmsLeversTests: XCTestCase {
+    /// wac's Home keeps its greeting over the page once the cards have come up to it (1 January 2027). On an iPhone 13 mini its cards start
+    /// 211 points down the page, and the slim header ends 80 under the status bar.
+    func testASlimHeaderComesInAsTheCardsReachItAndGoesAtTheTop() {
+        func comes(_ scrolled: CGFloat, next: CGFloat? = 211, header: CGFloat = 80, isIn: Bool = false) -> Bool { CmsPinnedGeometry.comesIn(scrolled: scrolled, next: next, header: header, isIn: isIn) }
+        XCTAssertEqual([0, 60, 131, 132, 400].map { comes($0) }, [false, false, false, true, true])
+        XCTAssertEqual([132, 128, 127, 0].map { comes($0, isIn: true) }, [true, true, false, false], "a finger resting on the line doesn't have it flicker")
+        // A first block shorter than the slim header: as soon as the page moves, and never at its top or pulled down past it.
+        XCTAssertEqual([-60, 0, 1, 2].map { comes($0, next: 40) }, [false, false, false, true]); XCTAssertFalse(comes(0, next: 40, isIn: true))
+        // A page whose first block goes with it: once as much of the page has gone.
+        XCTAssertEqual([0, 79, 81].map { comes($0, next: nil) }, [false, false, true])
+    }
+
     /// A pushed page's header stays while the page has room under it (B202): the Money manager's is over half of a small iPhone, and one
     /// that isn't kept scrolls away, all but Back.
     func testAPushedPagesHeaderStaysWhileThePageHasRoom() {

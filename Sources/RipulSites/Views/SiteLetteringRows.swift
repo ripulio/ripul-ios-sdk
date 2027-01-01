@@ -44,11 +44,12 @@ extension SiteSettingsRows {
                 guard what == "set" else { return }
                 switch to {
                 case Self.toTheme: context.workspace.changeInTheme(link.name)
-                case Self.toNew: context.nameAnew(home + ["color"], following: link.name)
+                case Self.toNew: context.nameAnew(home + [link.key], following: link.name)
                 case Self.toOwn: context.letter(home, itself: true, as: link.has, name: "Give It Its Own Size")
                 // The menu they are in was pressed, and nothing in that.
                 case "names": break
-                default: context.colour(home + ["color"], to: .string(to), name: "Use “\(SiteColourLink(to).title ?? to)”")
+                default: link.key == "color" ? context.colour(home + ["color"], to: .string(to), name: "Use “\(SiteColourLink(to).title ?? to)”")
+                    : context.set(home + [link.key], to: .string(to), name: "Use “\(SiteColourLink(to).title ?? to)”")
                 }
             }
             return true
@@ -72,13 +73,16 @@ extension SiteSettingsRows {
 
 extension SiteFieldContext {
     /// The name a text goes by, what the theme says with it of its size and weight, and whether the text has its own all the same.
-    struct Lettering { let name: String, title: String, has: CmsLettering, isOwn: Bool }
+    /// `key`: where the text has the name, which is its colour, or another it is only as large and heavy as.
+    struct Lettering { let name: String, title: String, has: CmsLettering, isOwn: Bool, key: SiteKey }
 
     /// Nil where no name says anything of it, and the text is as large and heavy as is set here.
     func lettering(ofPieceAt home: [SiteKey]) -> Lettering? {
-        guard let node = value(home)?.objectValue, node.string("kind") == "text", let colour = node.string("color"), let has = workspace.lettering(ofColour: colour),
-              case .theme(let name, _) = SiteColourLink(colour), let title = SiteColourLink(colour).title else { return nil }
-        return Lettering(name: name, title: title, has: has, isOwn: node.string("lettering") == "own")
+        guard let node = value(home)?.objectValue, node.string("kind") == "text" else { return nil }
+        let isOwn = node.string("lettering") == "own", other = isOwn ? nil : node.string("lettering")
+        guard let word = other ?? node.string("color"), let has = workspace.lettering(ofColour: word),
+              case .theme(let name, _) = SiteColourLink(word), let title = SiteColourLink(word).title else { return nil }
+        return Lettering(name: name, title: title, has: has, isOwn: isOwn, key: other == nil ? "color" : "lettering")
     }
 
     /// Give a text a size and weight of its own, which are those it has now, or have it follow its name again. Either way what is
@@ -112,7 +116,7 @@ extension SiteFieldContext {
     /// Give a text another colour. Where its size and weight came with the old one's name and don't with this, it keeps them.
     func colour(_ path: [SiteKey], to value: CmsJSON?, name: String) {
         let home = Array(path.dropLast())
-        guard path.last == "color", let had = lettering(ofPieceAt: home), !had.isOwn, value?.stringValue.flatMap(workspace.lettering(ofColour:)) == nil else { return set(path, to: value, name: name) }
+        guard path.last == "color", let had = lettering(ofPieceAt: home), !had.isOwn, had.key == "color", value?.stringValue.flatMap(workspace.lettering(ofColour:)) == nil else { return set(path, to: value, name: name) }
         let homes = everywhere([path]).map { Array($0.dropLast()) }, ref = ref
         workspace.editor.change(name) { site in
             homes.reduce(false) { did, home in

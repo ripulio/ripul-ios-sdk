@@ -545,6 +545,8 @@ public final class CmsRuntime: ObservableObject {
     package private(set) var siteTheme: CmsPortalThemeConfig?
     /// Whose version of the theme is drawn: the iPhone's own, but in an editor that shows another's.
     package private(set) var platform = CmsThemePlatform.ios
+    /// How wide the screen is that its pages are drawn on, once one of them has said (`updateWidth`).
+    private var pageWidth: CGFloat?
     private var fontsSub: AnyCancellable?
     /// What this site calls its product, its assistant, clocking in and clocking out. Set by the loader.
     @Published public internal(set) var words = CmsSiteWords()
@@ -620,7 +622,18 @@ public final class CmsRuntime: ObservableObject {
     @MainActor
     public func useTheme(_ config: CmsPortalThemeConfig?) {
         siteTheme = config
-        themeConfig = config?.on(platform)
+        themeConfig = config?.on(platform).at(width: pageWidth ?? RipulScreenMeasures.viewportWidth)
+        rebuildTheme()
+    }
+
+    /// The screen is this wide: an iPhone Duo was opened or shut, or a phone in Sites is another model. Drawn again only where the
+    /// theme has something of another size there.
+    @MainActor
+    package func updateWidth(_ width: CGFloat) {
+        guard width > 0, pageWidth != width else { return }
+        pageWidth = width
+        guard let now = siteTheme?.on(platform).at(width: width), now.semantic != themeConfig?.semantic || now.components != themeConfig?.components else { return }
+        themeConfig = now
         rebuildTheme()
     }
 

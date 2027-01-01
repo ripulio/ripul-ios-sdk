@@ -8,6 +8,13 @@ import SwiftUI
 // sidebar's idiom (clean rows, the chosen one on a glass lozenge, tick boxes
 // tinted with each option's colour), the filter panel WAC's RecordMenu is.
 
+private extension [String: CmsJSON] {
+    /// What a field says, trimmed: nil where it says nothing.
+    func said(_ key: String) -> String? {
+        string(key).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 /// One option of a choice list.
 struct CmsChoiceOption: Equatable, Identifiable {
     var value: String?
@@ -18,9 +25,17 @@ struct CmsChoiceOption: Equatable, Identifiable {
     var template = false
     /// A palette role or a CSS colour: the tick box's tint.
     var color: String?
+    /// A symbol after its words (`accessoryIconColumn`): what else is so of it, such as a link to somebody.
+    var accessory: String? = nil
     /// A date-period option: writes a date predicate instead of a value.
     var predicate: String?
     var placeholder: Bool
+    /// The heading it is under, one that folds (`sectionColumn`).
+    var section: String? = nil
+    /// Not to be chosen: a tap does the list's `lockedAction` (`lockedWhen`).
+    var locked = false
+    /// Without the row's button (`hideActionWhen`).
+    var hidesAction = false
     /// The row it came from (a query's), or `{ value, label }` for a written
     /// one: what `{column}` slots in a row action fill from.
     var row: [String: CmsJSON]
@@ -84,7 +99,7 @@ struct CmsChoiceList: Equatable {
                                        symbol: media?.string("symbol"), image: media?.string("image"),
                                        template: media?.bool("template") == true,
                                        color: o.string("color"), predicate: predicate,
-                                       placeholder: o.bool("placeholder") ?? false,
+                                       placeholder: o.bool("placeholder") ?? false, section: o.said("section"), locked: o.bool("locked") == true,
                                        row: ["value": .string(value ?? ""), "label": .string(label)])
             }
         }
@@ -105,19 +120,34 @@ struct CmsChoiceList: Equatable {
             let value = row[valueColumn].map { CmsCards.text($0) } ?? ""
             guard !value.isEmpty, seen.insert(value).inserted else { return nil }
             let label = CmsRowWords.says(words, row) { CmsCards.text($0) }
-            let symbol = props.string("iconColumn").flatMap { row.string($0) }?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return CmsChoiceOption(value: value, label: label.isEmpty ? value : label,
-                                   symbol: symbol?.isEmpty == false ? symbol : nil,
+            func said(_ column: String) -> String? { props.string(column).flatMap { row.said($0) } }
+            return CmsChoiceOption(value: value, label: label.isEmpty ? value : label, symbol: said("iconColumn"),
                                    color: props.string("colorColumn").flatMap { row[$0] }.map { CmsCards.text($0) },
-                                   placeholder: false, row: row)
+                                   accessory: said("accessoryIconColumn"), placeholder: false, section: said("sectionColumn"),
+                                   locked: isSo(props.object("lockedWhen"), row), hidesAction: isSo(props.object("hideActionWhen"), row), row: row)
+        }
+    }
+
+    /// The website's condition on an option's row: `{ column, equals }`, or `{ column, truthy }` for a column that says yes (or, false, one that doesn't).
+    static func isSo(_ rule: [String: CmsJSON]?, _ row: [String: CmsJSON]) -> Bool {
+        guard let rule, let column = rule.string("column"), !column.isEmpty else { return false }
+        let text = row[column].map { CmsCards.text($0) } ?? ""
+        if let wanted = rule["equals"] { return text == CmsCards.text(wanted) }
+        let yes = !["", "0", "false", "no"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        return rule.bool("truthy") == false ? !yes : yes
+    }
+
+    /// The options under their headings, each where its first option is. Without headings, one group of them all.
+    static func groups(_ options: [CmsChoiceOption]) -> [(section: String?, options: [CmsChoiceOption])] {
+        options.reduce(into: []) { groups, option in
+            if let at = groups.firstIndex(where: { $0.section == option.section }) { groups[at].options.append(option) } else { groups.append((option.section, [option])) }
         }
     }
 
     /// The choice the list starts with, once its options are known.
     func initialSelection(_ options: [CmsChoiceOption]) -> [String] {
-        // Never a placeholder or a period (a period follows the date parameter).
-        let live = options.filter { !$0.placeholder && $0.predicate == nil }
+        // Never a placeholder, one that is locked, or a period (a period follows the date parameter).
+        let live = options.filter { !$0.placeholder && !$0.locked && $0.predicate == nil }
         if defaultAll { return multi ? live.map(\.id) : Array(live.prefix(1).map(\.id)) }
         if defaultFirst { return Array(live.prefix(1).map(\.id)) }
         if let wanted = defaultSelection {
@@ -266,6 +296,9 @@ struct CmsListSelectorBlockView: View {
     @State private var rangeEnd = Date()
     /// The add row's own periods were asked for before they had come.
     @State private var awaitsCycles = false
+    /// The headings somebody has folded or opened here.
+    @State private var folded: [String: Bool] = [:]
+    @Environment(\.openURL) private var openURL
 
     /// The choice, kept in the runtime (`listChoices`) so every copy of the
     /// list shares it.
@@ -331,8 +364,9 @@ struct CmsListSelectorBlockView: View {
                 if !options.isEmpty { field(options) }
             } else {
                 addRow(isFirst: true)
-                ForEach(options) { option in
-                    row(option)
+                ForEach(CmsChoiceList.groups(options), id: \.section) { group in
+                    if let section = group.section { heading(section) }
+                    if group.section.map(isFolded) != true { ForEach(group.options) { row($0) } }
                 }
             }
             addRow(isFirst: false)
@@ -380,7 +414,8 @@ struct CmsListSelectorBlockView: View {
         if let querySlug {
             guard case .ok = runtime.state(for: querySlug) else { return nil }
         }
-        return options.map(\.id)
+        // One that opens later is new then, and is ticked as a new one is.
+        return options.filter { !$0.locked }.map(\.id)
     }
 
     private func seed(_ options: [CmsChoiceOption]) {
@@ -402,7 +437,26 @@ struct CmsListSelectorBlockView: View {
         }
     }
 
+    /// What a locked option does in place of being chosen: the website's `lockedAction`, a page, a pop-up, an address or something of the app's own, or only says so.
+    private func openLocked(_ option: CmsChoiceOption) {
+        let action = props.object("lockedAction"), done = { if props.bool("closeOnChoice") == true { runtime.closeDrawer() } }
+        if let modal = action?.said("modal") {
+            runtime.setSelectedRows(CmsCardAction.modalOpenKey(modal), rows: [["open": .bool(true)]])
+            done()
+        } else if let page = action?.said("page") {
+            runtime.closeDrawer()
+            runtime.navigate(toPage: page)
+        } else if let address = action?.said("url").flatMap(URL.init(string:)), ["http", "https"].contains(address.scheme?.lowercased() ?? "") {
+            openURL(address)
+        } else if let host = action?.said("host") {
+            runtime.invokeCardHostAction(host, params: ["value": .string(option.id)], row: option.row)
+        } else {
+            Task { await showNote(action?.said("message") ?? "\(option.label) is locked") }
+        }
+    }
+
     private func choose(_ option: CmsChoiceOption) {
+        if option.locked { return openLocked(option) }
         if option.placeholder {
             Task { await showNote("\(option.label) is coming soon") }
             return
@@ -500,7 +554,6 @@ struct CmsListSelectorBlockView: View {
 
     /// A row as it is read: its tick, its picture and its words. The whole of its height is pressed.
     private func rowFace(_ option: CmsChoiceOption, chosen: Bool) -> some View {
-        let highlight = list.look == "highlight"
         let ticks = list.look == "check" || (list.look == nil && list.multi && list.showCheckboxes)
         return HStack(spacing: leadingWidth == nil ? 12 : 0) {
             HStack(spacing: 12) {
@@ -509,10 +562,16 @@ struct CmsListSelectorBlockView: View {
             }
             .frame(width: leadingWidth, alignment: .leading)
             Text(option.label)
-                .font(runtime.theme.font(size: 16, weight: highlight && chosen ? .semibold : .medium))
+                .font(runtime.theme.font(size: 16, weight: .medium))
                 .foregroundStyle(option.placeholder ? runtime.theme.textSecondary : runtime.theme.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: 4)
+            if let accessory = CmsButtonMenu.symbolName(option.accessory) {
+                Image(systemName: accessory)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(runtime.color(props.string("accessoryColor")) ?? runtime.theme.color(role: .primary))
+                    .accessibilityHidden(true)
+            }
             if list.look == nil && !ticks && chosen {
                 Image(systemName: "checkmark")
                     .font(.system(size: 14, weight: .semibold))
@@ -596,13 +655,41 @@ struct CmsListSelectorBlockView: View {
         }
     }
 
+    private func isFolded(_ section: String) -> Bool { folded[section] ?? (props.bool("collapsedSectionsByDefault") == true) }
+
+    /// The heading over some of the options, which a tap folds them under.
+    private func heading(_ section: String) -> some View {
+        let isFolded = self.isFolded(section)
+        return Button { folded[section] = !isFolded } label: {
+            HStack(spacing: 8) {
+                Text(section).font(runtime.theme.font(size: 16, weight: .bold)).foregroundStyle(runtime.theme.textPrimary).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: isFolded ? "chevron.right" : "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(runtime.theme.textPrimary)
+                    .frame(width: 32)
+                    .accessibilityHidden(true)
+            }
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isFolded ? "Collapsed" : "Expanded")
+        .cmsInspectorID("Cms.listSelector.section")
+    }
+
     private func row(_ option: CmsChoiceOption) -> some View {
         let chosen = isChosen(option)
         return HStack(spacing: 10) {
             Button { choose(option) } label: { rowFace(option, chosen: chosen) }
             .buttonStyle(.plain)
             .accessibilityAddTraits(chosen ? .isSelected : [])
-            if let action = props.object("rowAction") {
+            .accessibilityHint(option.locked ? "Locked" : "")
+            if option.locked {
+                // One with a symbol of its own after its words says so by that.
+                if option.accessory == nil {
+                    Image(systemName: "lock").font(.system(size: 14)).foregroundStyle(runtime.theme.textSecondary).frame(width: 32).accessibilityHidden(true)
+                }
+            } else if let action = props.object("rowAction"), !option.hidesAction {
                 // `form` keeps its templates; the presenter fills them from the row.
                 CmsActionButtonBlockView(block: .action(id: "\(block.id).rowAction.\(option.id)",
                                                         props: filled(action, row: option.row)

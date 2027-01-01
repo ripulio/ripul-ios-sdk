@@ -40,6 +40,18 @@ final class SiteLetteringTests: XCTestCase {
         XCTAssertFalse(site.letter("text", CmsLettering(size: 18))); XCTAssertFalse(site.letter("teal", CmsLettering(size: 18)))
     }
 
+    /// Made larger, a name is so on a narrow phone too: there it keeps its share of the size. With no size of its own it has none there.
+    func testANameMadeLargerIsLargerOnANarrowPhoneToo() {
+        var site = site
+        site.set(["theme", "semantic", "rowTitle"], to: json(##"{"light":"text","size":16,"sizeBelow":{"420":15,"380":14}}"##))
+        XCTAssertTrue(site.letter("rowTitle", CmsLettering(size: 20)))
+        XCTAssertEqual(at(site, "semantic", "rowTitle"), json(##"{"light":"text","size":20,"sizeBelow":{"420":19,"380":18}}"##))
+        XCTAssertTrue(site.letter("rowTitle", CmsLettering(size: 20, weight: "bold")))
+        XCTAssertEqual(at(site, "semantic", "rowTitle"), json(##"{"light":"text","size":20,"weight":"bold","sizeBelow":{"420":19,"380":18}}"##), "its weight is no matter of its size")
+        XCTAssertTrue(site.letter("rowTitle", CmsLettering()))
+        XCTAssertEqual(at(site, "semantic", "rowTitle"), .string("text"))
+    }
+
     /// A form's part that the site gave no colour can have a size: it isn't given the usual colour with it.
     func testAPartIsLetteredWithoutAColour() {
         var site = site

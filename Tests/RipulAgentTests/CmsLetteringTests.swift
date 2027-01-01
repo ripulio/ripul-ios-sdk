@@ -35,6 +35,11 @@ final class CmsLetteringTests: XCTestCase {
         func node(_ json: String) throws -> CmsPrimitive { try XCTUnwrap(CmsPrimitives.resolve(try JSONDecoder().decode(CmsJSON.self, from: Data(json.utf8)), row: [:]).root) }
         XCTAssertEqual(theme.lettering(of: try node(#"{"kind":"text","text":"Tesco","color":"color.jobName","style":"footnote"}"#)), .init(size: 17, weight: "semibold"))
         XCTAssertNil(theme.lettering(of: try node(#"{"kind":"text","text":"Tesco","color":"color.jobName","style":"footnote","lettering":"own"}"#)), "one that asks for its own")
+        // An amount in the colour of its state, as large as the amounts are.
+        let amount = try node(#"{"kind":"text","text":"£75.00","color":"color.label","lettering":"color.bigJob"}"#)
+        XCTAssertEqual(theme.lettering(of: amount), .init(size: 22, weight: "semibold")); XCTAssertEqual(amount.color, .role(try XCTUnwrap(CmsPaletteRole(rawValue: "color.label"))))
+        XCTAssertNil(theme.lettering(of: try node(#"{"kind":"text","text":"Tesco","color":"color.plain","lettering":"color.nobody"}"#)))
+        XCTAssertEqual(theme.lettering(of: try node(#"{"kind":"text","text":"Tesco","color":"color.label","lettering":"big"}"#)), .init(size: 15, weight: "regular"), "no name of the theme, so its colour's")
         for none in ["color.plain", "text", "#333333", "color.rowTitle.soft", "onFill"] { XCTAssertNil(theme.lettering(of: try node("{\"kind\":\"text\",\"text\":\"Tesco\",\"color\":\"\(none)\"}")), none) }
     }
 

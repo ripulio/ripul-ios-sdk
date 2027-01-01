@@ -147,8 +147,9 @@ public enum CmsMasthead {
                 props["titlePlacement"] = .string(value)
             }
             for key in ["trailing", "body"] where o.object(key) != nil { props[key] = o[key] }
+            // For its words, or for what it holds beside them.
             if let record = o.object("record"), !(record.string("querySlug") ?? "").isEmpty,
-               ["titleTemplate", "titleColumn", "subtitleTemplate", "subtitleColumn"].contains(where: { !(record.string($0) ?? "").isEmpty }) { props["record"] = .object(record) }
+               props["trailing"] != nil || props["body"] != nil || ["titleTemplate", "titleColumn", "subtitleTemplate", "subtitleColumn"].contains(where: { !(record.string($0) ?? "").isEmpty }) { props["record"] = .object(record) }
             if case .array(let a)? = o["actions"], !a.isEmpty { props["actions"] = .array(a) }
             if let v = o.string("scroll"), v == "over" || v == "under" { props["scroll"] = .string(v) }
             if let v = o.string("cut"), v == "rounded" || v == "straight" { props["cut"] = .string(v) }
@@ -213,6 +214,15 @@ public enum CmsMasthead {
             return trimmed.isEmpty ? nil : .string(trimmed)
         default: return nil
         }
+    }
+
+    /// A page's `scrolledMasthead` as a block to draw over its top once the page is scrolled (`CmsScrolledMasthead`). What only a header
+    /// in the page has is left out: buttons of the bar, a title in the bar, and how what follows scrolls.
+    static func scrolledBlock(_ page: CmsPage) -> CmsBlock? {
+        guard var props = pageProps(page.scrolledMasthead, title: page.title) else { return nil }
+        for key in ["actions", "titlePlacement", "scroll", "cut"] { props[key] = nil }
+        let raw: CmsJSON = .object(["id": .string("page_masthead_scrolled"), "type": .string("masthead"), "props": .object(props)])
+        return (try? JSONEncoder().encode(raw)).flatMap { try? JSONDecoder().decode(CmsBlock.self, from: $0) } // main-thread-ok: a handful of settings, once as the page is made
     }
 
     /// The page as it is viewed: its masthead put first and its title hidden (the band shows it).

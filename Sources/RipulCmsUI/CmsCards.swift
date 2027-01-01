@@ -395,6 +395,8 @@ struct CmsCardParts: Equatable {
         var label: String
         var value: CmsCardLine
         var breakdownColumn: String?
+        /// A marker for each of its lines, as a calendar's heading has (`titleMarkers`): `{ column, keyColumn, iconColumn, colorColumn, image }`.
+        var breakdownMarkers: CmsJSON?
         var periodParameter: String?
     }
 
@@ -426,6 +428,7 @@ struct CmsCardParts: Equatable {
                 guard let fo = f.objectValue, let value = CmsListRowLayout.line(fo["value"]) else { return nil }
                 return Figure(label: fo.string("label") ?? "", value: value,
                               breakdownColumn: fo.string("breakdownColumn"),
+                              breakdownMarkers: fo["breakdownMarkers"],
                               periodParameter: fo.string("periodParameter"))
             }.prefix(Self.maxFigures))
         }

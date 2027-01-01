@@ -416,6 +416,8 @@ public struct CmsPage: Codable, Identifiable, Equatable {
     /// `shown` (default) | `hidden`: no navigation title, and on iPhone the
     /// bar stays hidden at the top of the scroll; a pushed page keeps its back button.
     public var titleDisplay: String?
+    /// A slim masthead that comes in over the page's top as it is scrolled (`CmsMasthead.scrolledBlock`), set as `masthead` is.
+    public var scrolledMasthead: CmsJSON?
     /// The site's masthead at the top (CmsMasthead.swift): true, a style's name,
     /// or { style, title, subtitle, actions }. Drawn as a masthead block put first.
     public var masthead: CmsJSON?
