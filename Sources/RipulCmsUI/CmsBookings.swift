@@ -869,7 +869,7 @@ public enum CmsBookingWording {
         guard let date = CmsSiteSession.date(iso) else { return iso }
         let f = DateFormatter()
         f.locale = gb
-        f.dateFormat = "EEE d MMM, HH:mm"
+        f.dateFormat = CmsClock.pattern("EEE d MMM, HH:mm")
         return f.string(from: date)
     }
 

@@ -46,6 +46,10 @@ The web half is `chrome-extension/src/cms/blocks/cards/`. The shared shapes are 
   - Under it, the system's page dots (`UIPageControl`, in the style's colours) and "2 of 5" beside them, as `indicator` says.
   - The height follows the card on show, or the tallest with `height: tallest`. `autoplayMs` and `loop` work.
   - `sharedSurface`, `animateHeight`, `initialColumn`, `stopPerCard`, a group's own `carousel` and a rows item's `fromColumn` are in `chrome-extension/docs/architecture/cmsCards.md`. `cmsCards.cases.json` holds both renderers to the same answers (`testRowsAndCarouselsByTheSharedTable`), so a new one of these goes in both.
+  - **`centered`** has a strip of its own (`CmsCenteredCarousel.swift`): a lazy row whose places are as far apart as the card in the middle goes to stand at
+    the side, so it stays under the finger that moves it, and each is drawn from its place at its size (`visualEffect`, so a swipe lays nothing out again).
+    Going round, the row is about two thousand places long and opens in the middle of them, so nothing is ever moved under a finger; VoiceOver is given one
+    time round. At another width, with other cards, or at its end (one that turns by itself, after an hour or more), it is made again on the card to show.
 - **`first`:** the first place that isn't an error. A query still loading holds it as a loading card (the system's placeholder look).
 
 **The rules,** agreed with the web (its `cardsModel.ts` and tests):

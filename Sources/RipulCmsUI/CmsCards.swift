@@ -122,6 +122,8 @@ package enum CmsCardAction: Equatable {
     case openTab(String)
     /// `open: { sidebar: 'left' | 'right' }`: the page's side drawer.
     case openSidebar(String)
+    /// `open: { permission: 'notifications' }`: the phone asks for it, or its Settings open once it has been asked.
+    case openPermission(CmsPermissionChannel)
     /// `open: { form: { mutationSlug, values, deleteMutationSlug, load } }`:
     /// the record form, filled from the card's row.
     case openForm(CmsRowFormSpec)
@@ -184,6 +186,7 @@ package enum CmsCardAction: Equatable {
             else if let modal = open.string("modal"), !modal.isEmpty { self = .openModal(modal) }
             else if let tab = open.string("tab") { self = .openTab(tab) }
             else if let edge = open.string("sidebar") { self = .openSidebar(edge == "right" ? "right" : "left") }
+            else if let channel = open.string("permission").flatMap(CmsPermissionChannel.init(rawValue:)) { self = .openPermission(channel) }
             else if let form = CmsRowFormSpec(open["form"]) { self = .openForm(form) }
             else if let host = open.string("host"), !host.isEmpty { self = .openHost(host, params: open.object("params") ?? [:], asks: CmsHostQuestion(open["confirm"])) }
             else if let web = open.string("web"), !web.isEmpty { self = .openWeb(web, title: open.string("title")) }
@@ -275,9 +278,11 @@ struct CmsCardButton: Equatable {
 }
 
 extension CmsCardAction {
-    /// Whether this can be done here: a host action only when the app handles its name (or registers a catch-all handler).
+    /// Whether this can be done here: a host action only when the app handles its name (or registers a catch-all handler), a permission only when it is
+    /// built to ask for it.
     func available(hostActions: Set<String>, hasCatchAll: Bool = false) -> Bool {
         if case .openHost(let name, _, _) = inner { return hasCatchAll || hostActions.contains(name) }
+        if case .openPermission(let channel) = inner { return channel.isBuilt }
         return true
     }
 }
@@ -654,6 +659,8 @@ struct CmsCardsProps: Equatable {
         var initialColumn: String? = nil
         /// Stop strictly one card per flick regardless of swipe velocity (default false: fast flicks can travel across cards).
         var stopPerCard: Bool = false
+        /// The card on show in the middle, with those beside it at both sides. Not with a `peek`.
+        var centered: Centered?
 
         init(indicator: String = "both", height: String = "card", peek: CGFloat = 0,
              autoplayMs: Int? = nil, loop: Bool = false, sharedSurface: Bool = false,
@@ -682,6 +689,8 @@ struct CmsCardsProps: Equatable {
             animateHeight = o.bool("animateHeight") ?? fallback.animateHeight
             initialColumn = o.string("initialColumn").flatMap { $0.isEmpty ? nil : $0 } ?? fallback.initialColumn
             stopPerCard = o.bool("stopPerCard") ?? fallback.stopPerCard
+            centered = o.object("centered").map { Centered($0) } ?? fallback.centered
+            if peek > 0 { centered = nil }
         }
 
         /// Returns the ID of the first card whose row has a truthy value for `column`, or nil.

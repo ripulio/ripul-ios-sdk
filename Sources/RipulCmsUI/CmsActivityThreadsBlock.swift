@@ -135,7 +135,7 @@ struct CmsActivityThreadsBlockView: View {
 
     static func shortWhen(_ d: Date, now: Date = Date()) -> String {
         let label = dayLabel(d, now: now)
-        if label == "Today" { return d.formatted(CmsCalendar.style.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))) }
+        if label == "Today" { return CmsClock.time(d) }
         if label == "Yesterday" { return label }
         return d.formatted(CmsCalendar.style.day().month(.abbreviated).locale(Locale(identifier: "en_GB")))
     }
@@ -360,7 +360,7 @@ private struct CmsActivityConversation: View {
         let color = tone(e.kind)
         let shift = CmsActivityThreadsBlockView.shiftLabel(e.shiftDate)
         return VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-            Text("\(CmsActivityThreadsBlockView.senderName(e.by, viewer: viewer, words: runtime.words)) · \(e.at.formatted(CmsCalendar.style.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "en_GB"))))")
+            Text("\(CmsActivityThreadsBlockView.senderName(e.by, viewer: viewer, words: runtime.words)) · \(CmsClock.time(e.at))")
                 .font(runtime.theme.font(exactly: 11, weight: .regular)).foregroundColor(runtime.theme.textSecondary)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

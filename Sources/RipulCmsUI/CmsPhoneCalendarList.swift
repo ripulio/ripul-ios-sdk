@@ -189,7 +189,7 @@ struct CmsFormSearchField: View {
     var body: some View {
         HStack {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField("Search", text: $text).focused(focus).autocorrectionDisabled().submitLabel(.search).cmsInspectorID(id)
+            TextField("Search", text: $text, prompt: theme.formPrompt("Search")).focused(focus).autocorrectionDisabled().submitLabel(.search).cmsInspectorID(id)
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search")
             }

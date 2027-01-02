@@ -143,6 +143,8 @@ final class CmsItemActionRunner: ObservableObject {
             if !key.isEmpty {
                 runtime.setSelectedRows(key, rows: [hasRow ? (row ?? [:]) : ["open": .bool(true)]])
             }
+        case .openPermission(let channel):
+            channel.turnOn()
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):

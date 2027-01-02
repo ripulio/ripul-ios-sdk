@@ -169,4 +169,17 @@ final class CmsSiteNotificationsTests: XCTestCase {
         XCTAssertEqual(CmsPermissionRow.read(.array([])).map(\.channel), [.notifications, .location])
         XCTAssertEqual(CmsPermissionChannel.microphone.words, "Microphone")
     }
+
+    /// `host:permissions` and `open: { permission }`, as the website's `devicePermissions.ts` has them.
+    @MainActor
+    func testAPageReadsHowAPermissionStandsAndAsksForIt() throws {
+        XCTAssertEqual(CmsPermissionsRow.query, "host:permissions")
+        XCTAssertEqual(CmsPermissionsRow.row([.notifications: "on", .location: "in_use"]), ["id": .string("device"), "notifications": .string("on"), "location": .string("in_use")],
+                       "what the app can't ask for is left out")
+        func action(_ text: String) throws -> CmsCardAction? { CmsCardAction(try JSONDecoder().decode(CmsJSON.self, from: Data(text.utf8))) }
+        XCTAssertEqual(try action(#"{"open":{"permission":"notifications"}}"#), .openPermission(.notifications))
+        XCTAssertNil(try action(#"{"open":{"permission":"contacts"}}"#))
+        // Only where the app is built to ask: these tests' Mac asks for nothing.
+        XCTAssertEqual(CmsCardAction.openPermission(.camera).available(hostActions: [], hasCatchAll: true), CmsPermissionChannel.camera.isBuilt)
+    }
 }

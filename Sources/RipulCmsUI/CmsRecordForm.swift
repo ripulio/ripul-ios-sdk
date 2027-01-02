@@ -1114,7 +1114,11 @@ public enum CmsFormText {
         if let moment {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_GB")
-            f.dateFormat = format ?? "d MMM, HH:mm"
+            if format.map(CmsFormatValue.isClockPattern) == true {
+                f.dateFormat = "HH:mm"
+                return CmsClock.words(f.string(from: moment))
+            }
+            f.dateFormat = CmsClock.pattern(format ?? "d MMM, HH:mm")
             return f.string(from: moment)
         }
         if let number {
@@ -1126,7 +1130,7 @@ public enum CmsFormText {
             let rounded = (number * 100).rounded() / 100
             return CmsActionForm.numberString(rounded)
         }
-        return text ?? ""
+        return format.map(CmsFormatValue.isClockPattern) == true ? CmsClock.words(text ?? "") : text ?? ""
     }
 
     /// Fills `{name}` and `{name|format}` slots through `value`.
@@ -1491,21 +1495,21 @@ public struct CmsFormValues {
         if let def = computed.first(where: { $0.name == name }) {
             var state = state(name)
             if case .pending = state, let last = settled[name] { state = last }
-            // A computed value that is text shows as it is.
-            if case .text(let t) = state.formValue, Double(t) == nil { return t }
+            // A computed value that is text shows as it is, but for the times in it (`clock`).
+            if case .text(let t) = state.formValue, Double(t) == nil { return CmsFormText.show(number: nil, text: t, format: format ?? def.format) }
             return CmsFormText.show(number: state.formValue.number, format: format ?? def.format)
         }
         if let dot = name.firstIndex(of: "."), has(name[..<dot]) {
             let value = chosenRow(String(name[..<dot]))?[String(name[name.index(after: dot)...])]
             if let n = CmsFormScope.number(value), format != nil { return CmsFormText.show(number: n, format: format) }
-            return value.map { CmsCards.text($0) } ?? ""
+            return value.map { CmsFormText.show(number: nil, text: CmsCards.text($0), format: format) } ?? ""
         }
         switch draft[name] {
         case .date(let d)?: return d.map { CmsFormText.show(number: nil, moment: $0, format: format) } ?? ""
         case .bool(let b)?: return CmsFormText.show(number: nil, truth: b, text: b ? "Yes" : "No", format: format)
         case .text(let t)?:
             if let format, let n = Double(t) { return CmsFormText.show(number: n, format: format) }
-            return t
+            return CmsFormText.show(number: nil, text: t, format: format)
         case .list(let items, _)?: return "\(items.count)"
         case .tags(let items)?: return items.joined(separator: ", ")
         default: return ""
@@ -1583,7 +1587,7 @@ public struct CmsFormValues {
             default:
                 if let format, let n = CmsFormScope.number(v) { return CmsFormText.show(number: n, format: format) }
                 if let format, format.contains(";") { return CmsFormText.show(number: nil, truth: CmsFormScope.truth(v), format: format) }
-                return v.map { CmsCards.text($0) } ?? ""
+                return v.map { CmsFormText.show(number: nil, text: CmsCards.text($0), format: format) } ?? ""
             }
         }
     }

@@ -954,6 +954,8 @@ final class CmsTabBarFeatureRunner: ObservableObject {
                 let hasRow = row.map { !$0.isEmpty } ?? false
                 runtime.setSelectedRows(key, rows: [hasRow ? (row ?? [:]) : ["open": .bool(true)]])
             }
+        case .openPermission(let channel):
+            channel.turnOn()
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):

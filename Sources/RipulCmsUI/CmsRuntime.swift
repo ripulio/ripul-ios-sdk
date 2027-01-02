@@ -1004,6 +1004,9 @@ public final class CmsRuntime: ObservableObject {
     var pushFormPage: ((UUID, @escaping () -> AnyView) -> Bool)?
     /// Forms left to finish later.
     private(set) lazy var keptForms = CmsKeptFormShelf(runtime: self)
+    #if os(iOS)
+    private lazy var permissions = CmsPermissionsShelf(runtime: self)
+    #endif
     /// Pops a pushed record form, and the steps pushed after it.
     var closeFormPage: ((UUID, String?) -> Void)?
     var returnToPushedPage: ((String) -> Bool)?
@@ -2050,6 +2053,9 @@ public final class CmsRuntime: ObservableObject {
         if Self.isHostQuery(querySlug) {
             if let selling, CmsSelling.owns(querySlug) { return selling.wanted(querySlug) }
             if querySlug == CmsKeptForms.query { return keptForms.wanted() }
+            #if os(iOS)
+            if querySlug == CmsPermissionsRow.query { return permissions.wanted() }
+            #endif
             if case .idle = queryStorage[querySlug] ?? .idle {
                 setQueryState(querySlug, .ok(CmsQueryResult(rows: [], schema: [])), bumpVersion: true)
             }

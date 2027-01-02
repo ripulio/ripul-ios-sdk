@@ -197,7 +197,7 @@ struct CmsRotaBuilderBlockView: View {
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(t.primarySoft))
         } else if m.status == "published", !m.lastPublished.at.isEmpty {
-            let at = Impact.date(m.lastPublished.at).map { $0.formatted(CmsCalendar.style.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "en_GB"))) } ?? ""
+            let at = Impact.date(m.lastPublished.at).map { CmsFormText.show(number: nil, moment: $0, format: "d MMM, HH:mm") } ?? ""
             Text("Published \(at)\(m.lastPublished.by.isEmpty ? "" : " by \(m.lastPublished.by)").")
                 .font(runtime.theme.font(exactly: 13, weight: .regular)).foregroundColor(t.textSecondary)
         }

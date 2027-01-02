@@ -134,7 +134,7 @@ public struct CmsTimeRanges: Codable, Equatable {
             format.locale = Locale(identifier: "en_GB")
             format.dateFormat = "EEE d MMM"
             let day = format.string(from: b.span.lowerBound)
-            format.dateFormat = "HH:mm"
+            format.dateFormat = CmsClock.pattern("HH:mm")
             func times(_ span: Range<Date>) -> String {
                 format.string(from: span.lowerBound) + "–" + format.string(from: span.upperBound)
             }

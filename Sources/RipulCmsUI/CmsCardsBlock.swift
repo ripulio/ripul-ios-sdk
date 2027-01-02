@@ -535,6 +535,8 @@ struct CmsCardsBlockView: View {
             }
         case .openTab(let tab):
             runtime.navigate(toPage: tab)
+        case .openPermission(let channel):
+            channel.turnOn()
         case .openSidebar(let edge):
             runtime.openSidebar(edge: edge)
         case .openForm(let spec):
@@ -688,6 +690,7 @@ struct CmsCardFace: View {
     @Environment(\.cmsBleed) private var bleed
     @Environment(\.cmsOverlap) private var cardOverlap
     @Environment(\.cmsCardBareSurface) private var bareSurface
+    @Environment(\.cmsCardIsFlush) private var isFlush
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The host actions this app handles; a part naming another is left out.
@@ -818,7 +821,7 @@ struct CmsCardFace: View {
             }
             }
             .padding(.top, style.number("surface", "padding") + style.number("surface", "headroom"))
-            .padding(.horizontal, style.number("surface", "padding"))
+            .padding(.horizontal, isFlush ? 0 : style.number("surface", "padding"))
             .padding(.bottom, foot)
             // Bleeding under the status bar: the surface runs up, the content
             // stays below it (a picture across the top runs up with the surface).
@@ -1248,10 +1251,20 @@ private struct CmsCardBareSurfaceKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct CmsCardIsFlushKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var cmsCardBareSurface: Bool {
         get { self[CmsCardBareSurfaceKey.self] }
         set { self[CmsCardBareSurfaceKey.self] = newValue }
+    }
+
+    /// A card with no room at its sides: a page in the middle of a surface that several share, which stands away from that surface's own.
+    var cmsCardIsFlush: Bool {
+        get { self[CmsCardIsFlushKey.self] }
+        set { self[CmsCardIsFlushKey.self] = newValue }
     }
 }
 
@@ -1260,7 +1273,7 @@ extension EnvironmentValues {
 /// A paged sideways carousel: one card at a time, the system's page dots
 /// and the count beside them, a height that follows the card on show (or the
 /// tallest), a glimpse of the next, autoplay and loop. Also the section
-/// carousel's pages.
+/// carousel's pages. A `centered` one has a strip of its own.
 struct CmsPagedCarousel<Page: View>: View {
     let ids: [String]
     let options: CmsCardsProps.Carousel
@@ -1327,10 +1340,7 @@ struct CmsPagedCarousel<Page: View>: View {
                 // showing) keeps its radius inside a bleeding block.
                 .environment(\.cmsBleed, options.peek > 0 ? nil : bleed)
                 .containerRelativeFrame(.horizontal) { width, _ in max(width - options.peek, 0) }
-                .fixedSize(horizontal: false, vertical: true)
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
-                })
+                .modifier(CmsCarouselPageHeight(id: id))
                 .id(id)
         }
         // Small carousels pre-measure all slides on frame 1 so the very first swipe animates smoothly.
@@ -1345,7 +1355,7 @@ struct CmsPagedCarousel<Page: View>: View {
         let activeId = current ?? initialId ?? ids.first ?? ""
         let settledHeight = options.height == "tallest" ? heights.values.max() : heights[activeId]
         let shared = options.sharedSurface && options.peek == 0
-        let gap = shared ? 0 : style.number("carousel", "gap")
+        let gap = shared && options.centered == nil ? 0 : style.number("carousel", "gap")
         let liveHeight: CGFloat? = {
             if shouldAnimateHeight, let p = liveProgress {
                 return Self.interpolatedHeight(progress: p, ids: ids, heights: heights, fallback: displayedHeight ?? settledHeight)
@@ -1354,42 +1364,56 @@ struct CmsPagedCarousel<Page: View>: View {
         }()
         let radius = style.number("surface", "cornerRadius")
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let scroll = ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                slides(shared: shared)
-            }
-            .modifier(CmsCarouselScrollTargetModifier(stopPerCard: options.stopPerCard, pagingFits: shared && gap == 0))
-            .scrollPosition(id: $current)
-            .modifier(CmsCarouselScrollProgressTracker(
-                enabled: shouldAnimateHeight && ids.count > 1,
-                peek: options.peek,
-                gap: gap,
-                progress: $liveProgress
-            ))
-            .frame(height: liveHeight, alignment: .top)
-            .onPreferenceChange(CmsCarouselHeights.self) { newHeights in
-                heights.merge(newHeights) { _, new in new }
-                if !didApplyInitialScroll, let target = initialId, ids.contains(target), heights[target] != nil {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        proxy.scrollTo(target, anchor: .leading)
-                        current = target
+        let scroll = Group {
+            if let centered = options.centered {
+                CmsCenteredStrip(ids: ids, centered: centered, gap: gap, loops: options.loop, stopPerCard: options.stopPerCard, current: $current) { id in
+                    page(id)
+                        .environment(\.cmsCardBareSurface, shared)
+                        .environment(\.cmsCardIsFlush, shared)
+                        .environment(\.cmsBleed, nil)
+                        .modifier(CmsCarouselPageHeight(id: id))
+                }
+                .frame(height: liveHeight, alignment: .top)
+                .onPreferenceChange(CmsCarouselHeights.self) { heights.merge($0) { _, new in new } }
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        slides(shared: shared)
                     }
-                    didApplyInitialScroll = true
+                    .modifier(CmsCarouselScrollTargetModifier(stopPerCard: options.stopPerCard, pagingFits: shared && gap == 0))
+                    .scrollPosition(id: $current)
+                    .modifier(CmsCarouselScrollProgressTracker(
+                        enabled: shouldAnimateHeight && ids.count > 1,
+                        peek: options.peek,
+                        gap: gap,
+                        progress: $liveProgress
+                    ))
+                    .frame(height: liveHeight, alignment: .top)
+                    .onPreferenceChange(CmsCarouselHeights.self) { newHeights in
+                        heights.merge(newHeights) { _, new in new }
+                        if !didApplyInitialScroll, let target = initialId, ids.contains(target), heights[target] != nil {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                proxy.scrollTo(target, anchor: .leading)
+                                current = target
+                            }
+                            didApplyInitialScroll = true
+                        }
+                    }
+                    .task(id: "\(initialId ?? "")-\(ids.joined(separator: ","))") {
+                        guard !didApplyInitialScroll, let target = initialId, ids.contains(target) else { return }
+                        await Task.yield()
+                        guard !didApplyInitialScroll else { return }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            proxy.scrollTo(target, anchor: .leading)
+                            current = target
+                        }
+                        didApplyInitialScroll = true
+                    }
                 }
-            }
-            .task(id: "\(initialId ?? "")-\(ids.joined(separator: ","))") {
-                guard !didApplyInitialScroll, let target = initialId, ids.contains(target) else { return }
-                await Task.yield()
-                guard !didApplyInitialScroll else { return }
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    proxy.scrollTo(target, anchor: .leading)
-                    current = target
-                }
-                didApplyInitialScroll = true
             }
         }
         .onChange(of: settledHeight) { _, newHeight in
@@ -1557,6 +1581,20 @@ private struct CmsCarouselScrollProgressTracker: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A page as tall as it asks to be, told to its carousel.
+private struct CmsCarouselPageHeight: ViewModifier {
+    let id: String
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            // scroll-ok: one behind each page, for the height the carousel takes from it
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: CmsCarouselHeights.self, value: [id: proxy.size.height])
+            })
     }
 }
 

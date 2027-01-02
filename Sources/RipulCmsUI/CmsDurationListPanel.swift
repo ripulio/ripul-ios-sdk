@@ -305,10 +305,11 @@ struct CmsDurationListPanel: View {
                     editing = index
                     start = range.lowerBound
                     end = range.upperBound
+                    choosingEnd = nil
                     timed = true
                     error = nil
                 } label: {
-                    Text("\(clock(range.lowerBound)) – \(clock(range.upperBound))")
+                    Text(CmsClock.words("\(CmsClock.time(range.lowerBound, twelve: false)) – \(CmsClock.time(range.upperBound, twelve: false))"))
                         .font(theme.font(.subheadline)).minimumScaleFactor(0.75)
                 }
                 .disabled(unfinished && editing != index)
@@ -403,26 +404,35 @@ struct CmsDurationListPanel: View {
     }
     #endif
 
+    /// The two times, a tile each, and under them the wheels for the one being set, in the panel itself: a bubble of their own over it is one too many.
     private func timeControls(_ window: Range<Date>) -> some View {
-        VStack {
-            HStack {
-                timeButton(false, window: window)
-                timeButton(true, window: window)
+        // A break within one day needs no day.
+        let justTime = timeOnly || CmsCalendar.current.isDate(window.lowerBound, inSameDayAs: window.upperBound)
+        return VStack(spacing: 8) {
+            HStack(spacing: 14) {
+                timeTile(false, window: window, justTime: justTime)
+                timeTile(true, window: window, justTime: justTime)
             }
-            if start != nil || end != nil {
-                Button("Clear") { clearTime() }.font(theme.font(.footnote)).foregroundStyle(tint)
+            if let isEnd = choosingEnd {
+                wheels(isEnd ? spec.endLabel : spec.startLabel, justTime: justTime)
+                Button { take(isEnd: isEnd, window: window) } label: {
+                    Text("Done").font(theme.font(.subheadline, weight: .medium)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(tint, in: Capsule())
+                }
+                .accessibilityLabel("Done, \(isEnd ? spec.endLabel : spec.startLabel)")
+                .cmsInspectorID("Cms.durationList.time.done")
+            } else if start != nil || end != nil {
+                Button("Clear") { clearTime() }.font(theme.font(.subheadline, weight: .semibold)).foregroundStyle(tint)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             }
         }
+        .padding(.bottom, 10)
+        .onDisappear { choosingEnd = nil }
     }
 
-    private func clock(_ value: Date) -> String {
-        value.formatted(CmsCalendar.style.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-    }
-
-    private func timeButton(_ isEnd: Bool, window: Range<Date>) -> some View {
-        let date = isEnd ? end : start
-        let label = isEnd ? spec.endLabel : spec.startLabel
-        let justTime = timeOnly || CmsCalendar.current.isDate(window.lowerBound, inSameDayAs: window.upperBound)
+    private func timeTile(_ isEnd: Bool, window: Range<Date>, justTime: Bool) -> some View {
+        let date = isEnd ? end : start, isChosen = choosingEnd == isEnd
         return Button {
             let last = rows.indices.filter { $0 != editing }.compactMap { spec.range(rows[$0])?.upperBound }.max()
             let first = max(last ?? window.lowerBound, window.lowerBound)
@@ -431,40 +441,52 @@ struct CmsDurationListPanel: View {
             choosingEnd = isEnd
         } label: {
             VStack(spacing: 4) {
-                Text(label).font(theme.font(.caption))
-                Text(date.map(clock) ?? "Add").font(theme.font(.headline, weight: .semibold))
+                Text(isEnd ? spec.endLabel : spec.startLabel).font(theme.font(.caption, weight: .semibold))
+                Text(date.map { CmsClock.time($0) } ?? "Add").font(theme.font(.headline, weight: .semibold))
                 if !justTime, let date { Text(date.formatted(CmsCalendar.style.day().month())).font(theme.font(.caption)) }
             }
-            .frame(maxWidth: .infinity, minHeight: 66)
-            .foregroundStyle(tint)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(.vertical, 8)
+            // As tall before it has a day as after.
+            .frame(maxWidth: .infinity, minHeight: justTime ? 58 : 76, alignment: .top)
+            .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(tint))
+            .background(isChosen ? AnyShapeStyle(tint) : AnyShapeStyle(Color.primary.opacity(0.04)), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .cmsAnchoredPopover(isPresented: Binding(get: { choosingEnd == isEnd },
-                                                set: { if !$0 { choosingEnd = nil } }), tint: tint,
-                            popoverSize: CmsFloatingDatePicker.popoverSize) {
-            CmsFloatingDatePicker(label: label, selection: $proposed, lower: nil,
-                                  dateOnly: false, timeOnly: justTime, theme: theme) {
-                var minute = CmsCalendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed
-                if timeOnly { minute = CmsTimeOnly.moment(minute, current: nil, after: isEnd ? start ?? window.lowerBound : window.lowerBound.addingTimeInterval(-60)) }
-                choosingEnd = nil
-                if isEnd {
-                    end = minute
-                    guard let start, minute > start else {
-                        error = "Choose a start and a later end."
-                        return
-                    }
-                    if add(Int(minute.timeIntervalSince(start) / 60), time: start..<minute) { clearTime() }
-                } else {
-                    start = minute
-                    if end != nil { error = "Confirm the end time to apply the change." }
-                }
-            }
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func wheels(_ label: String, justTime: Bool) -> some View {
+        DatePicker(label, selection: $proposed, displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute])
+            .labelsHidden()
+            #if os(iOS)
+            .datePickerStyle(.cmsWheel).frame(height: 130).clipped()
+            #endif
+            .frame(maxWidth: .infinity)
+            .cmsInspectorID("Cms.durationList.time")
+    }
+
+    /// The end finishes it, and it joins the others.
+    private func take(isEnd: Bool, window: Range<Date>) {
+        var minute = CmsCalendar.current.dateInterval(of: .minute, for: proposed)?.start ?? proposed
+        if timeOnly { minute = CmsTimeOnly.moment(minute, current: nil, after: isEnd ? start ?? window.lowerBound : window.lowerBound.addingTimeInterval(-60)) }
+        choosingEnd = nil
+        guard isEnd else {
+            start = minute
+            if end != nil { error = "Confirm the end time to apply the change." }
+            return
         }
+        end = minute
+        guard let start, minute > start else {
+            error = "Choose a start and a later end."
+            return
+        }
+        if add(Int(minute.timeIntervalSince(start) / 60), time: start..<minute) { clearTime() }
     }
 
     private func clearTime() {
         start = nil
         end = nil
+        choosingEnd = nil
         editing = nil
         error = nil
     }

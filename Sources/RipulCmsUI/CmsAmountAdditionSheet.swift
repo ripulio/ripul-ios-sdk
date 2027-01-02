@@ -155,6 +155,7 @@ struct CmsAmountAddition: Equatable {
 struct CmsAmountAdditionSheet: View {
     let addition: CmsAmountAddition
     let spec: CmsAmountList
+    /// As on a form's cards of their own, which its own are (`CmsPortalTheme.onRaisedCards`).
     let theme: CmsPortalTheme
     let save: (CmsAmountList.Item) -> Void
     let remove: (() -> Void)?
@@ -212,7 +213,7 @@ struct CmsAmountAdditionSheet: View {
                     if let kind = draft.kind, let list = addition.switches[kind], !list.isEmpty { switchCard(kind, list) }
                     if let remove {
                         Button(role: .destructive) { dismiss(); remove() } label: {
-                            Text(addition.remove).font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.error)
+                            Text(addition.remove).font(theme.font(size: 15, weight: .regular)).foregroundStyle(theme.part(.formDelete) ?? theme.error)
                                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -253,7 +254,7 @@ struct CmsAmountAdditionSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(label).font(theme.lettered(.formLabel, theme.font(size: 13, weight: .regular))).foregroundStyle(theme.formLabel(theme.textPrimary))
                 HStack(spacing: 8) {
-                    Text(value ?? "Choose").font(valueFont)
+                    Text(value ?? "Choose").font(value == nil ? valueFont : theme.lettered(.formValue, valueFont))
                         .foregroundStyle(value == nil ? theme.formHint(theme.textSecondary) : theme.formValue(theme.accent))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)) // theme-exempt: an SF Symbol's size, not text
@@ -344,18 +345,19 @@ struct CmsAmountAdditionSheet: View {
         HStack(spacing: 24) {
             Spacer(minLength: 0)
             Button("Cancel") { dismiss() }
-                .font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.warning).frame(minWidth: 44, minHeight: 44)
+                .font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.part(.formCancel) ?? theme.warning).frame(minWidth: 44, minHeight: 44)
                 .cmsInspectorID("Cms.amountAddition.cancel")
             Button {
                 guard let item else { return }
                 dismiss()
                 save(item)
             } label: {
-                Text(draft.editing == nil ? "Add" : "Save").font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.primaryContrast)
-                    .frame(minWidth: 134, minHeight: 60)
-                    .background(theme.primary.opacity(item == nil ? 0.42 : 1), in: Capsule())
+                Text(draft.editing == nil ? "Add" : "Save").font(theme.font(size: 17, weight: .semibold)).foregroundStyle(theme.formSaveInk)
+                    .frame(minWidth: theme.controls.save?.minWidth ?? 134, minHeight: theme.controls.save?.height ?? 60)
+                    .background(theme.fill(.formSave, theme.primary).opacity(item == nil ? 0.5 : 1), in: Capsule())
             }
-            .disabled(item == nil)
+            // As a form's own Save, which says itself how it looks while it is off.
+            .buttonStyle(CmsUndimmedButtonStyle()).disabled(item == nil)
             .cmsInspectorID("Cms.amountAddition.save")
         }
         .buttonStyle(.plain)

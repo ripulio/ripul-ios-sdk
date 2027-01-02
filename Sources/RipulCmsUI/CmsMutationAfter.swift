@@ -199,7 +199,7 @@ public struct CmsMutationAfter: Equatable {
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(secondsFromGMT: offsetMinutes * 60) ?? .gmt
             let c = cal.dateComponents([.hour, .minute], from: date)
-            return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+            return CmsClock.time(hour: c.hour ?? 0, minute: c.minute ?? 0)
         case "money":
             guard let n = number() else { return "" }
             let f = NumberFormatter()

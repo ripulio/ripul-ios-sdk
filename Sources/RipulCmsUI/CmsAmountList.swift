@@ -527,7 +527,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
         .cmsSheet(isPresented: $sheet) { sheetForm }
         .cmsSheet(item: $adding) { draft in
             if let addition = spec.addition {
-                CmsAmountAdditionSheet(addition: addition, spec: spec, theme: theme,
+                CmsAmountAdditionSheet(addition: addition, spec: spec, theme: theme.onRaisedCards,
                                        save: { keep($0, replacing: draft.editing) },
                                        remove: draft.editing.map { item in { remove(item) } }, draft: draft)
             }

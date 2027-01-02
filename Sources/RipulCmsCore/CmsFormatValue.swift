@@ -14,6 +14,12 @@ public enum CmsFormatValue {
         pattern.trimmingCharacters(in: .whitespaces).lowercased() == "relative"
     }
 
+    /// Times that are written out already, as this phone has them (`"clock"`: `8:00 – 12:00` is `8:00am – 12:00pm` where its clock has twelve hours).
+    /// Twin of `isClockPattern` in formatValue.ts.
+    package static func isClockPattern(_ pattern: String) -> Bool {
+        pattern.trimmingCharacters(in: .whitespaces).lowercased() == "clock"
+    }
+
     /// Compact relative age (`"just now"`, `"5m ago"`, `"2h ago"`, `"3d ago"`, `"2mo ago"`, `"1y ago"`).
     /// Twin of `formatRelativeAge` in formatValue.ts and native `ObservationRow.age`.
     public static func formatRelative(_ date: Date, now: Date = Date()) -> String {
@@ -58,6 +64,10 @@ public enum CmsFormatValue {
         if isRelativePattern(pattern) {
             guard let date = toDate(value) else { return "" }
             return formatRelative(date)
+        }
+        if isClockPattern(pattern) {
+            guard let date = toDate(value) else { return CmsClock.words(value) }
+            return CmsClock.words(CmsClock.time(date, twelve: false))
         }
         if isDatePattern(pattern) {
             guard let date = toDate(value) else { return "" }

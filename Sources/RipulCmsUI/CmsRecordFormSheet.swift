@@ -749,6 +749,8 @@ struct CmsRecordFormSheet: View {
     private var theme: CmsPortalTheme { raisedSteps ? runtime.theme.onRaisedSteps : raisedCards ? runtime.theme.onRaisedCards : runtime.theme }
     /// Cards that hold their own headings sit closer together.
     private var headingsInside: Bool { raisedCards && form?.headingPlacement == "inside" }
+    /// A short form's cards, each with a small grey heading over what it asks.
+    private var smallHeadings: Bool { headingsInside && !ringed }
     private var numberedCards: Bool { form?.style == "numberedCards" && !hasSteps }
     private var isProgressBadges: Bool { numberedCards && (form?.badgeStyle == "progress" || form?.badgeStyle == "ring") }
     /// Raised cards with their headings on them, each with its number in a ring beside it.
@@ -2898,7 +2900,7 @@ struct CmsRecordFormSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             if let heading = section.heading {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    raisedHeading(heading, size: headingsInside && !ringed ? 14 : 17, weight: .semibold, onCard: true)
+                                    raisedHeading(heading, size: smallHeadings ? 14 : 17, weight: .semibold, onCard: !smallHeadings)
                                     if let help = named(by: section)?.helpAction { CmsHelpMark(help: help, label: heading, theme: runtime.theme) }
                                 }
                             }
@@ -3006,12 +3008,13 @@ struct CmsRecordFormSheet: View {
         })
     }
 
-    /// On its card it is a heading as on any other form (`form.heading`); `form.raised.heading` is for one on the page.
+    /// On its card it is a heading as on any other form (`form.heading`); `form.raised.heading` is for one on the page, and for the small
+    /// ones of a form that puts them all on its cards.
     private func raisedHeading(_ heading: String, size: CGFloat, weight: Font.Weight, onCard: Bool = false) -> some View {
         let theme = onCard ? runtime.theme : theme
         return Text(heading)
             .font(theme.lettered(.formHeading, theme.font(size: size, weight: weight)))
-            .foregroundStyle(theme.formHeading(onCard && !headingsInside ? theme.textPrimary : theme.textSecondary))
+            .foregroundStyle(theme.formHeading(onCard ? theme.textPrimary : theme.textSecondary))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -5254,7 +5257,7 @@ struct CmsRecordFormSheet: View {
             let justTime = input.asksTimeOnly || CmsCalendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
             DatePicker(selection: dateBinding(input.name), in: input.asksTimeOnly ? .distantPast ... .distantFuture : range,
                        displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute]) {
-                Text(label).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(raisedCards ? theme.textPrimary : .primary))
+                CmsNameBeside(theme: theme, name: label, usual: raisedCards ? theme.textPrimary : .primary)
             }
             .font(raisedCards ? theme.font(size: 17, weight: .regular) : theme.font(.body))
         } else if style == .sheet {
@@ -6204,7 +6207,7 @@ public struct CmsChoiceListScreen: View {
         .buttonStyle(.plain)
         // On the page's card the words start a step in from the search over them, and the line under them goes no further than they may.
         .listRowInsets(fullScreen ? Self.cardInsets(vertical: 4) : nil)
-        .listRowSeparatorTint(fullScreen ? runtime.theme.part(.formLine) : nil)
+        .listRowSeparatorTint(fullScreen ? runtime.theme.divider : nil)
         .cmsInspectorID("Cms.recordForm.choiceRow")
     }
 
@@ -7216,7 +7219,8 @@ struct CmsDropdownChoice: View {
                     leave()
                 } label: {
                     HStack(spacing: onGlass ? gap : 10) {
-                        choiceWords(title, weight: isSelected ? .semibold : .regular, option, describes: !hasTrailing, onGlass: onGlass)
+                        // On glass the tick alone says which, as in the system's menus.
+                        choiceWords(title, weight: isSelected && !onGlass ? .semibold : .regular, option, describes: !hasTrailing, onGlass: onGlass)
                         Image(systemName: "checkmark")
                             .font(.ripul(onGlass ? .body : .footnote, weight: .semibold))
                             .foregroundStyle(runtime.theme.formSelected(runtime.theme.accent))

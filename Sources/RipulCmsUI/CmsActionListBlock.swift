@@ -203,7 +203,7 @@ struct CmsActionListBlockView: View {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
         f.timeZone = TimeZone(identifier: timeZone)
-        f.dateFormat = "HH:mm"
+        f.dateFormat = CmsClock.pattern("HH:mm")
         return f.string(from: d)
     }
 

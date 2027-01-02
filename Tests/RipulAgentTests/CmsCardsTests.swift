@@ -558,6 +558,43 @@ final class CmsCardsTests: XCTestCase {
         XCTAssertEqual(drawn, [CmsBlockItem(index: 1, look: "late"), CmsBlockItem(index: 2, kind: "sick")])
     }
 
+    // MARK: The card on show in the middle
+
+    func testACentredCarouselGoesRoundFromTheCardItOpensOn() {
+        let places = CmsCenteredPlaces(count: 5, first: 2, loops: true)
+        XCTAssertEqual(places.openingPoint, 0.5, "it opens in the middle of the strip, whichever card that is")
+        XCTAssertEqual((-3...3).map { places.card(at: places.opening + $0) }, [4, 0, 1, 2, 3, 4, 0])
+        XCTAssertEqual([0, places.total - 1].map(places.card(at:)), [2, 2], "and has as far to go on both sides")
+        // A dot goes the nearest way to its card.
+        XCTAssertEqual([0, 1, 3, 4, 2].map { places.place(of: $0, near: places.opening).map { $0 - places.opening } }, [-2, -1, 1, 2, 0])
+        // Turning by itself it comes to an end some day, and says so: it is made again there.
+        XCTAssertEqual(places.place(of: 2, near: places.total - 2), places.total - 1)
+        XCTAssertNil(places.place(of: 3, near: places.total - 1))
+        XCTAssertNil(places.place(of: 1, near: 0))
+        for count in [3, 15, 3_000] {
+            let many = CmsCenteredPlaces(count: count, first: 1, loops: true)
+            XCTAssertEqual(many.card(at: many.opening), 1)
+            XCTAssertEqual(many.total % 2, 1)
+            XCTAssertGreaterThan(many.total, min(count * 2, 1_900))
+        }
+        // VoiceOver has the five of one time round, in their order, and the next five once it is on one of those.
+        let heard = { (place: Int) in (places.opening - 9...places.opening + 9).filter { places.round(of: $0) == places.round(of: place) }.map { $0 - places.opening } }
+        XCTAssertEqual(heard(places.opening), [-2, -1, 0, 1, 2])
+        XCTAssertEqual(heard(places.opening + 3), [3, 4, 5, 6, 7])
+        XCTAssertEqual(heard(places.opening - 3), [-7, -6, -5, -4, -3])
+    }
+
+    func testACentredCarouselHasEndsUnlessItGoesRound() {
+        for places in [CmsCenteredPlaces(count: 3, first: 1, loops: false), CmsCenteredPlaces(count: 2, first: 1, loops: true)] {
+            XCTAssertFalse(places.isRound)
+            XCTAssertEqual(places.total, places.count)
+            XCTAssertEqual(places.openingPoint, CGFloat(1) / CGFloat(places.count - 1))
+            XCTAssertEqual((0..<places.total).map(places.card(at:)), Array(0..<places.count))
+            XCTAssertEqual(places.place(of: 0, near: 1), 0)
+        }
+        XCTAssertEqual(CmsCenteredPlaces(count: 1, first: 4, loops: true).openingPoint, 0)
+    }
+
     // MARK: The rows and carousels every renderer agrees on
 
     /// `chrome-extension/packages/shared-types/src/cmsCards.cases.json`, which the website is held to as well.
@@ -588,6 +625,18 @@ final class CmsCardsTests: XCTestCase {
         for c in heights["at"]?.arrayValue ?? [] {
             guard let pair = c.arrayValue, case .number(let at) = pair[0], case .number(let tall) = pair[1] else { return XCTFail("not two numbers") }
             XCTAssertEqual(CmsPagedCarousel<EmptyView>.interpolatedHeight(progress: at, ids: ids, heights: Dictionary(uniqueKeysWithValues: zip(ids, of)), fallback: nil), tall, "\(at)")
+        }
+
+        let centred = try XCTUnwrap(table.object("centered"))
+        for c in rows(centred["reads"]) {
+            let got = CmsCardsProps.Carousel(c.object("of") ?? [:]).centered, want = c.object("is")
+            XCTAssertEqual([got?.cardWidth, got?.sideScale, got?.sideOpacity], ["cardWidth", "sideScale", "sideOpacity"].map { want?.double($0).map { CGFloat($0) } }, "\(c["of"] ?? .null)")
+        }
+        let centre = try XCTUnwrap(CmsCardsProps.Carousel.Centered(["cardWidth": .number(200), "sideScale": .number(0.65), "sideOpacity": .number(0.6)]))
+        for c in centred["looks"]?.arrayValue ?? [] {
+            let n = (c.arrayValue ?? []).compactMap { v -> CGFloat? in if case .number(let n) = v { return n }; return nil }
+            let look = centre.look(away: n[0], width: 200)
+            for (got, want) in zip([look.scale, look.opacity, look.shift], n.dropFirst()) { XCTAssertEqual(got, want, accuracy: 0.0001, "\(n[0]) away") }
         }
 
         let lists = rows(table["fromAList"])
