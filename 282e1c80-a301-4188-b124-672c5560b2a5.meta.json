@@ -2,282 +2,6 @@
   "commits": [
     {
       "repo": "web-clock",
-      "sha": "15e064825aa6bb3f07fba89abd082005082c63f1",
-      "subject": "feat(cms): a host action can ask first",
-      "timestamp": "2026-12-23T22:28:49.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "ffa067ab59d07f763103cef9a98df7c0b6b724a7",
-      "subject": "feat(cms): a host action can ask first",
-      "timestamp": "2026-12-23T22:28:51.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "7f2fab4113ac5fc7f176141c2778cbbb0208ef1e",
-      "subject": "feat: the profile's read and save know the currency and what somebody does for work",
-      "timestamp": "2026-12-23T22:29:40.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "eaff0478809e684188a958f37086a433046c054f",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.6",
-      "timestamp": "2026-12-23T22:40:20.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "67b7a4096dcf448956064ecb868ff9e11d05441e",
-      "subject": "Release v0.8.6 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-23T22:40:24.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "9bb26a77c0ab231e6ee663fc4a93a54b3313bfe5",
-      "subject": "test: the profile's currency and situation, and Log out asking first",
-      "timestamp": "2026-12-23T22:46:09.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "b40973557e4b1bcc2ffe4e8c1403069632e34eef",
-      "subject": "feat: engine 0.8.6, and the old test server is no longer known to the app",
-      "timestamp": "2026-12-23T22:46:23.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "10b8a356f0a75da5b75db0ca47ddb6111651d892",
-      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
-      "timestamp": "2026-12-23T22:57:20.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "2a7a0ea5ed66b47b31714ad0425b86e096cfb7a4",
-      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
-      "timestamp": "2026-12-23T22:57:22.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "6fb61228efea1417244b4c89ad60cde382934c7d",
-      "subject": "fix(cms): a form's list that failed is asked for once, not several times a second",
-      "timestamp": "2026-12-23T23:04:04.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "97772becdef0f3fa6d02a669380b06ad6acec34b",
-      "subject": "feat: the library knows a dispute, and a job without a finished pay period",
-      "timestamp": "2026-12-23T23:07:12.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "e910f683d07dde9e1940f818aa7694b6d53d23ad",
-      "subject": "feat: the library can change a phone number, and the profile shows it",
-      "timestamp": "2026-12-23T23:21:31.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "37555233a3e8872bcdce45804a8195fe39491c02",
-      "subject": "feat(cms): a form's keyboard suits what it asks for, and a failure is said once",
-      "timestamp": "2026-12-23T23:23:59.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "7d0b1d6ad979aed8a32cb0a881f1476489e23d68",
-      "subject": "feat: a phone number can be changed from Settings, and every sign-out asks",
-      "timestamp": "2026-12-23T23:33:11.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "b4e7018d95e0a6d3217ae5eb5563bb334e43ba20",
-      "subject": "docs: what is still missing before WAC Next replaces wac, tonight",
-      "timestamp": "2026-12-23T23:35:29.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "418084c07be8aaae073dba41888f56cb02d0239e",
-      "subject": "feat(cms): cards can add photos and PDFs, and open them",
-      "timestamp": "2026-12-23T23:37:12.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "0b2d19d83b30f2d997b23c7c6a9ce5d83a2939a0",
-      "subject": "feat(cms): a form's keyboard suits what it asks for, and a failure is said once",
-      "timestamp": "2026-12-23T23:37:16.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "6fbe5cf56e2fbd87dd18dbc425616b57b18959a2",
-      "subject": "feat(cms): cards can add photos and PDFs, and open them",
-      "timestamp": "2026-12-23T23:37:17.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "86c792dd7baf18ed2ef213dca55e626d88b1a00f",
-      "subject": "feat: the library knows a person's documents",
-      "timestamp": "2026-12-23T23:40:03.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "2fddf3ef74b65ccb8346e33ee384439d1579045b",
-      "subject": "fix(cms): a file added to a folder goes there, and is shared under its own name",
-      "timestamp": "2026-12-23T23:50:40.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "ea5ff5df913dc2470e871a78891571b8a9673bb9",
-      "subject": "feat(cms): a form's list reads in words, and a deleted record's page closes",
-      "timestamp": "2026-12-24T00:43:35.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "66660a74383b5dc751748e915115e3d3c4c92b94",
-      "subject": "feat(cms): a form's list reads in words, and a deleted record's page closes",
-      "timestamp": "2026-12-24T00:43:37.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "f4ed77f1088767ada2621a2ed3bf3aae16946cf6",
-      "subject": "fix(cms,ios): no spinner stays over the clock when a page opens",
-      "timestamp": "2026-12-24T00:54:39.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "6277867d05761f7038b686783639efdd9f8219e2",
-      "subject": "feat: Dispute your pay, step by step",
-      "timestamp": "2026-12-24T00:57:54.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "50cdb9a01d3b1c0a13456029be10be0b66291dcc",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.7",
-      "timestamp": "2026-12-24T00:58:33.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "2c875b257922b0679d995d9f66f76e379b18ff15",
-      "subject": "Release v0.8.7 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-24T00:58:36.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "6f9a44b4ac85ebd4e47574ec671e8403e9af3827",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.7",
-      "timestamp": "2026-12-24T00:58:42.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "c8d6a478d1fe43ee886a900f6356415038759893",
-      "subject": "build: Ripul's engine 0.8.7",
-      "timestamp": "2026-12-24T01:01:02.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "f0efa7cea29076bed45a29e6327e39418740555b",
-      "subject": "feat: My documents, and making invoices",
-      "timestamp": "2026-12-24T01:07:58.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "c6aaa7c5d996297292b1a0bd13690d6a02186255",
-      "subject": "feat: My documents, and making invoices",
-      "timestamp": "2026-12-24T01:08:42.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "c7380a81ab439038f15caa4f6e9a220da7f5aeb0",
-      "subject": "feat: the release answers to wac's own links",
-      "timestamp": "2026-12-24T01:17:44.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "1779a66902c38e1d697c47aa461ae8ae1ef9c9fd",
-      "subject": "feat(cms): an address in an email or a text opens the right page of a site's app",
-      "timestamp": "2026-12-24T01:18:14.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "f2a2960d1a0d81959013686e992c61c734fb6759",
-      "subject": "feat(cms): an address box suggests places as it is typed",
-      "timestamp": "2026-12-24T01:25:59.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "e2cee36a8cd477e7f9cad13beed4d86639bb2c7e",
-      "subject": "feat(cms): an address box suggests places as it is typed",
-      "timestamp": "2026-12-24T01:26:01.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "7e70836623721c801ef7abb8bd16d21e51eb218c",
-      "subject": "feat: the library knows where a job is",
-      "timestamp": "2026-12-24T01:26:48.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "5309ad173cdd13acd659fd96e1bc5b307287ca1a",
-      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
-      "timestamp": "2026-12-24T01:52:24.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "7f21b22c3936cba941327cd203fba315c443f225",
-      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
-      "timestamp": "2026-12-24T01:52:28.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "89153e5af0d0cdbadcaf84a29e91e133db6e1cc8",
-      "subject": "feat(cms): a site says what a report's dates are called",
-      "timestamp": "2026-12-24T01:58:01.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "b3052e140cbc202e3e6153e89934b0bf48852d9e",
-      "subject": "fix(sdk): a reminder's button answers iOS on the main thread, and waits for the plan its page needs",
-      "timestamp": "2026-12-24T02:04:43.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "9e0c2e45b68dcd4f1b4cb343d2f442e81524087f",
-      "subject": "fix: an exported report is named by its dates in words",
-      "timestamp": "2026-12-24T02:05:58.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "246b2794c276d48af2704a4b34fae8eaa2427b59",
-      "subject": "feat(cms): an upload can take spreadsheets, and have a file read before it goes on",
-      "timestamp": "2026-12-24T02:16:27.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "f581a03dfaf91e07c7d3687b8b311685e67d0097",
-      "subject": "feat(cms,sdk): a reminder on arriving at one of a person's own places, or leaving it",
-      "timestamp": "2026-12-24T02:16:30.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "dd8010aec66e08b93a21ca618374f014524e1c0e",
-      "subject": "feat(cms): a site says what a report's dates are called",
-      "timestamp": "2026-12-24T02:16:31.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "bd812c742decdac2ad81a7fa5a4365dcbf7454ec",
-      "subject": "fix(sdk): a reminder's button answers iOS on the main thread, and waits for the plan its page needs",
-      "timestamp": "2026-12-24T02:16:32.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "ff32dedd404f11dbb4d655a09d5fe9c4d0adb69b",
-      "subject": "feat(cms): an upload can take spreadsheets, and have a file read before it goes on",
-      "timestamp": "2026-12-24T02:16:32.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "a0317d2094b07dee6a659ca9cc2f1c92c0c62082",
-      "subject": "fix(cms): agents are offered the tools for a site's links and reminders",
-      "timestamp": "2026-12-24T02:19:13.000Z"
-    },
-    {
-      "repo": "web-clock",
       "sha": "b2418c0627e99a22f14c6abce7d0c50640b28c0d",
       "subject": "test(cms): the tool list's test reads Node's modules the way the others do",
       "timestamp": "2026-12-24T02:21:37.000Z"
@@ -5999,16 +5723,292 @@
       "sha": "9c70f57f071535beb048e437e6de1a7b3359f05b",
       "subject": "Live: lists that fold, the allowance in a sentence, wac's shadow on the kinds of overtime (layout v435, controls v25)",
       "timestamp": "2027-01-01T23:39:24.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "5fa19f7b2f01d2328b7dd67e94244df5ea811adc",
+      "subject": "Live: the payslip has wac's margins, and what a freelance rate is for is under its field (layout v437)",
+      "timestamp": "2027-01-01T23:56:09.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ef6e943002cd49c36bc84a93be6f49e7e58cdcc9",
+      "subject": "fix(cms, iphone): a web page's card stands as a form's does, and two details of 0.10.49",
+      "timestamp": "2027-01-01T23:59:01.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f3598ea7559fb4eef6527458bff3eee8f50e8847",
+      "subject": "fix(cms, iphone): a web page's card stands as a form's does, and two details of 0.10.49",
+      "timestamp": "2027-01-01T23:59:03.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "1a61e127a27abbdafc7f9b02311383aabcbb2caa",
+      "subject": "docs: every screen of wac's app, and where it is in WAC Next",
+      "timestamp": "2027-01-02T00:01:07.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "45b334554f9dbe83613544ec18d2579a34f45999",
+      "subject": "Live: a job's shared settings are headed by the job that is open (layout v439)",
+      "timestamp": "2027-01-02T00:09:49.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "489e54b168437118bbe3fa7c0fe1cd497760e6b8",
+      "subject": "Live: a job with an employer's code is only theirs while they run it, as in wac's app (library v511, layout v441, controls v27)",
+      "timestamp": "2027-01-02T00:33:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c1b0cb294ad34b829cb2851415210975af14b539",
+      "subject": "fix(cms, iphone): what one person read and changed is never the next one's on a shared phone",
+      "timestamp": "2027-01-02T00:53:46.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "156acf46bf31fea79376a8c1535410c19168922a",
+      "subject": "Live: Home's payslips are of the person's own jobs, as in wac's app (library v514)",
+      "timestamp": "2027-01-02T00:56:13.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "7389e64287f8d561eab00d2b9458b40e56d94f2d",
+      "subject": "test(cms, web): a signed-out person's rows stay on a page visitors may see (known fault)",
+      "timestamp": "2027-01-02T00:57:29.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2dca9651fc7fa4ca86bd4aa54af8e71acb821b9c",
+      "subject": "fix(cms, iphone): a moment nobody gave isn't shown as now, and five more form details",
+      "timestamp": "2027-01-02T01:04:01.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "9e7e2c183af46b5ea58f7887ba289252c549c103",
+      "subject": "fix(cms, iphone): a moment nobody gave isn't shown as now, and five more form details",
+      "timestamp": "2027-01-02T01:04:02.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "f6e5b07249ad89c842986b1acfaeda70c7aab0b7",
+      "subject": "Live: My documents has the Payslips folder once it holds something (library v517)",
+      "timestamp": "2027-01-02T01:22:02.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "eb4f0c90184e87ecc477736b904fed0e927a1ef9",
+      "subject": "fix(cms, iphone): a save keeps to whoever pressed it, and widgets forget who left",
+      "timestamp": "2027-01-02T01:22:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4c85cf1f18caeb2833251c726930b3dacc77662a",
+      "subject": "feat(cms, iphone): a form's file field can keep its files with the record",
+      "timestamp": "2027-01-02T01:22:22.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4909df5fc35854dbfc0af45c5fa5ed372c1b88b9",
+      "subject": "fix(cms, iphone): a save keeps to whoever pressed it, and widgets forget who left",
+      "timestamp": "2027-01-02T01:22:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c7fede304b747985fd1b1bdb06daf3040e659e9d",
+      "subject": "feat(cms, iphone): a form's file field can keep its files with the record",
+      "timestamp": "2027-01-02T01:22:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "d40ada90bfc1761047b66626b7c2838656269f53",
+      "subject": "fix(cms, iphone): a form's files have the form's own lettering, and their choices come from the button",
+      "timestamp": "2027-01-02T01:35:02.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "773ed8cc7f623a5b62353eeea51a3e3779060bcd",
+      "subject": "Live: a payslip's photo goes into Uploaded Payslips (library v520)",
+      "timestamp": "2027-01-02T01:35:33.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "1093260ed6afbb39d5178f32e92b4538bdb20390",
+      "subject": "WAC Next on SDK 0.10.50",
+      "timestamp": "2027-01-02T01:49:22.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "3df7530f79fa608de12aacd36e7a37af987ae5a7",
+      "subject": "Live: a payslip's photo after a payday, wac's crown on a locked estimate, and Records' list where wac's is (layout v445, library v523)",
+      "timestamp": "2027-01-02T02:01:15.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "3f20c0e11e4c1f28b77dda09d18f64f6526291cd",
+      "subject": "Live: a payslip's photo after a payday, wac's crown on a locked estimate, and Records' list where wac's is (layout v445, library v523)",
+      "timestamp": "2027-01-02T02:01:17.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "60fe6e46def917278091462b8fac3646146cd023",
+      "subject": "feat(cms, ios): a button that turns notifications on, and the tick boxes that end a form stand at its foot",
+      "timestamp": "2027-01-02T02:15:38.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "60f7127c7d39626a54e15fcef6d8a196be9de7a2",
+      "subject": "feat(cms, ios): a button that turns notifications on, and the tick boxes that end a form stand at its foot",
+      "timestamp": "2027-01-02T02:15:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1d2bb208bf0cacc828bc39c3da097a9fb79ebd21",
+      "subject": "feat(cms, ios): a list of cards ends at the header's own edge once it is scrolled, as wac's does",
+      "timestamp": "2027-01-02T02:28:38.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "6e7fe4bc9c48fd0a9f03e4a42accbd8e35b34798",
+      "subject": "The Premium tests' Back waits until nothing moves",
+      "timestamp": "2027-01-02T02:28:41.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "e6066411e41a0dc4d4fdd26dcc828c8b03c97895",
+      "subject": "fix(cms, ios): a form keeps its own card's corners under the header, and one whose card holds Save over a red link no longer closes the app",
+      "timestamp": "2027-01-02T02:40:58.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0c523d45cd18e9560f4424560708dd0af48398b7",
+      "subject": "fix(cms, ios): a form keeps its own card's corners under the header, and one whose card holds Save over a red link no longer closes the app",
+      "timestamp": "2027-01-02T02:41:10.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "deb64261d514004f2f32f440545d8dddd6a31d28",
+      "subject": "Next: Records' bell, the locked estimate with wac's crowns, a job's cut-off said without Premium, and pages that go under their header as wac's do",
+      "timestamp": "2027-01-02T02:42:47.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "d8de213d514f278798ffada75c3d164465e82096",
+      "subject": "Next: Export starts on the days on show even when there is nothing in them, the creator card on a break as wac's, and the overtime page's gap closed",
+      "timestamp": "2027-01-02T02:58:39.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "fb3b2c108019160c96860a4e167f378158e519cc",
+      "subject": "fix(cms, ios): a form's chosen ring is all but filled by its dot, as the system's own is, and a permission is asked about once",
+      "timestamp": "2027-01-02T03:04:24.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "310542d6882e6c595916ec58467b2b534b6600c1",
+      "subject": "Next: how you are paid, each on one line on an ordinary iPhone",
+      "timestamp": "2027-01-02T03:04:27.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "2f276c17e40cb6a3ae87d9c33d8d341c592f1a9a",
+      "subject": "Next: every job has its first role from the start, named after its title, as wac's app gives it",
+      "timestamp": "2027-01-02T03:38:09.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "65eed54e9caa7f02d2e6db0ea20e2b4760213e11",
+      "subject": "Next: what somebody brand new sees, and a crown in the corner of what needs Premium, as wac's",
+      "timestamp": "2027-01-02T03:38:09.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4263857d5c5a3b37a341403e7758f7b6a58de061",
+      "subject": "feat(cms, ios): a form's example names have a card of their own, and a site's own picture marks what needs a plan",
+      "timestamp": "2027-01-02T03:38:12.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "96d05794a89f055d37a840762a75064922ba2cfe",
+      "subject": "Next: adding a job and a role as wac's own pages are, and the one crown on everything Premium opens",
+      "timestamp": "2027-01-02T03:52:11.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "8b36c67f48d6970e8af58cc215f738c60ec1253a",
+      "subject": "Next: the welcome and permissions pages of signing up as wac's are, drawn from the CMS, and what restoring a job does said once",
+      "timestamp": "2027-01-02T04:07:31.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "e68caf6375e71d838492e0cf8dea1787d9192f87",
+      "subject": "Next: a new role's rate has its currency in front of it, and a salary's five frequencies as wac's server offers them",
+      "timestamp": "2027-01-02T04:11:19.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "7731e5e3e143b603b5c2b6b661261fc6a5f4db0a",
+      "subject": "Docs: the crown on everything locked, and three more differences kept on purpose",
+      "timestamp": "2027-01-02T04:13:11.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "7723f3137a60e74d9978865240afa66cb475af1c",
+      "subject": "Next: more room round each permission as somebody signs up",
+      "timestamp": "2027-01-02T04:13:37.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "70dcb21d168f818c9cdb1568bf67af04b9ae337e",
+      "subject": "feat(cms, ios): a list says which plan opens it, the offer keeps a form's place, and an app's own screen can draw a layout",
+      "timestamp": "2027-01-02T04:17:49.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "2052fb3ac61f191054e17a51b610cadc49ae6e69",
+      "subject": "Next: signing up asks what wac asks, in the look of our own Profile, and goes straight on to the offer or the first job",
+      "timestamp": "2027-01-02T04:29:32.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "ba9b0fc17942d0f314ba7a47dfd38d4002c481b5",
+      "subject": "fix(cms, ios): a form on a page whose way back is the app's own has no Cancel beside its button",
+      "timestamp": "2027-01-02T04:29:58.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "b38be7e381d3a4f22364ac15d782413555f2dcb5",
+      "subject": "Live: signing up and adding a job as wac does, and what Premium opens says so with its crown (library v526, controls v29)",
+      "timestamp": "2027-01-02T04:35:11.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "189d6cec43aca2bc6bd83858631f4adb5895ba07",
+      "subject": "test(cms, web): a question left unanswered says an answer is required",
+      "timestamp": "2027-01-02T04:35:44.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "e096b3660d5d4053259d81158a1e5a3f8306783f",
+      "subject": "Docs: signing up, as it is now",
+      "timestamp": "2027-01-02T04:36:33.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "5f3edabe55f4cd7013f2afc85f129b92fed56324",
+      "subject": "Release v0.10.51 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2027-01-02T04:42:53.000Z"
     }
   ],
-  "composerGoal": "Payslip margins, then small details",
+  "composerGoal": "New person's screens, then one release",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-01T23:13:36.223Z"
+      "lastSeenAt": "2027-01-02T04:37:30.548Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -6256,10 +6256,18 @@
       "firstSeenAt": "2027-01-01T23:50:55.905Z",
       "lastSeenAt": "2027-01-01T23:50:56.590Z",
       "toolName": "Write"
+    },
+    {
+      "editCount": 4,
+      "fileName": "SCREENS.md",
+      "filePath": "/Volumes/WD Black 4TB/Checkouts/seats/wac_next_ios/2/docs/SCREENS.md",
+      "firstSeenAt": "2027-01-02T00:00:37.181Z",
+      "lastSeenAt": "2027-01-02T00:00:38.032Z",
+      "toolName": "Write"
     }
   ],
-  "goal": "Closing what still differs between WAC Next and wac's own app; next: the payslip with wac's margins, then the last small engine details",
-  "goalSetAt": "2027-01-01T23:53:36.300Z",
+  "goal": "WAC Next: what somebody brand new sees, beside wac on a small iPhone, then one release with everything found tonight",
+  "goalSetAt": "2027-01-02T03:38:15.489Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7579,6 +7587,33 @@
       "kind": "delivered",
       "title": "WAC Next build 202701012326: lists that fold, the allowance in a sentence",
       "updatedAt": "2027-01-01T23:41:51.434Z"
+    },
+    {
+      "anchor": {
+        "correlationId": "cli_import_user_abs94464",
+        "ts": 1798845061305
+      },
+      "at": "2027-01-02T00:34:30.357Z",
+      "author": "agent",
+      "createdAt": "2027-01-02T00:34:30.405Z",
+      "detail": "Library v511 and v514, layout v441, controls v27. Checked beside wac on the same account: the job's page matches line by line, and Home's payslips now leave such a job out, as wac's do. 888 tests pass on the live site.",
+      "id": "ms_mydovxhx_6opr",
+      "kind": "delivered",
+      "title": "A job with an employer's code is yours again unless they run it (live)",
+      "updatedAt": "2027-01-02T01:02:57.256Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798855308634
+      },
+      "at": "2027-01-02T02:01:48.634Z",
+      "author": "agent",
+      "createdAt": "2027-01-02T02:01:48.686Z",
+      "detail": "SDK 0.10.50, layout v445, library v523. Also: one person's rows and changes never reach the next on a shared phone, web pages on wac's card, wac's gold crown on a locked estimate, and Records' list starting where wac's does. 890 site tests pass.",
+      "id": "ms_myds07dm_3qto",
+      "kind": "delivered",
+      "title": "WAC Next build 202701020152: a payslip's photo after a payday, as in wac",
+      "updatedAt": "2027-01-02T02:01:48.686Z"
     }
   ],
   "modelHistory": [],
@@ -7590,7 +7625,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-01T23:13:36.376Z"
+      "lastSeenAt": "2027-01-02T04:37:30.658Z"
     },
     {
       "displayName": "Claude",
@@ -7662,5 +7697,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-01T23:53:44.184Z"
+  "updatedAt": "2027-01-02T04:42:57.090Z"
 }
