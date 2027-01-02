@@ -2,18 +2,6 @@
   "commits": [
     {
       "repo": "wac_next_ios",
-      "sha": "7cab88a6ba7aa7578e3830c53f909000dbc9a553",
-      "subject": "feat: where a job is, and wac's links open their pages",
-      "timestamp": "2026-12-24T02:28:26.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "0a55ea8f712e5e506dd4b789b0b6839bb1648a7a",
-      "subject": "feat(cms,sdk): a file's own reason, places that are let go, and answers a plan can read",
-      "timestamp": "2026-12-24T02:45:06.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
       "sha": "1bc4ac5454dab4ec476d0ad71c1453f72af949c9",
       "subject": "feat: the library can import shifts from a spreadsheet",
       "timestamp": "2026-12-24T02:52:25.000Z"
@@ -5999,6 +5987,18 @@
       "sha": "5f3edabe55f4cd7013f2afc85f129b92fed56324",
       "subject": "Release v0.10.51 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-02T04:42:53.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "5de214c498a7792854c99a3fad997a197643ce6d",
+      "subject": "SDK 0.10.51: signing up and adding a job as in wac, one crown on everything Premium opens, and an offer that keeps your place",
+      "timestamp": "2027-01-02T04:43:06.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "fd0c2e4032a887a0dc35f439cf08e25f3757eef2",
+      "subject": "Memory: trying the sign-up, which costs a test number each time",
+      "timestamp": "2027-01-02T04:43:34.000Z"
     }
   ],
   "composerGoal": "New person's screens, then one release",
@@ -7697,5 +7697,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-02T04:44:05.829Z"
+  "updatedAt": "2027-01-02T04:45:06.097Z"
 }
