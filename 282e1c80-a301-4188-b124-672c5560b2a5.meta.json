@@ -1,144 +1,6 @@
 {
   "commits": [
     {
-      "repo": "wac_next_ios",
-      "sha": "1bc4ac5454dab4ec476d0ad71c1453f72af949c9",
-      "subject": "feat: the library can import shifts from a spreadsheet",
-      "timestamp": "2026-12-24T02:52:25.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "5a670b69995aafddd43cbc19933cf1b30fb55453",
-      "subject": "feat(cms): a form can list the phone's own calendar to pick from, described for the web",
-      "timestamp": "2026-12-24T02:53:51.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "6d37de8b37549f4a39141498cc916f7752de8d0b",
-      "subject": "feat(cms): the phone calendar's list can leave out what is too long",
-      "timestamp": "2026-12-24T02:57:25.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "e31188b62b31b1f4d6a311a5b89eba5f2e9bcef7",
-      "subject": "feat(cms): the phone calendar's list can leave out what is too long",
-      "timestamp": "2026-12-24T02:58:47.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "473318461a4acd0da4e49f215ef2733a538d926c",
-      "subject": "test(sdk): the bridge's record is up to date, and in a fixed order",
-      "timestamp": "2026-12-24T03:01:50.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "f8dc99de0a3bb739a1f308ef1858a885bc2a4c74",
-      "subject": "chore(sdk): stamp ripulSDKVersion 0.8.9",
-      "timestamp": "2026-12-24T03:02:01.000Z"
-    },
-    {
-      "repo": "ripul-ios-sdk",
-      "sha": "c5823fe9142f3514dcd54d127cbb602a0b581ee7",
-      "subject": "Release v0.8.9 — sync from monorepo RipulAgent SDK",
-      "timestamp": "2026-12-24T03:02:07.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "ecacda03a894b7d966826eb5a81416c5bf92eb03",
-      "subject": "feat: reminders at work, and the site's own words when an answer says no (engine 0.8.9)",
-      "timestamp": "2026-12-24T03:09:38.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "5cd97a527941af700b49e930f1a329478b824438",
-      "subject": "feat: reminders at work and bulk import are live, from build 202612240309",
-      "timestamp": "2026-12-24T03:16:50.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "4704c858c73697e1cfcca23dc4b5297905b6e89d",
-      "subject": "feat(cms): a form can pick events from the phone's calendar",
-      "timestamp": "2026-12-24T03:16:51.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "cf9c696fdc91dbbacbe90c70e4804ba764db6f91",
-      "subject": "test: Bulk import is one of Premium's pages, and a draft of the site is checked by every page test",
-      "timestamp": "2026-12-24T03:18:53.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "084c19e852726b374795ec507a2bc5e053de0659",
-      "subject": "feat: the library can import shifts from the phone's calendar",
-      "timestamp": "2026-12-24T03:19:59.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "105c3eda29eb6f322e70be7e0a83d59fdd7c783e",
-      "subject": "fix: the phone sends picked events as text, and the app is told of the import",
-      "timestamp": "2026-12-24T03:35:26.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "fc747c455de65ef3b8eee10784cb6878d3fe4aa1",
-      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
-      "timestamp": "2026-12-24T03:36:38.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "3efcd6b69778b373ef026a75d3dbe9336adce211",
-      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
-      "timestamp": "2026-12-24T03:36:40.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "3769245af7fccb3085edfeea1566f70cb836b284",
-      "subject": "feat: what wac has is looked up over any stretch of days, in one call",
-      "timestamp": "2026-12-24T03:47:18.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "585a85b3b65556179af6cfb476cafdd3d2359fc1",
-      "subject": "feat(cms): a search over the phone's calendar comes up to the top while somebody types",
-      "timestamp": "2026-12-24T03:55:05.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "4bc95864de3d17376b7a38b7cf575c199f6dec7a",
-      "subject": "docs(cms): a plan for notifications in a site's iPhone app",
-      "timestamp": "2026-12-24T04:02:15.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "02d177e61117dce6865b3913b9860455eca9743d",
-      "subject": "feat: the library gives the address of wac's feed of upcoming shifts",
-      "timestamp": "2026-12-24T04:06:17.000Z"
-    },
-    {
-      "repo": "wac_next_ios",
-      "sha": "58120e68d9812b986da06c2bdbe10d55b8decbda",
-      "subject": "feat: the library knows a job's pay cycles, and gives Records' own list and totals for one",
-      "timestamp": "2026-12-24T04:22:25.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "c6ec73e869f1323f9deb7d5ccad58884b4e74c09",
-      "subject": "feat(cms): a search in a form rises to the top, a navigator can open on the current record",
-      "timestamp": "2026-12-24T04:25:49.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "e6e2e308ce5e8cdf48ea181910d8fccab3e48f1e",
-      "subject": "feat(cms): the calendar's form can hide what is added already, and knows what this phone sent on",
-      "timestamp": "2026-12-24T04:25:52.000Z"
-    },
-    {
-      "repo": "web-clock",
-      "sha": "7f79c84cb9180c7aa89d8c3e2f498c6bf7db51d7",
-      "subject": "feat(cms): a search over the phone's calendar comes up to the top while somebody types",
-      "timestamp": "2026-12-24T04:25:53.000Z"
-    },
-    {
       "repo": "web-clock",
       "sha": "aa500a56a4ea09eb82d72d77efb900d6343e55cc",
       "subject": "docs(cms): a plan for notifications in a site's iPhone app",
@@ -5999,16 +5861,154 @@
       "sha": "fd0c2e4032a887a0dc35f439cf08e25f3757eef2",
       "subject": "Memory: trying the sign-up, which costs a test number each time",
       "timestamp": "2027-01-02T04:43:34.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "8518047b80d2d9f227e4f7f9e9a357bd31dfe750",
+      "subject": "The sign-up's tests: a number in the heart, and a last step that goes on by itself",
+      "timestamp": "2027-01-02T04:45:52.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "95c72c9f2a5cfb11ae0bc57613b5d990f9202466",
+      "subject": "Live: signing up, adding a job and the crowns as in wac (layout v449, library v526, controls v29, build 202701020448)",
+      "timestamp": "2027-01-02T04:56:04.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "2d1611801c0fdba19e7acb4a6e306ac40dd3f26f",
+      "subject": "fix(cms, ios): a full page of choices has the site's divider between its rows, and a search field its colour for an empty field",
+      "timestamp": "2027-01-02T05:08:08.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "c8364d5eeba7930d960622059cae4c700649315f",
+      "subject": "feat(cms): a carousel can keep the card on show in the middle, with a smaller, paler one at each side, and go round without end",
+      "timestamp": "2027-01-02T05:37:51.000Z"
+    },
+    {
+      "repo": "2",
+      "sha": "3489c8773dcb37f4bbba3eccaa1d0ba3280cee61",
+      "subject": "Live: the Creator Community page says what wac's does, with the posts and links wac's server chooses (layout v451, library v529)",
+      "timestamp": "2027-01-02T05:53:31.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "58138a565bf477990adde9feb5304f127c849030",
+      "subject": "fix(cms, ios): a centred carousel goes to the next card, one a swipe: which card is where on its strip is settled once, as it is made",
+      "timestamp": "2027-01-02T05:56:37.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b182ac34847cfe4e277b2db4648dea1cbbbda884",
+      "subject": "feat(cms): a page can read whether notifications, location, the camera or the microphone are allowed, and ask for one with a tap",
+      "timestamp": "2027-01-02T06:06:28.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "b66cec8f501cc6d0dd46cd2b5101805947472dd7",
+      "subject": "feat(cms, ios): a site's times follow the phone's own clock, 13:45 or 1:45 pm: in its forms, in what a save says, and where a slot says `clock`",
+      "timestamp": "2027-01-02T06:26:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1e17acf6456d7db1192041dd1bfc8d0d044f9e80",
+      "subject": "feat(cms, ios): a site's times follow the phone's own clock, 13:45 or 1:45 pm: in its forms, in what a save says, and where a slot says `clock`",
+      "timestamp": "2027-01-02T06:26:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "44d58c5b484e60b83c8d2e6d8935d3492e325b5e",
+      "subject": "fix(cms, ios): a centred carousel that turns by itself never comes to an end, and its card stays under the finger",
+      "timestamp": "2027-01-02T06:32:15.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "853488f54ecae232276b8a3c2012b03282f2c477",
+      "subject": "fix(cms, ios): a centred carousel that turns by itself never comes to an end, and its card stays under the finger",
+      "timestamp": "2027-01-02T06:32:16.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "69effcd163c176a86f73f36afd99b95671e0bae1",
+      "subject": "docs(cms): how to see a site on a phone with a 12-hour clock",
+      "timestamp": "2027-01-02T06:35:51.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4203f6922d6fa1bf01b57db6e0299d1d7c98ca77",
+      "subject": "fix(cms, web): only a block that reads host:permissions listens to it; every other was drawn once more for nothing",
+      "timestamp": "2027-01-02T06:38:40.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "6c1c7552c9ce000cf8fad2ac16b636d9df69071e",
+      "subject": "test(cms, web): the six that failed on main pass: a folded list is read one turn later, and a form's phrases are ten",
+      "timestamp": "2027-01-02T06:49:19.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "0e27af28ba7f63a1a4934265f58129169b46904b",
+      "subject": "fix(cms, ios): a break's times say am or pm on a phone with a 12-hour clock, and so do a thread's, a rota's and an order's",
+      "timestamp": "2027-01-02T06:49:19.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "68e7e9bd730ce731f1edcd5ab6c1b7f43a72626c",
+      "subject": "test(cms, web): the six that failed on main pass: a folded list is read one turn later, and a form's phrases are ten",
+      "timestamp": "2027-01-02T06:49:28.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "4c42b9c84c4881ae9710470dcfd06b983a811949",
+      "subject": "fix(cms, ios): a break's times say am or pm on a phone with a 12-hour clock, and so do a thread's, a rota's and an order's",
+      "timestamp": "2027-01-02T06:49:28.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1a4d3b3223cf1fa9ae9f847c91ab7c6cb54b0e4c",
+      "subject": "fix(cms): searching the blocks for \"form\" finds the form first again",
+      "timestamp": "2027-01-02T07:00:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "f9d5d851a5e345fdc2b71355687de95f2c9dad6d",
+      "subject": "feat(cms, ios): a break's start and end are set with wheels in its own panel, not in a second bubble over it",
+      "timestamp": "2027-01-02T07:00:24.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "1cad4e9afac9bbf599a8b5efa324d8303f5d146b",
+      "subject": "fix(cms): searching the blocks for \"form\" finds the form first again",
+      "timestamp": "2027-01-02T07:00:25.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "a4eb9e5a9fbb0d1f003b9f9ba380b891e0dada09",
+      "subject": "feat(cms, ios): a break's start and end are set with wheels in its own panel, not in a second bubble over it",
+      "timestamp": "2027-01-02T07:00:26.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "78118cd2453bf2f65c954cb83b181352a275376c",
+      "subject": "fix(cms, ios): a short form's small headings, its times' names and a pay addition's sheet are lettered as other raised cards",
+      "timestamp": "2027-01-02T07:26:24.000Z"
+    },
+    {
+      "repo": "ripul-ios-sdk",
+      "sha": "9f903c02e97ff19d2d541ef6fda1cd84f0abd7db",
+      "subject": "Release v0.10.52 — sync from monorepo RipulAgent SDK",
+      "timestamp": "2027-01-02T07:40:37.000Z"
     }
   ],
-  "composerGoal": "New person's screens, then one release",
+  "composerGoal": "Releasing the next WAC Next version",
   "contributors": [
     {
       "clientId": "web-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-02T04:45:34.672Z"
+      "lastSeenAt": "2027-01-02T07:06:39.457Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -6266,8 +6266,8 @@
       "toolName": "Write"
     }
   ],
-  "goal": "WAC Next: what somebody brand new sees, beside wac on a small iPhone, then one release with everything found tonight",
-  "goalSetAt": "2027-01-02T03:38:15.489Z",
+  "goal": "WAC Next: the next small version, with the last visual differences from wac that two apps side by side showed",
+  "goalSetAt": "2027-01-02T07:37:11.799Z",
   "id": "cli_282e1c80-a301-4188-b124-672c5560b2a5",
   "milestones": [
     {
@@ -7614,6 +7614,19 @@
       "kind": "delivered",
       "title": "WAC Next build 202701020152: a payslip's photo after a payday, as in wac",
       "updatedAt": "2027-01-02T02:01:48.686Z"
+    },
+    {
+      "anchor": {
+        "ts": 1798866234605
+      },
+      "at": "2027-01-02T05:03:54.605Z",
+      "author": "agent",
+      "createdAt": "2027-01-02T05:03:54.654Z",
+      "detail": "Live (layout v449, library v526) and on the install page. Signed up for real on the finished build: the heart with your number, permissions, and a first job in under a minute. Wac's gold crown marks everything Premium opens.",
+      "id": "ms_mydyidwt_ny5k",
+      "kind": "delivered",
+      "title": "WAC Next build 202701020448: signing up and adding a job as in wac",
+      "updatedAt": "2027-01-02T05:03:54.654Z"
     }
   ],
   "modelHistory": [],
@@ -7625,7 +7638,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-02T04:45:34.775Z"
+      "lastSeenAt": "2027-01-02T07:06:39.567Z"
     },
     {
       "displayName": "Claude",
@@ -7697,5 +7710,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-02T04:45:59.960Z"
+  "updatedAt": "2027-01-02T07:40:40.550Z"
 }
