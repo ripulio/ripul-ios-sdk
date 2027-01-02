@@ -930,6 +930,37 @@ struct CmsHeadlineTextField: View {
     }
 }
 
+/// A field's `suggestions` as a list (`suggestionStyle: "list"`), each put in it by a tap: under its line, or on a card of their own where the field
+/// ends a raised one (`onCard`), as they aren't part of the answer.
+struct CmsSuggestionRows: View {
+    let theme: CmsPortalTheme
+    let title: String?
+    let suggestions: [String]
+    var onCard = false
+    let pick: (String) -> Void
+
+    var body: some View {
+        if let title {
+            if onCard {
+                Text(title).font(theme.lettered(.formSmallPrint, theme.font(.footnote))).foregroundStyle(theme.formSmallPrint(theme.textSecondary))
+            } else {
+                Text(title).font(theme.lettered(.formLabel, theme.font(.footnote))).foregroundStyle(theme.formLabel(theme.textSecondary)).padding(.top, 12)
+            }
+        }
+        ForEach(suggestions, id: \.self) { item in
+            Button { pick(item) } label: {
+                HStack {
+                    Text(item).font(theme.lettered(.formAction, theme.font(.body, weight: .semibold)))
+                    Spacer()
+                    Image(systemName: "arrow.up.left").accessibilityHidden(true)
+                }
+                .frame(minHeight: 38).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(theme.formAction(theme.accent))
+        }
+    }
+}
+
 /// Always-labeled recessed text/number input with optional icon, monospace font, clear (`×`) button,
 /// and quick-pick horizontal suggestion chips.
 struct CmsLabeledTextField: View {
@@ -960,6 +991,7 @@ struct CmsLabeledTextField: View {
     @FocusState private var typing: Bool
     /// A form shuts a field from outside it: one that can't be changed has nothing to clear.
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.cmsSuggestionsApart) private var apart
 
     /// A number and its unit read as one, so the unit follows what is typed rather than standing at the line's end.
     private var hugsUnit: Bool { underlined && suffix != nil }
@@ -1105,20 +1137,7 @@ struct CmsLabeledTextField: View {
     @ViewBuilder
     private var suggestionRows: some View {
         if reviewValue == nil, suggestionStyle == "list", !suggestions.isEmpty, !disabled {
-            if let title = suggestionsTitle {
-                Text(title).font(theme.lettered(.formLabel, theme.font(.footnote))).foregroundStyle(theme.formLabel(theme.textSecondary)).padding(.top, 12)
-            }
-            ForEach(suggestions, id: \.self) { item in
-                Button { text = item } label: {
-                    HStack {
-                        Text(item).font(theme.lettered(.formAction, theme.font(.body, weight: .semibold)))
-                        Spacer()
-                        Image(systemName: "arrow.up.left").accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 38).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(theme.formAction(theme.accent))
-            }
+            if !apart { CmsSuggestionRows(theme: theme, title: suggestionsTitle, suggestions: suggestions) { text = $0 } }
         } else if reviewValue == nil, suggestionStyle != "menu", !suggestions.isEmpty, !disabled {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {

@@ -141,7 +141,8 @@ Peter, on WAC Next 202610301625: "The jobs mast head is not consistent and goes 
 
 `under` (on a masthead style, a page's masthead, a form's `mastheadScroll`, or `cmsSiteMasthead(scroll:cut:)`) cuts what scrolls at the cut-in line, as WAC's screens do. The rules and WAC's settings are in the web doc's "Over or under".
 - **Pinned pages:** `frame.pinUnder` moves `CmsPinnedListClip`'s line to the cover line. `CmsBelowLine` keeps rounded top corners at the cards' inset.
-- **Page-forms and host screens:** `CmsMastheadChrome` masks the list at the line in screen points (`safeTop + bandHeight - overlap`). It's a fixed shape: the list scrolls beneath it, with nothing worked out per frame.
+- **Page-forms and host screens:** `CmsMastheadChrome` masks the list at the line in screen points (`safeTop + bandHeight - overlap`).
+- **The line** (`CmsLappedList`) stays where it is for one card (`rounded`): the list scrolls beneath a fixed shape, with nothing worked out per frame. For a list of cards (`straight`) it comes down with the page to the band's own edge, over the first `overlap` points of a scroll, and then stays there too. What is pressed follows it, so a card hidden by the band can't be. wac's hub lists do the same since 30 November 2026: a sliver of whichever card was passing read as an empty one. Before iOS 18 the line stays at the cut-in.
 - **`pinKeep` and `pinUnder`** both decode on the iPhone. `pinKeep: 0` is kept, and `pinUnder` takes `rounded` or `straight`.
 
 ## The viewer's switch

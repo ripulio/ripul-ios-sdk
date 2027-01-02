@@ -590,6 +590,7 @@ struct CmsPinnedLayers<Pinned: View, List: View>: View {
                 // shapes decide, so the block shows and takes taps between cards.
                 .modifier(CmsPinnedListClip(tracker: tracker, keepTop: keepTop,
                                             radius: rounded ? cutRadius : 0, inset: cutInset,
+                                            travel: frame?.pinUnder == "straight" ? CGFloat(frame?.overlap ?? 0) : 0,
                                             hitTop: cover != nil || requested != nil
                                                 ? restingGeometry.map { $0.surfaceBottom - CGFloat(frame?.overlap ?? 0) } : nil))
         }
@@ -669,10 +670,12 @@ struct CmsPinnedListClip: ViewModifier {
     let keepTop: CGFloat?
     var radius: CGFloat = 0
     var inset: CGFloat = 0
+    /// As `CmsLappedList`'s.
+    var travel: CGFloat = 0
     let hitTop: CGFloat?
 
     func body(content: Content) -> some View {
-        let cut = keepTop.map { $0 + tracker.scrolled }
+        let cut = keepTop.map { $0 + tracker.scrolled + CmsLappedList.lowered(tracker.scrolled, travel: travel) }
         if let hit = CmsPinnedListClip.hitLine(cut: cut, hitTop: hitTop) {
             content
                 .clipShape(CmsBelowLine(cut: cut, radius: radius, inset: inset))
@@ -715,6 +718,39 @@ struct CmsBelowLine: Shape {
         path.addRect(CGRect(x: rect.minX - 1_000, y: top + radius, width: rect.width + 2_000,
                             height: max(0, rect.maxY + 20_000 - top - radius)))
         return path
+    }
+}
+
+/// What is drawn of a list that goes under a header, and what of it can be pressed. At rest its first card laps over the header (`overlap`); as the
+/// page goes up the line comes down with it to the header's own edge, so no card is seen there cut off square. That is for a list of cards
+/// (`straight`): one card with its corners kept (`rounded`) laps over the header however far it goes. The line moves while the page goes that
+/// far and then no more. Before iOS 18 nothing says how far a page has gone, and it stays where it was.
+struct CmsLappedList: ViewModifier {
+    /// Where it is cut, in the screen's points.
+    let line: CmsBelowLine
+    /// The same line in the list's own, for what is pressed.
+    let hitTop: CGFloat?
+    /// How far the line comes down: the overlap, or 0 for one that stays.
+    let travel: CGFloat
+    @State private var lowered: CGFloat = 0
+
+    /// The line's way down for a page scrolled this far from its top. One pulled down further than that is at rest.
+    static func lowered(_ scrolled: CGFloat, travel: CGFloat) -> CGFloat { min(max(0, scrolled), travel) }
+
+    func body(content: Content) -> some View {
+        let down = min(lowered, travel)
+        following(content)
+            .mask { CmsBelowLine(cut: line.cut.map { $0 + down }, radius: line.radius, inset: line.inset, sides: line.sides).ignoresSafeArea() }
+            .contentShape(CmsBelowLine(cut: hitTop.map { $0 + down }))
+    }
+
+    @ViewBuilder
+    private func following(_ content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { [travel] scroll in
+                Self.lowered(scroll.contentOffset.y + scroll.contentInsets.top, travel: travel)
+            } action: { _, down in lowered = down }
+        } else { content }
     }
 }
 

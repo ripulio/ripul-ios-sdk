@@ -31,6 +31,7 @@ struct CmsButtonMenu: Equatable {
         /// An alternate action can annotate the original title without replacing its icon.
         var badgeLabel: String?
         var badgeSymbol: String?
+        var badgeImage: String?
         /// Recheck access before running the original action after a menu dismissal.
         var accessRule: [String: CmsJSON]?
 
@@ -98,6 +99,7 @@ struct CmsButtonMenu: Equatable {
                     action: placeholder ? nil : Self.action(target),
                     badgeLabel: badge?.string("label"),
                     badgeSymbol: badge?.string("symbol"),
+                    badgeImage: badge?.string("image"),
                     accessRule: unavailable ? nil : row.object("availableWhen")))
             }
         }
@@ -551,7 +553,7 @@ struct CmsButtonMenuOverlay: View {
 
     @ViewBuilder
     private func badge(_ item: CmsButtonMenu.Item) -> some View {
-        CmsLockMark(label: item.badgeLabel, symbol: item.badgeSymbol, theme: runtime.theme)
+        CmsLockMark(label: item.badgeLabel, symbol: item.badgeSymbol, image: item.badgeImage, theme: runtime.theme).environmentObject(runtime)
     }
 
     private func rowButton(_ item: CmsButtonMenu.Item) -> some View {

@@ -299,7 +299,8 @@ struct CmsSimpleCalendarBlockView: View {
                 reportTitle(label, row: row, config: config)
             }
             Spacer()
-            headerActionButtons("trailing")
+            // As large as the two after them.
+            headerActionButtons("trailing", iconSize: 22)
             if let key = CmsCalendarReportKey(config["key"], fill: dayFillConfig) {
                 Button { showingKey = true } label: {
                     Group {

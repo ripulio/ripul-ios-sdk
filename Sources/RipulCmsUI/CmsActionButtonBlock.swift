@@ -76,7 +76,22 @@ struct CmsActionButtonBlockView: View {
     var body: some View {
         if conditionHidden {
             EmptyView()
-        } else if chrome != .block {
+        } else if actionType == "permission", let channel = permission {
+            #if os(iOS)
+            // There only while there is something to turn on.
+            CmsWhileNotAllowed(channel) { placed }
+            #endif
+        } else {
+            placed
+        }
+    }
+
+    /// What `actionType: "permission"` turns on: one of the channels the permission rows have.
+    private var permission: CmsPermissionChannel? { act.string("channel").flatMap(CmsPermissionChannel.init(rawValue:)) }
+
+    @ViewBuilder
+    private var placed: some View {
+        if chrome != .block {
             presented(chromeButton)
         } else if toolbar {
             // Toolbar buttons are drawn by the page's navigation toolbar host.
@@ -150,6 +165,8 @@ struct CmsActionButtonBlockView: View {
             return (props.string("hostAction") ?? "").isEmpty ? "Set a hostAction in the block editor." : nil
         case "editSections":
             return nil
+        case "permission":
+            return permission == nil ? "Set what it turns on (channel) in the block editor." : nil
         case "mutation":
             return mutationSlug.isEmpty ? "No mutation selected. Pick one in the block editor." : nil
         default:
@@ -296,6 +313,11 @@ struct CmsActionButtonBlockView: View {
             if let slug = act.string("clearSelectionSlug") { runtime.setSelectedRows(slug, rows: []) }
         case "openSidebar":
             runtime.openSidebar(edge: act.string("edge"))
+        #if os(iOS)
+        case "permission":
+            // iOS asks for itself. Once refused it is for Settings, and a site may say why before the app is left.
+            if let permission, CmsPermissions.shared.standing[permission] == .notAsked || question == nil { turnOn(permission) } else { confirming = true }
+        #endif
         case "hostAction":
             if let name = act.string("hostAction"), !name.isEmpty {
                 var hostParams = act.object("hostParams") ?? [:]
@@ -324,7 +346,14 @@ struct CmsActionButtonBlockView: View {
         }
     }
 
+    #if os(iOS)
+    private func turnOn(_ channel: CmsPermissionChannel) { CmsPermissions.shared.change(channel) { openURL($0) } }
+    #endif
+
     private func execute() {
+        #if os(iOS)
+        if actionType == "permission", let permission { return turnOn(permission) }
+        #endif
         let resolved: [String: CmsJSON]?
         switch params {
         case .some(.some(let p)): resolved = p
@@ -807,7 +836,10 @@ struct CmsActionButtonBlockView: View {
 
     /// What the action asks before it runs.
     private var question: CmsQuestion? {
-        runtime.mutationDefs[mutationSlug]?.question(acting == nil ? props.string("label") ?? "Run" : "Run")
+        if actionType == "permission" {
+            return act.string("confirmMessage").map { CmsQuestion(title: act.string("confirmTitle"), message: $0, label: act.string("confirmLabel") ?? "Open Settings") }
+        }
+        return runtime.mutationDefs[mutationSlug]?.question(acting == nil ? props.string("label") ?? "Run" : "Run")
     }
 
     /// The button's confirmation, input sheet and failure alert.

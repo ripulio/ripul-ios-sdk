@@ -1173,6 +1173,11 @@ public enum CmsActionForm {
 
     // MARK: Validation
 
+    /// What is said under a field that has to be filled in and isn't. "What day?" is a question, and no name to say it with.
+    static func missing(_ label: String) -> String {
+        label.hasSuffix("?") ? "An answer is required." : "\(label) is required."
+    }
+
     /// The draft in the contract's formats, judged by the shared rules. A blank
     /// required input is missing; a blank optional one is sent as null.
     public static func validate(_ inputs: [CmsActionInputDef], draft: [String: Draft],

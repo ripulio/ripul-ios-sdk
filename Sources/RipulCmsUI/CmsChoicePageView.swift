@@ -77,7 +77,7 @@ private struct CmsChoiceDetailView: View {
                 ForEach(Array(page.visible(draft).dropFirst())) { field in
                     editor(field)
                     if attempted, check.missing.contains(field.name) {
-                        Text("\(field.displayLabel) is required.").cmsLettered(theme, .formError).foregroundStyle(theme.formError(theme.error))
+                        Text(CmsActionForm.missing(field.displayLabel)).cmsLettered(theme, .formError).foregroundStyle(theme.formError(theme.error))
                     }
                 }
                 if let line = page.text(draft, explanation: true) {

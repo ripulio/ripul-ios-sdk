@@ -67,6 +67,25 @@ final class CmsListEditorLibraryTests: XCTestCase {
         }
     }
 
+    /// What a list's own function says may be done with it, and the plan that would open it: Add and the rows then lead to the offer,
+    /// and an app with nothing to offer says the words in its place.
+    func testAListSaysWhichPlanOpensIt() throws {
+        let shut: Row = ["notice": .string("This needs a plan."), "canAdd": .bool(false), "canEdit": .bool(false),
+                         "needs": .object(["entitlement": .string("routes"), "source": .string("depot")])]
+        let offered = Library.Access(shut, offers: true), told = Library.Access(shut, offers: false)
+        XCTAssertEqual([offered.needs?.entitlement, offered.needs?.source], ["routes", "depot"])
+        XCTAssertNil(told.needs)
+        for access in [offered, told] { XCTAssertEqual([access.add, access.edit, access.delete], [false, false, true]) }
+        // Why it can't be changed for another reason, a list that says nothing, and one whose app lacks what it requires
+        XCTAssertNil(Library.Access(["notice": .string("Not yet.")], offers: true).needs)
+        XCTAssertEqual([Library.Access(nil, offers: true).add, Library.Access([:], offers: true).edit, Library.Access.none.delete], [true, true, false])
+        // Its mark is the editor's own.
+        let marked = index.replacingOccurrences(of: #"requires: "dispatch","#, with: #"requires: "dispatch", unavailable: {label: "Plus", image: "https://a.test/plus.png"},"#)
+        let editors = try Library(functions: [function("list_editors", marked), function("items", handler)]).editors
+        XCTAssertEqual(editors[0].unavailable?.string("image"), "https://a.test/plus.png")
+        XCTAssertNil(editors[1].unavailable)
+    }
+
     private func site(pages: String, index: String? = nil) throws -> CmsReadySite? {
         let functions = try JSONEncoder().encode([function("list_editors", index ?? self.index), function("items", handler)])
         let config = #"{"cmsDefinitionId":"store","cms":{"pages":"# + pages + #","functions":"# + String(decoding: functions, as: UTF8.self) + "}}"

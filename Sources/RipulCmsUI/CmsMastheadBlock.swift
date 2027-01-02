@@ -1028,23 +1028,13 @@ struct CmsMastheadChrome: ViewModifier {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
             // The margin goes with the width: a phone that opens or turns has another.
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing }) { _ in formInset = Self.systemInset }
-            // A fixed line on the screen: the list scrolls beneath it, so nothing is
-            // worked out per frame. Its coordinates are the screen's (the mask ignores
+            // A line on the screen, which the list scrolls beneath. Its coordinates are the screen's (the mask ignores
             // the safe area), where the band's foot is the bars plus its height.
-            .mask {
-                if under {
-                    CmsBelowLine(cut: safeTop + bandHeight - style.overlap,
-                                 radius: rounded ? cutRadius : 0, inset: cutInset ?? formInset, sides: safeSides)
-                        .ignoresSafeArea()
-                } else if shared || scrollsAway {
-                    CmsBelowLine(cut: staying, radius: 0, inset: 0).ignoresSafeArea()
-                } else {
-                    Rectangle().ignoresSafeArea()
-                }
-            }
-            #if os(iOS)
-            .contentShape(CmsBelowLine(cut: hasOwnBar ? max(0, under ? bandHeight - style.overlap : staying - safeTop) : nil))
-            #endif
+            .modifier(CmsLappedList(line: under
+                ? CmsBelowLine(cut: safeTop + bandHeight - style.overlap, radius: rounded ? cutRadius : 0, inset: cutInset ?? formInset, sides: safeSides)
+                : CmsBelowLine(cut: shared || scrollsAway ? staying : nil),
+                                    hitTop: hasOwnBar ? max(0, under ? bandHeight - style.overlap : staying - safeTop) : nil,
+                                    travel: under && !rounded ? CGFloat(style.overlap) : 0))
             .scrollContentBackground(.hidden)
             .environment(\.cmsScrollsOver, under ? 0 : max(0, bandHeight - style.overlap - listTopMargin))
             .contentMargins(.top, max(0, bandHeight - style.overlap - listTopMargin), for: .scrollContent)

@@ -33,6 +33,12 @@ final class CmsActionFormTests: XCTestCase {
         return c.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
     }
 
+    /// As the website says it (`missingAnswer`).
+    func testAFieldLeftEmptyIsNamedAndAQuestionAskedAgainInWords() {
+        XCTAssertEqual(CmsActionForm.missing("Job name"), "Job name is required.")
+        XCTAssertEqual(CmsActionForm.missing("What day?"), "An answer is required.")
+    }
+
     func testArchiveDateRequiresConfirmationEvenWhenKeepingTheSuggestion() throws {
         let input = try JSONDecoder().decode(CmsActionInputDef.self, from: Data("""
         {"name":"archive","type":"date","required":true,"startEmpty":true,

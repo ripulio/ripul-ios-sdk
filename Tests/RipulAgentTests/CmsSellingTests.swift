@@ -727,9 +727,10 @@ final class CmsSellingTests: XCTestCase {
         }
         // A menu row that needs a plan says so by itself, and keeps its own action: that opens the paywall.
         for (plan, badge) in [("calendar_share", nil), ("reports_export", "Premium")] as [(String, String?)] {
-            let menu = CmsButtonMenu(json(#"{ "items": [{ "label": "Multi-add", "mutationSlug": "multi_add", "actionType": "mutation", "needs": { "entitlement": "\#(plan)" }, "unavailable": { "label": "Premium", "symbol": "crown.fill" } }] }"#),
+            let menu = CmsButtonMenu(json(#"{ "items": [{ "label": "Multi-add", "mutationSlug": "multi_add", "actionType": "mutation", "needs": { "entitlement": "\#(plan)" }, "unavailable": { "label": "Premium", "symbol": "crown.fill", "image": "https://example.test/crown.png" } }] }"#),
                                      conditionHolds: { self.runtime.conditionHolds($0) })
             XCTAssertEqual(menu?.items.first?.badgeLabel, badge, plan)
+            XCTAssertEqual(menu?.items.first?.badgeImage, badge.map { _ in "https://example.test/crown.png" }, "the site's own picture of it")
             XCTAssertEqual(menu?.items.first?.action?.string("mutationSlug"), "multi_add")
         }
         XCTAssertEqual(CmsPrimitives.querySlugs(json(#"{ "kind": "text", "text": "Locked", "when": { "entitled": "x", "is": "no" } }"#)),

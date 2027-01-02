@@ -18,7 +18,7 @@ Set `advanceOnChoice: true` on a step with a single required string input and a 
 
 On a step with a predecessor, `previousSummary` displays a template filled from the current draft. `previousLabel` names the button that returns to the preceding visible step without saving. It also enables the summary. Set `disableUntilValid` to keep a step's button disabled until that step's required values and validation rules pass. By default tapping the button flags outstanding issues beside the fields.
 
-An underlined field can show a `prefix` and `suffix` around the editable value. They stay out of the saved value. Use `suggestionStyle` of `list` for rows below the field or `menu` for presets next to a free-text or numeric field. `suggestionsTitle` labels the list or provides the VoiceOver label for the menu.
+An underlined field can show a `prefix` and `suffix` around the editable value. They stay out of the saved value. Use `suggestionStyle` of `list` for rows below the field or `menu` for presets next to a free-text or numeric field. On raised cards, a field that ends its card has that list on a card of its own under it (SDK 0.10.51). `suggestionsTitle` labels the list or provides the VoiceOver label for the menu.
 
 ### Native list editors
 
@@ -26,7 +26,7 @@ For a list saved as a whole, set `listEditor` to a name registered on the host v
 
 A site can hold its editors itself, in its functions (`cmsListEditors(siteID:)`, `CmsListEditorLibrary.swift`). A list of pay rules (a collection) and a list of extra amounts are two examples.
 
-- **A collection's `summary`** may answer `readOnly`, `deleteTitle`, `deleteLabel` and `deleteMessage`. Its `state` action answers `{ notice, canAdd, canEdit, canDelete }` for the whole list.
+- **A collection's `summary`** may answer `readOnly`, `deleteTitle`, `deleteLabel` and `deleteMessage`. Its `state` action answers `{ notice, canAdd, canEdit, canDelete }` for the whole list. On a site that sells, it may answer `needs: { entitlement, source }` too, where it is the person's plan that stops them: Add stays, with the editor's own mark (`unavailable: { label, symbol, image }` in the index) in its corner, and it and the rows open the paywall. `notice` is then for an app before SDK 0.10.51, and for one with nothing to sell.
 - **An item's own form** is laid out as any form is. Its feedback shows where `{ "message": true }` stands (or `"error"` and `"note"`, each in its place), else above Save. An answer of `{ "error": "" }` keeps Save off without a word.
 - **An amounts list** can also:
   - take its currency sign from an input (`symbolFrom`);
@@ -255,6 +255,8 @@ A list of hours has the same picker without its day, beside "Add another", or be
 | `save` | `{ mutationSlug, label, icon, showWhen }`: the row that keeps a copy. It opens that mutation's own form over this one, given the values it has inputs for. `showWhen` can read a computed value. |
 
 A picked copy is the form's until one of the values it gave changes. While it is, the row that keeps a copy is away. A page that finishes a record (a review) offers no copies. A copy that doesn't fit the form any more says so and fills nothing in.
+
+**Tick boxes that end such a form stand with that row** (SDK 0.10.51): on a form of panels (`sectionStyle: "panels"`) with `save`, a last section with no heading and nothing but `look: "checkbox"` inputs is drawn under the form's line, above "keep a copy", small and in the accent colour as it is. Each is about the whole form, such as "Auto-approve this shift". Anything else in that section, or a heading, and it stays where it is (`CmsFormDef.endingBoxes`).
 
 ## A free time, and paying before it is saved
 

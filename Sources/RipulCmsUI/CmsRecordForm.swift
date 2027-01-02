@@ -64,6 +64,12 @@ public struct CmsFormDef: Codable, Equatable {
         /// `{ setting: {…} }`: one of the phone's own settings (the `deviceSetting` block's), such as a photo kept on this phone. It is kept as
         /// it is chosen and is none of the form's answers. `itemId` is a template over the form's values.
         case setting([String: CmsJSON])
+
+        /// What ends it all, in red (`look: "destructive"`): under the form's buttons, wherever it is written.
+        var endsForm: Bool {
+            guard case .link(let link) = self else { return false }
+            return link.look == "destructive"
+        }
     }
 
     public enum Message: String { case any, error, note }

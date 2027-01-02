@@ -47,7 +47,7 @@ private struct CmsListEditorLoader: ViewModifier {
                     case let .collection(label, page, action):
                         return AnyView(ConfiguredCollection(items: items, theme: theme, context: context,
                             program: editor.program, site: site, ready: library.site, addLabel: label, page: page,
-                            action: action, enabled: enabled))
+                            action: action, mark: editor.unavailable, enabled: enabled))
                     }
                 }
             }
@@ -139,8 +139,11 @@ private struct ConfiguredCollection: View {
     let addLabel: String
     let page: String?
     let action: String?
+    /// On Add, while a plan has to open the list.
+    let mark: Row?
     let enabled: Bool
 
+    private typealias Access = CmsListEditorLibrary.Access
     private struct Target: Identifiable {
         let id = UUID()
         let session: Session?
@@ -156,11 +159,6 @@ private struct ConfiguredCollection: View {
         let deleteMessage: String?
         let deleteLabel: String
     }
-    /// What may be done with the whole list, and why not. The site's `state` says; without one, everything.
-    private struct Access {
-        var notice: String?
-        var add = true, edit = true, delete = true
-    }
     @State private var target: Target?
     @State private var selected: Session?
     @State private var removing: Line?
@@ -169,6 +167,7 @@ private struct ConfiguredCollection: View {
     @State private var applied = false
     @Environment(\.cmsRaisedCards) private var raised
     @Environment(\.cmsListStart) private var start
+    @Environment(\.cmsListOffer) private var offer
 
     private func summaries() throws -> [Line] {
         try Session.checkIDs(items)
@@ -184,10 +183,7 @@ private struct ConfiguredCollection: View {
     }
 
     private var access: Access {
-        guard enabled else { return Access(add: false, edit: false, delete: false) }
-        guard let said = try? program.call("state", ["context": .object(context)]) else { return Access() }
-        return Access(notice: said.string("notice"), add: said.bool("canAdd") ?? true,
-                      edit: said.bool("canEdit") ?? true, delete: said.bool("canDelete") ?? true)
+        enabled ? Access(try? program.call("state", ["context": .object(context)]), offers: offer != nil) : .none
     }
 
     var body: some View {
@@ -198,8 +194,8 @@ private struct ConfiguredCollection: View {
                     lineRow(line, access)
                     if !raised { CmsFormLine(theme: theme) }
                 }
-                if access.add || access.notice == nil {
-                    addRow(locked: !access.add)
+                if access.needs != nil || access.add || access.notice == nil {
+                    addRow(access)
                 } else if let notice = access.notice {
                     Text(notice)
                         .font(theme.lettered(.formHint, theme.font(.subheadline, size: 14)))
@@ -253,10 +249,10 @@ private struct ConfiguredCollection: View {
     }
 
     private func lineRow(_ line: Line, _ access: Access) -> some View {
-        let opens = access.edit && !line.readOnly
+        let opens = (access.edit || access.needs != nil) && !line.readOnly
         return CmsSwipeToDeleteRow(card: raised, deletes: access.delete && !line.readOnly,
                                    font: theme.font(.subheadline, weight: .semibold),
-                                   open: { if opens { open(line.item) } }, delete: { removing = line }) {
+                                   open: { if opens { open(line.item, access.needs) } }, delete: { removing = line }) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(line.title).font(theme.font(.headline, weight: .semibold, size: raised ? 18 : nil))
@@ -278,8 +274,9 @@ private struct ConfiguredCollection: View {
         .disabled(!enabled)
     }
 
-    private func addRow(locked: Bool) -> some View {
-        Button { open(nil) } label: {
+    private func addRow(_ access: Access) -> some View {
+        let locked = access.needs == nil && !access.add
+        return Button { open(nil, access.needs) } label: {
             HStack(spacing: 12) {
                 if raised {
                     Image(systemName: "plus")
@@ -294,16 +291,21 @@ private struct ConfiguredCollection: View {
                     .foregroundStyle(theme.textPrimary)
                 Spacer(minLength: 0)
                 if locked { Image(systemName: "lock.fill").foregroundStyle(theme.textSecondary) }
+                if access.needs != nil, !raised { CmsLockMark(mark, theme: theme, speaks: true) }
             }
             .frame(minHeight: raised ? 40 : 44)
             .modifier(CmsRaisedCard(theme: theme, inset: raised ? 16 : nil))
+            .overlay(alignment: .topTrailing) {
+                if access.needs != nil, raised { CmsLockMark(mark, theme: theme, speaks: true).padding(.top, 10).padding(.trailing, 12) }
+            }
             .contentShape(Rectangle())
         }
         .disabled(locked)
     }
 
-    private func open(_ item: Row?) {
+    private func open(_ item: Row?, _ needs: CmsNeed? = nil) {
         guard enabled else { return }
+        if let needs { offer?(needs); return }
         problem = nil
         do {
             if item == nil && page != nil { target = Target(session: nil) }

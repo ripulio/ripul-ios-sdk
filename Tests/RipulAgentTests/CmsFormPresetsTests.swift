@@ -133,6 +133,20 @@ final class CmsFormPresetsTests: XCTestCase {
         XCTAssertNotEqual(spec.values(fields, draft: filled.draft.merging(["notes": .text("Mine")]) { $1 }), before)
     }
 
+    func testTheTickBoxesAloneAtAFormsEndStandWithKeepingIt() {
+        var asks = CmsActionInputDef(name: "approve", type: "boolean"), tells = CmsActionInputDef(name: "tell", type: "boolean")
+        (asks.look, tells.look) = ("checkbox", "checkbox")
+        let all = inputs + [asks, tells, CmsActionInputDef(name: "repeats", type: "boolean")]
+        func ending(_ last: CmsFormDef.Section) -> [String] {
+            CmsFormDef(sections: [.init(items: [.input("start"), .input("end")]), last]).endingBoxes(all).map(\.name)
+        }
+        XCTAssertEqual(ending(.init(items: [.input("approve"), .input("tell")])), ["approve", "tell"])
+        XCTAssertEqual(ending(.init(heading: "And then", items: [.input("approve")])), [], "a section with a heading is the form's own")
+        XCTAssertEqual(ending(.init(items: [.input("notes"), .input("approve")])), [], "and so is one with anything else in it")
+        XCTAssertEqual(ending(.init(items: [.input("repeats")])), [], "a switch stays where it is")
+        XCTAssertEqual(ending(.init(items: [])), [])
+    }
+
     func testAFormKeepsItsPresetsThroughItsJSON() throws {
         let form = try JSONDecoder().decode(CmsFormDef.self, from: Data("""
         { "sections": [{ "items": ["room"] }], "presets": { "querySlug": "copies", "day": "start", "fills": ["start"] } }

@@ -1178,7 +1178,8 @@ struct CmsObservedVerticalPageBody<Fallback: View>: View {
 }
 
 /// Pushed bands live in viewport coordinates. Only the measured spacer
-/// participates in the scroll layout, so scrolling never writes header state.
+/// participates in the scroll layout, so scrolling never writes header state
+/// (only the line what follows is cut at, for a page's first few points: `CmsLappedList`).
 private struct CmsFixedPageBand: ViewModifier {
     let block: CmsBlock?
     /// The block right under it, when it is as wide as the screen: what may go on with the header's gradient.
@@ -1222,15 +1223,15 @@ private struct CmsFixedPageBand: ViewModifier {
             let cut = kept ? max(top, bandHeight - overlap) : staying
             // What the list gives back of a header's height, for one drawn in it as for the place of one that isn't.
             let givenBack = top + margin + overlap + gap
-            let boundary = CmsBelowLine(cut: cut, radius: kept && block.frame?.pinUnder == "rounded" ? radius : 0, inset: 16, sides: sides)
+            let isRounded = block.frame?.pinUnder == "rounded"
+            let boundary = CmsBelowLine(cut: cut, radius: kept && isRounded ? radius : 0, inset: 16, sides: sides)
             content
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) { viewport = $0 }
                 .onGeometryChange(for: EdgeInsets.self, of: { EdgeInsets(top: 0, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing) }) { sides = $0 }
                 .environment(\.cmsPinnedHeight, place)
                 .environment(\.cmsJoinedBand, next.map { CmsJoinedBand(blockId: $0, heights: joined) })
                 .environment(\.cmsHeaderPart, scrollsAway ? .rest : .whole)
-                .mask { boundary.ignoresSafeArea() }
-                .contentShape(CmsBelowLine(cut: max(0, cut - top)))
+                .modifier(CmsLappedList(line: boundary, hitTop: max(0, cut - top), travel: kept && !isRounded ? overlap : 0))
                 .onReceive(place.$value) { if scrollsAway, let height = $0.map({ $0 + givenBack }), height != bandHeight { bandHeight = height } }
                 .onChange(of: scrollsAway, initial: true) { isAway = $1 }
                 .background(alignment: .top) {

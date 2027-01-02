@@ -249,7 +249,9 @@ struct CmsPresetSaveButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: CmsNavIcon.symbol(for: spec.icon) ?? spec.icon ?? "bookmark").font(.body).frame(width: 18)
+                Image(systemName: CmsNavIcon.symbol(for: spec.icon) ?? spec.icon ?? "bookmark")
+                    .font(.system(size: 17, weight: .light)) // theme-exempt: an SF Symbol's size, not text
+                    .frame(width: 18)
                     .accessibilityHidden(true)
                 Text(spec.label ?? "Save to use again").font(theme.font(size: 14, weight: .regular))
             }
@@ -259,5 +261,17 @@ struct CmsPresetSaveButton: View {
         }
         .buttonStyle(.plain)
         .cmsInspectorID("Cms.presets.save")
+    }
+}
+
+extension CmsFormDef {
+    /// The tick boxes alone, under no heading, that end the form. None where its last section is anything else.
+    func endingBoxes(_ inputs: [CmsActionInputDef]) -> [CmsActionInputDef] {
+        guard let last = sections.last, last.heading == nil, last.choicePage == nil else { return [] }
+        let boxes = last.items.compactMap { item -> CmsActionInputDef? in
+            guard case .input(let name) = item else { return nil }
+            return inputs.first { $0.name == name && $0.look == "checkbox" }
+        }
+        return boxes.count == last.items.count ? boxes : []
     }
 }

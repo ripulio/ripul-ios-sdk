@@ -147,6 +147,8 @@ package struct CmsListStartKey: EnvironmentKey { package static var defaultValue
 package struct CmsRaisedCardsKey: EnvironmentKey { package static let defaultValue = false }
 private struct CmsRaisedStepsKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsListShutKey: EnvironmentKey { static let defaultValue = false }
+private struct CmsListOfferKey: EnvironmentKey { static var defaultValue: ((CmsNeed) -> Void)? { nil } }
+private struct CmsSuggestionsApartKey: EnvironmentKey { static let defaultValue = false }
 private struct CmsThemedTitleKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
@@ -164,6 +166,16 @@ extension EnvironmentValues {
         get { self[CmsRaisedStepsKey.self] }
         set { self[CmsRaisedStepsKey.self] = newValue }
     }
+    /// What could be typed in this field is listed on a card of its own under the field's, not in it.
+    var cmsSuggestionsApart: Bool {
+        get { self[CmsSuggestionsApartKey.self] }
+        set { self[CmsSuggestionsApartKey.self] = newValue }
+    }
+    /// Opens the paywall for a list whose own function says a plan has to open it. Nil where nothing is sold.
+    var cmsListOffer: ((CmsNeed) -> Void)? {
+        get { self[CmsListOfferKey.self] }
+        set { self[CmsListOfferKey.self] = newValue }
+    }
     /// The list is shown and not changed: a form whose `readOnly.open` leaves it out.
     var cmsListShut: Bool {
         get { self[CmsListShutKey.self] }
@@ -178,6 +190,7 @@ extension EnvironmentValues {
 
 /// A raised form's card. No `inset` leaves the content on the page.
 package struct CmsRaisedCard: ViewModifier {
+    static let radius: CGFloat = 10
     package let theme: CmsPortalTheme
     package var inset: CGFloat? = 16
 
@@ -187,7 +200,7 @@ package struct CmsRaisedCard: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if inset != nil {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                         .fill(theme.paper)
                         .shadow(color: .black.opacity(0.09), radius: 10, y: 4)
                 }

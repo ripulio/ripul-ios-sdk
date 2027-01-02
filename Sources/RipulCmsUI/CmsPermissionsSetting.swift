@@ -45,28 +45,118 @@ struct CmsPermissionRow: Equatable, Identifiable {
 
 #if os(iOS)
 import AVFoundation
+import Combine
 import CoreLocation
 import SwiftUI
 import UserNotifications
 
-/// Each one with how it stands, and the way to change it: what nobody has been asked is asked here, and the rest is
-/// changed in Settings, as iOS wants it. One the app isn't built for is left out.
+/// What this phone lets the app do, and the way to change it: what nobody has been asked is asked, and the rest is changed in Settings, as iOS wants it.
+/// Made by the first page that shows one of them.
+@MainActor
+final class CmsPermissions: ObservableObject {
+    static let shared = CmsPermissions()
+
+    enum Standing: String {
+        case on = "On", off = "Off", inUse = "While using", notAsked = "Not set"
+        var allows: Bool { self == .on || self == .inUse }
+    }
+
+    @Published private(set) var standing: [CmsPermissionChannel: Standing] = [:]
+    private lazy var location = CLLocationManager()
+    private var heard: AnyCancellable?
+
+    private init() {
+        // perf-ok: asked, or back from Settings, each an event; neither tells the app what was said
+        heard = CmsNotifications.changed.merge(with: NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).map { _ in })
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in Task { await self?.look() } }
+    }
+
+    /// iOS ends an app that asks without saying why.
+    static func isBuilt(for channel: CmsPermissionChannel) -> Bool {
+        channel.reason.map { Bundle.main.object(forInfoDictionaryKey: $0) != nil } ?? true
+    }
+
+    /// How these stand from now on, those the app is built for.
+    func want(_ channels: [CmsPermissionChannel]) async {
+        await look(channels.filter { standing[$0] == nil && Self.isBuilt(for: $0) })
+    }
+
+    private func look(_ channels: [CmsPermissionChannel]? = nil) async {
+        for channel in channels ?? Array(standing.keys) {
+            let now = await ask(about: channel)
+            if standing[channel] != now { standing[channel] = now }
+        }
+    }
+
+    private func ask(about channel: CmsPermissionChannel) async -> Standing {
+        switch channel {
+        case .notifications:
+            let status = await CmsNotifications.allowed()
+            return status == .notDetermined ? .notAsked : status == .denied ? .off : .on
+        case .location:
+            switch location.authorizationStatus {
+            case .notDetermined: return .notAsked
+            case .authorizedAlways: return .on
+            case .authorizedWhenInUse: return .inUse
+            default: return .off
+            }
+        case .camera, .microphone:
+            switch AVCaptureDevice.authorizationStatus(for: channel == .camera ? .video : .audio) {
+            case .notDetermined: return .notAsked
+            case .authorized: return .on
+            default: return .off
+            }
+        }
+    }
+
+    func change(_ channel: CmsPermissionChannel, open: (URL) -> Void) {
+        guard standing[channel] == .notAsked else {
+            let settings = channel == .notifications ? UIApplication.openNotificationSettingsURLString : UIApplication.openSettingsURLString
+            if let url = URL(string: settings) { open(url) }
+            return
+        }
+        switch channel {
+        case .notifications: Task { await CmsNotifications.ask() }
+        case .location: location.requestWhenInUseAuthorization()
+        case .camera, .microphone:
+            Task {
+                _ = await AVCaptureDevice.requestAccess(for: channel == .camera ? .video : .audio)
+                await look([channel])
+            }
+        }
+    }
+}
+
+/// What it holds while the phone doesn't allow this, and nothing once it does: a button that turns it on has nothing left to do
+/// (`actionType: "permission"`, with its `channel`).
+struct CmsWhileNotAllowed<Content: View>: View {
+    let channel: CmsPermissionChannel
+    @ViewBuilder let content: () -> Content
+    @ObservedObject private var phone = CmsPermissions.shared
+
+    init(_ channel: CmsPermissionChannel, @ViewBuilder content: @escaping () -> Content) {
+        (self.channel, self.content) = (channel, content)
+        // Asked here and once: with nothing drawn there is nothing to appear.
+        if CmsPermissions.shared.standing[channel] == nil { Task { await CmsPermissions.shared.want([channel]) } }
+    }
+
+    var body: some View {
+        if phone.standing[channel]?.allows == false { content() }
+    }
+}
+
+/// Each one with how it stands, and the way to change it. One the app isn't built for is left out.
 struct CmsPermissionsSetting: View {
     let rows: [CmsPermissionRow]
     let heading: String?
     let label: String?
     let description: String?
     let theme: CmsPortalTheme
-    @State private var standing: [CmsPermissionChannel: Standing] = [:]
-    @State private var location = CLLocationManager()
+    @ObservedObject private var phone = CmsPermissions.shared
     @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
 
-    enum Standing: String { case on = "On", off = "Off", inUse = "While using", notAsked = "Not set" }
-
-    private var shown: [CmsPermissionRow] {
-        rows.filter { $0.channel.reason.map { Bundle.main.object(forInfoDictionaryKey: $0) != nil } ?? true }
-    }
+    private var shown: [CmsPermissionRow] { rows.filter { CmsPermissions.isBuilt(for: $0.channel) } }
 
     var body: some View {
         let worded = rows.contains { $0.label != nil }
@@ -76,26 +166,23 @@ struct CmsPermissionsSetting: View {
                 Text(label).font(theme.words(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).padding(.bottom, 4)
             }
             ForEach(shown) { row in
-                Button { change(row.channel) } label: {
+                Button { phone.change(row.channel) { openURL($0) } } label: {
                     if let name = row.label { switched(row, name) } else { self.row(row.channel) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(row.label == nil ? "" : isOn(row.channel) ? "On" : "Off")
-                .accessibilityHint(standing[row.channel] == .notAsked ? "Asks for it" : "Opens Settings")
+                .accessibilityHint(phone.standing[row.channel] == .notAsked ? "Asks for it" : "Opens Settings")
                 .cmsInspectorID("Cms.deviceSetting.permissions." + row.channel.rawValue)
                 if !worded, row != shown.last { Divider() }
             }
             if let description, !description.isEmpty { CmsSettingNote(description, theme: theme).padding(.top, worded ? 0 : 8) }
         }
         .cmsSettingCard(theme, isSites: worded)
-        .task { await look() }
-        .onReceive(CmsNotifications.changed) { Task { await look() } }
-        // Asked, or back from Settings: neither tells the app.
-        .onChange(of: scenePhase) { phase in if phase == .active { Task { await look() } } }
+        .task { await phone.want(shown.map(\.channel)) }
         .cmsInspectorID("Cms.deviceSetting.permissions")
     }
 
-    private func isOn(_ channel: CmsPermissionChannel) -> Bool { [.on, .inUse].contains(standing[channel]) }
+    private func isOn(_ channel: CmsPermissionChannel) -> Bool { phone.standing[channel]?.allows == true }
 
     /// In the site's own words. The switch shows what the phone allows and never moves by itself: the phone asks, or its Settings open.
     private func switched(_ row: CmsPermissionRow, _ name: String) -> some View {
@@ -118,55 +205,13 @@ struct CmsPermissionsSetting: View {
         HStack(spacing: 8) {
             Text(channel.words).font(theme.words(.body)).foregroundStyle(theme.textPrimary)
             Spacer(minLength: 12)
-            if let standing = standing[channel] {
+            if let standing = phone.standing[channel] {
                 Text(standing.rawValue).font(theme.words(.body)).foregroundStyle(theme.textSecondary)
             }
             Image(systemName: "chevron.right").font(.ripulIcon(.footnote, weight: .semibold)).foregroundStyle(.ripul(.textTertiary))
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-    }
-
-    private func look() async {
-        var now: [CmsPermissionChannel: Standing] = [:]
-        for channel in shown.map(\.channel) {
-            switch channel {
-            case .notifications:
-                let status = await CmsNotifications.allowed()
-                now[channel] = status == .notDetermined ? .notAsked : status == .denied ? .off : .on
-            case .location:
-                switch location.authorizationStatus {
-                case .notDetermined: now[channel] = .notAsked
-                case .authorizedAlways: now[channel] = .on
-                case .authorizedWhenInUse: now[channel] = .inUse
-                default: now[channel] = .off
-                }
-            case .camera, .microphone:
-                switch AVCaptureDevice.authorizationStatus(for: channel == .camera ? .video : .audio) {
-                case .notDetermined: now[channel] = .notAsked
-                case .authorized: now[channel] = .on
-                default: now[channel] = .off
-                }
-            }
-        }
-        standing = now
-    }
-
-    private func change(_ channel: CmsPermissionChannel) {
-        guard standing[channel] == .notAsked else {
-            let settings = channel == .notifications ? UIApplication.openNotificationSettingsURLString : UIApplication.openSettingsURLString
-            if let url = URL(string: settings) { openURL(url) }
-            return
-        }
-        switch channel {
-        case .notifications: Task { await CmsNotifications.ask() }
-        case .location: location.requestWhenInUseAuthorization()
-        case .camera, .microphone:
-            Task {
-                _ = await AVCaptureDevice.requestAccess(for: channel == .camera ? .video : .audio)
-                await look()
-            }
-        }
     }
 }
 #endif

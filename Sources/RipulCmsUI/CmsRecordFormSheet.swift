@@ -310,6 +310,8 @@ private struct CmsCheckboxStyle: ToggleStyle {
     var round = false
     /// Alone on a card, the row is as tall as its line; the tap area stays full size.
     var compact = false
+    /// One of the small rows at a form's foot, its ring in the same colour ticked or not.
+    var foot = false
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
@@ -318,7 +320,8 @@ private struct CmsCheckboxStyle: ToggleStyle {
             HStack(spacing: compact ? 9 : 10) {
                 Image(systemName: round ? (configuration.isOn ? "checkmark.circle.fill" : "circle")
                                         : (configuration.isOn ? "checkmark.square.fill" : "square"))
-                    .font(compact ? .system(size: 21) : .title3) // theme-exempt: an SF Symbol's size, not text
+                    .font(foot ? .system(size: 18, weight: .light) : compact ? .system(size: 21) : .title3) // theme-exempt: an SF Symbol's size, not text
+                    .frame(width: foot ? 18 : nil)
                     .foregroundStyle(configuration.isOn ? tint : idle)
                     .accessibilityHidden(true)
                 configuration.label
@@ -326,8 +329,9 @@ private struct CmsCheckboxStyle: ToggleStyle {
                     .multilineTextAlignment(.leading)
             }
             .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: compact ? 23 : 44, alignment: .leading)
-            .contentShape(Rectangle().inset(by: compact ? -12 : 0))
+            // At the foot, as far under the line over it as the next row's words are, and close to that row.
+            .frame(maxWidth: .infinity, minHeight: foot ? 30 : compact ? 23 : 44, alignment: foot ? .bottomLeading : .leading)
+            .contentShape(Rectangle().inset(by: compact ? -12 : foot ? -6 : 0))
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation {
@@ -351,7 +355,7 @@ struct CmsSheetTitle: ToolbarContent {
     }
 }
 
-/// A choice's ring on a raised card, the chosen one with a dot in it.
+/// A choice's ring on a raised card, the chosen one all but filled by its dot, as the system's `largecircle.fill.circle` is.
 private struct CmsRadioRing: View {
     let theme: CmsPortalTheme
     let selected: Bool
@@ -359,8 +363,8 @@ private struct CmsRadioRing: View {
 
     var body: some View {
         Circle()
-            .strokeBorder(selected ? theme.formSelected(theme.accent) : theme.textSecondary, lineWidth: 2)
-            .overlay { if selected { Circle().fill(theme.formSelected(theme.accent)).frame(width: size / 2, height: size / 2) } }
+            .strokeBorder(selected ? theme.formSelected(theme.accent) : theme.textSecondary, lineWidth: size * 0.078)
+            .overlay { if selected { Circle().fill(theme.formSelected(theme.accent)).padding(size * 0.157) } }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -587,6 +591,8 @@ struct CmsRecordFormSheet: View {
     @State private var paywallFor: String?
     /// The choice of that input which it is about, where one choice is out of reach and not the whole field.
     @State private var paywallChoice: String?
+    /// What a list's own function said has to open it, where it is the list that the paywall is for.
+    @State private var paywallNeed: CmsNeed?
     /// A tile's `floating` popover, and the tile whose `inline` picker is open under its row.
     @State private var floatingDate: String?
     @State private var carried = CmsCarriedMoments()
@@ -755,6 +761,8 @@ struct CmsRecordFormSheet: View {
         CmsMasthead.style(runtime.themeConfig, named: form?.masthead)
             .placingTitle(presentation == .page && form?.mastheadOff != true ? form?.titlePlacement : nil)
     }
+    /// How far in from the page's sides its cards start.
+    private var cardSides: CGFloat { (raisedCards && !headingsInside) || numberedCards ? 20 : 16 }
     /// An opaque scroll background covers the band where the first card
     /// should overlap it. Put the page colour behind both surfaces instead.
     private var mastheadCardFill: Color? {
@@ -1279,7 +1287,7 @@ struct CmsRecordFormSheet: View {
             let shown = CmsActionForm.holds(input, recordValues[input.name])
             AnyView(VStack(alignment: .leading, spacing: 4) {
                 if shown { content().disabled(true) }
-                CmsLockedField(name: input.displayLabel, showsName: !shown, mark: input.unavailable?.objectValue, theme: runtime.theme) {
+                CmsLockedField(name: input.displayLabel, showsName: !shown, adds: isAmounts(input), mark: input.unavailable?.objectValue, theme: runtime.theme) {
                     offer(need, for: input.name)
                 }
                 .cmsInspectorID("Cms.recordForm.locked." + input.name)
@@ -1289,16 +1297,33 @@ struct CmsRecordFormSheet: View {
         }
     }
 
-    /// Opens the paywall over the form, for a field or for one choice of it.
-    private func offer(_ need: CmsNeed, for name: String, choice: String? = nil) {
-        guard presentation != .page, runtime.drawnPage != nil else { runtime.selling?.offer(for: need); return }
-        runtime.selling?.offerInPlace(for: need)
-        (paywallFor, paywallChoice) = (name, choice)
+    /// A list of amounts under a heading that says what they are.
+    private func isAmounts(_ input: CmsActionInputDef) -> Bool {
+        input.type == "list" && input.listEditor != nil && form?.sections.contains { $0.heading != nil && $0.items.contains(.input(input.name)) } == true
     }
 
-    /// Whether what the paywall over a sheet is for is still out of reach. It goes as soon as it isn't.
+    /// Opens the paywall, for a field, for one choice of it, or for a list whose own function asks for it. It is a page of its own after a form
+    /// that is one, and over the form everywhere else: a page pushed from a later step would take the steps before it away, and coming back
+    /// would be to the first.
+    private func offer(_ need: CmsNeed, for name: String, choice: String? = nil, ofList: Bool = false) {
+        guard presentation != .page || !stepPath.isEmpty, runtime.drawnPage != nil else { runtime.selling?.offer(for: need); return }
+        runtime.selling?.offerInPlace(for: need)
+        (paywallFor, paywallChoice, paywallNeed) = (name, choice, ofList ? need : nil)
+    }
+
+    @ViewBuilder
+    private var paywallPage: some View {
+        if let paywall = runtime.selling?.site.paywall, let page = runtime.drawnPage?(paywall) {
+            NavigationStack {
+                page.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { paywallFor = nil } } }
+            }
+        }
+    }
+
+    /// Whether what the paywall over the form is for is still out of reach. It goes as soon as it isn't.
     private var paywallOver: Bool {
         guard let name = paywallFor else { return false }
+        if let paywallNeed { return runtime.selling?.answer(paywallNeed, granted: nil) == .no }
         guard let choice = paywallChoice else { return lockedNow.contains(name) }
         return input(name).flatMap { lacking($0, choice) } != nil
     }
@@ -1588,13 +1613,6 @@ struct CmsRecordFormSheet: View {
         let prompt = dayPrompt
         confirmedEditor(prompt)
         .cmsSheet(item: $editingItem, size: .form) { edit in itemEditor(edit) }
-        .cmsSheet(isPresented: Binding(get: { paywallOver }, set: { if !$0 { (paywallFor, paywallChoice) = (nil, nil) } })) {
-            if let paywall = runtime.selling?.site.paywall, let page = runtime.drawnPage?(paywall) {
-                NavigationStack {
-                    page.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { paywallFor = nil } } }
-                }
-            }
-        }
         .onChange(of: [floatingDate, pickingDate, inlineDate]) { _, _ in carried.settle() }
         .cmsSheet(isPresented: Binding(get: { pickingDate != nil }, set: { if !$0 { pickingDate = nil } }), size: .form) {
             if let name = pickingDate { datePickerSheet(name) }
@@ -1743,6 +1761,7 @@ struct CmsRecordFormSheet: View {
         .modifier(CmsFormPageChrome(enabled: presentation == .page, style: mastheadStyle, showsBand: form?.mastheadOff != true,
                                     title: bandTitle(step), subtitle: bandSubtitle(step, position: position, count: steps.count),
                                     scroll: form?.mastheadScroll, cut: form?.mastheadCut, cardFill: mastheadCardFill,
+                                    cardInset: cardSides, cardRadius: raisedCards ? CmsRaisedCard.radius : 12,
                                     trailingInset: (showSubmit && !inlineSave ? 96 : 0) + (onFlip != nil ? 48 : 0)))
         .navigationTitle(presentation == .page && form?.mastheadOff != true ? "" : title)
         #if os(iOS)
@@ -1764,6 +1783,9 @@ struct CmsRecordFormSheet: View {
                 .modifier(CmsNavigationBack(runtime: runtime, busy: false, confirm: nil))
         }
         #endif
+        // From the step on the screen: one under it has no window to present from.
+        .cmsSheet(isPresented: Binding(get: { paywallOver && position == stepPath.count },
+                                       set: { if !$0 { (paywallFor, paywallChoice, paywallNeed) = (nil, nil, nil) } })) { paywallPage }
         .navigationDestination(isPresented: Binding(
             get: { presentation == .page && hasSteps && stepPath.count > position },
             set: { shown in if !shown, stepPath.count > position { stepPath = Array(stepPath.prefix(position)) } }
@@ -1911,9 +1933,7 @@ struct CmsRecordFormSheet: View {
                     if position > 0, let label = step.step.previousLabel, !label.isEmpty {
                         Section {
                             VStack(alignment: .leading, spacing: 8) {
-                                if let summary = step.step.previousSummary {
-                                    Text(values.fill(summary)).foregroundStyle(runtime.theme.textPrimary)
-                                }
+                                if let summary = step.step.previousSummary { CmsStepRecap(text: values.fill(summary), theme: runtime.theme) }
                                 Button(label) { stepBack(from: position) }
                                 .buttonStyle(.plain).foregroundStyle(runtime.theme.accent)
                                 .cmsInspectorID("Cms.recordForm.previous")
@@ -2084,7 +2104,7 @@ struct CmsRecordFormSheet: View {
                 if loaded, offersDeletion, !panelSections && !inCardSave && !deletesAboveSave { deleteButton }
                 if !inCardSave && !raisedHoldsSave, !endings.isEmpty { FormLayer { AnyView(self.endingRows) } }
             }
-            .padding(.horizontal, (raisedCards && !headingsInside) || numberedCards ? 20 : 16)
+            .padding(.horizontal, cardSides)
             .padding(.top, mastheadCardFill == nil ? 14 : (panelSections ? 4 : 0))
             .padding(.bottom, 14)
             .frame(maxWidth: 820)
@@ -2130,9 +2150,7 @@ struct CmsRecordFormSheet: View {
                     if bandText == nil { stepHeader(step, position: position, count: steps.count).padding(.horizontal, 4) }
                     if position > 0, let label = step.step.previousLabel, !label.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            if let summary = step.step.previousSummary {
-                                Text(values.fill(summary)).foregroundStyle(theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                            }
+                            if let summary = step.step.previousSummary { CmsStepRecap(text: values.fill(summary), theme: theme) }
                             Button(label) { stepBack(from: position) }
                                 .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(theme.formAction(theme.accent))
                                 .cmsInspectorID("Cms.recordForm.previous")
@@ -2516,7 +2534,8 @@ struct CmsRecordFormSheet: View {
                 .disabled(running)
                 .modifier(CmsPieceMark("cancel"))
                 .cmsInspectorID("Cms.recordForm.revert")
-            } else if inCardSave || sheetFooter || raisedCards {
+            // A page whose way back is the app's own (`onBack`) has its arrow, and needs no second way out.
+            } else if inCardSave || sheetFooter || raisedCards, localEditor?.back == nil {
                 Button {
                     if leavingAsks && (hold.isOn || form?.discardMessage != nil) { requestDiscard() } else { close() }
                 } label: {
@@ -2560,8 +2579,9 @@ struct CmsRecordFormSheet: View {
     @ViewBuilder
     private var formCards: some View {
         if let form {
+            let atFoot = footChecks?.section
             ForEach(Array(form.sections.enumerated()), id: \.offset) { index, section in
-                if summaryVisible(section) || isHeld(section: index) {
+                if index != atFoot, summaryVisible(section) || isHeld(section: index) {
                     Group {
                         if panelSections && section.choicePage == nil {
                             panelSection(section, index: index)
@@ -2862,6 +2882,7 @@ struct CmsRecordFormSheet: View {
         // A message on its own is a line between the cards, and some lists draw each item as a card.
         let bare = entries.allSatisfy { if case .message = $0 { return true } else { return drawsCards($0) } }
         let sheet = inSheet
+        let listed = listedLast(entries)
         VStack(alignment: .leading, spacing: sheet ? 8 : 12) {
             if !isOnCard, let heading = section.heading {
                 raisedHeading(heading, size: 13, weight: sheet ? .semibold : .regular)
@@ -2903,6 +2924,7 @@ struct CmsRecordFormSheet: View {
                                 .modifier(self.entryPlace(entry, in: section, at: place))
                                 .padding(.top, self.nudge(over: index, of: entries)))
                             }
+                            .environment(\.cmsSuggestionsApart, listed != nil && index == entries.count - 1)
                         }
                     }
                     if raisedHoldsSave, place == cardWithButtons { FormLayer { AnyView(self.heldButtons) } }
@@ -2911,8 +2933,24 @@ struct CmsRecordFormSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .modifier(CmsRaisedCard(theme: theme, inset: bare ? nil : sheet || headingsInside || hasSteps ? 16 : 20))
+            if let listed {
+                VStack(alignment: .leading, spacing: 3) {
+                    CmsSuggestionRows(theme: theme, title: listed.suggestionsTitle, suggestions: textSuggestions(for: listed), onCard: true) {
+                        textBinding(listed.name).wrappedValue = $0
+                    }
+                }
+                .disabled(loading)
+                .modifier(CmsRaisedCard(theme: theme, inset: sheet || headingsInside || hasSteps ? 16 : 20))
+            }
         }
         .padding(.top, standsApart(section, entries) ? 8 : 0)
+    }
+
+    /// The field that ends a raised card with a list of suggestions, which then has a card of its own under it.
+    private func listedLast(_ entries: [CmsFormDef.Item]) -> CmsActionInputDef? {
+        guard readOnly == nil, case .input(let name)? = entries.last, let input = input(name), input.suggestionStyle == "list", !shut(input),
+              CmsActionForm.control(for: input) == .text, !textSuggestions(for: input).isEmpty else { return nil }
+        return input
     }
 
     /// What an entry on a raised card is, for how far it stands from the one over it.
@@ -3006,11 +3044,12 @@ struct CmsRecordFormSheet: View {
     }
 
     /// The last of them that is a raised card (`cardSectionView`): one that folds, or that offers a payday's dates, is drawn another way, and a form that
-    /// ended in one had no Cancel and no Save.
+    /// ended in one had no Cancel and no Save. What ends it all goes with the buttons, so where that is written says nothing of where they are (and to
+    /// ask whether it is there is to ask this again).
     private var cardWithButtons: Int? {
         form?.sections.indices.last { at in
             guard let section = form?.sections[at], !section.collapsible, summaryVisible(section) else { return false }
-            let entries = section.items.filter(isEntryVisible)
+            let entries = section.items.filter { !$0.endsForm && isEntryVisible($0) }
             return !entries.isEmpty && !offersDates(entries)
         }
     }
@@ -3040,7 +3079,7 @@ struct CmsRecordFormSheet: View {
         case .summary:
             return true
         case .link(let link):
-            return shows(link) && !(endsUnderButtons && link.look == "destructive")
+            return shows(link) && !(entry.endsForm && endsUnderButtons)
         case .message(let kind):
             return message(kind) != nil
         case .layout(let node):
@@ -3119,21 +3158,35 @@ struct CmsRecordFormSheet: View {
     /// Keeps the form's values as a copy, unless they are one already.
     @ViewBuilder
     private func presetFooter(_ presets: CmsFormPresets) -> some View {
-        if let (spec, target) = presetSave, spec.showWhen.map({ rule in
-            CmsFormSteps.holds(rule, showValues[rule.input] ?? .string(values.text(rule.input, format: nil)))
-        }) != false, selectedPreset?.values != presets.values(inputs, draft: draft) {
+        let checks = footChecks?.inputs ?? []
+        let kept = presetSave.flatMap { save in
+            save.spec.showWhen.map { CmsFormSteps.holds($0, showValues[$0.input] ?? .string(values.text($0.input, format: nil))) } != false
+                && selectedPreset?.values != presets.values(inputs, draft: draft) ? save : nil
+        }
+        if kept != nil || !checks.isEmpty {
             VStack(spacing: 0) {
                 CmsFormLine(theme: theme, isStrong: true)
-                CmsPresetSaveButton(spec: spec, theme: theme) { keepingPreset = true }
+                ForEach(checks) { self.field($0) }
+                if let kept { CmsPresetSaveButton(spec: kept.spec, theme: theme) { keepingPreset = true } }
             }
             .padding(.horizontal, 24).padding(.top, 25)
             .cmsSheet(isPresented: $keepingPreset) {
-                let fields = target.action?.inputs ?? [], names = Set(fields.map(\.name))
-                CmsRecordFormSheet(runtime: runtime, mutation: target, inputs: fields,
-                                   values: CmsFormPresets.values(inputs.filter { names.contains($0.name) }, draft: draft),
-                                   onSave: { await keepPreset(target, params: $0) })
+                if let target = kept?.mutation {
+                    let fields = target.action?.inputs ?? [], names = Set(fields.map(\.name))
+                    CmsRecordFormSheet(runtime: runtime, mutation: target, inputs: fields,
+                                       values: CmsFormPresets.values(inputs.filter { names.contains($0.name) }, draft: draft),
+                                       onSave: { await keepPreset(target, params: $0) })
+                }
             }
         }
+    }
+
+    /// The tick boxes that end a form of panels one can keep to use again. They stand with that, under the form's line: each is about the whole of it, as
+    /// that is. The section they are, and those of them there are to see.
+    private var footChecks: (section: Int, inputs: [CmsActionInputDef])? {
+        guard panelSections, loaded, !reviewing, presets?.save != nil, let form, let last = form.sections.last else { return nil }
+        let boxes = form.endingBoxes(inputs)
+        return boxes.isEmpty ? nil : (form.sections.count - 1, summaryVisible(last) ? boxes.filter { isEntryVisible(.input($0.name)) } : [])
     }
 
     private func keepPreset(_ target: CmsMutationDef, params: [String: CmsJSON]) async -> String? {
@@ -3601,7 +3654,7 @@ struct CmsRecordFormSheet: View {
             HStack(spacing: 8) {
                 CmsChoiceRow(option: CmsFormChoice(value: option.value, label: option.label ?? option.value,
                                                   description: option.description, row: [:]),
-                             picture: nil, theme: theme)
+                             picture: nil, theme: theme, leads: true)
                 Spacer()
                 Image(systemName: "chevron.forward").foregroundStyle(theme.textSecondary)
             }
@@ -3655,7 +3708,7 @@ struct CmsRecordFormSheet: View {
         let check = validation
         if let error = check.errors.first(where: { $0.field == name }) { return error.message }
         guard flagged.contains(name) else { return nil }
-        return check.missing.contains(name) ? "\(input(name)?.displayLabel ?? name) is required." : nil
+        return check.missing.contains(name) ? CmsActionForm.missing(input(name)?.displayLabel ?? name) : nil
     }
 
     private func unread(_ name: String) -> Bool {
@@ -4600,6 +4653,10 @@ struct CmsRecordFormSheet: View {
     private func standardField(_ input: CmsActionInputDef, sharesRow: Bool) -> some View {
         let label = input.displayLabel
         switch CmsActionForm.control(for: input) {
+        case .toggle where input.look == "checkbox" && footChecks?.inputs.contains { $0.name == input.name } == true:
+            Toggle(isOn: boolBinding(input.name)) { Text(label) }
+                .toggleStyle(CmsCheckboxStyle(tint: theme.accent, idle: theme.accent, font: theme.font(size: 14, weight: .regular), round: true, foot: true))
+                .cmsInspectorID("Cms.recordForm.checkbox." + input.name)
         case .toggle where input.look == "checkbox":
             Toggle(isOn: boolBinding(input.name)) { CmsFieldName(label, isChoice: true) }
                 .toggleStyle(CmsCheckboxStyle(tint: theme.formSelected(theme.accent), idle: theme.textSecondary,
@@ -4735,6 +4792,7 @@ struct CmsRecordFormSheet: View {
             } else if let editor = input.listEditor, input.removedItems == nil {
                 if let build = listFields[editor], updates?.privateFields.contains(input.name) != true {
                     let items = { CmsActionForm.listItems(draft[input.name]) }
+                    let sells: ((CmsNeed) -> Void)? = runtime.selling == nil || readOnly != nil ? nil : { offer($0, for: input.name, ofList: true) }
                     if let spec = input.listSave {
                         if !hasSteps, spec.mutationSlug != mutation.slug,
                            let save = CmsListSave(input, inputs: inputs, record: recordValues, mutations: runtime.mutationDefs) {
@@ -4743,6 +4801,7 @@ struct CmsRecordFormSheet: View {
                                   values: recordValues)
                                 .environment(\.cmsAmountMenu, input.amountMenu)
                                 .environment(\.cmsRaisedCards, raisedCards)
+                                .environment(\.cmsListOffer, sells)
                         } else if loaded {
                             Text("Can't edit \(input.displayLabel) on this record.").cmsLettered(theme, .formHint).foregroundStyle(theme.formHint(theme.textSecondary))
                         }
@@ -4752,6 +4811,7 @@ struct CmsRecordFormSheet: View {
                               computed: { name in computed.contains { $0.name == name } ? values.text(name, format: nil) : nil })
                             .environment(\.cmsAmountMenu, input.amountMenu)
                             .environment(\.cmsRaisedCards, raisedCards)
+                            .environment(\.cmsListOffer, sells)
                             .environment(\.cmsListStart, form?.start == input.name ? CmsListStart(cancel: { close() }, commit: save) : nil)
                     }
                 } else {
@@ -5874,11 +5934,29 @@ extension CmsFormChoice {
 }
 
 /// A choice's label with its description under it, and its picture.
+/// What the step before was answered with, over the way back to it: a name, and under it what goes with the name.
+private struct CmsStepRecap: View {
+    let text: String
+    let theme: CmsPortalTheme
+
+    var body: some View {
+        let lines = text.split(separator: "\n", maxSplits: 1).map(String.init)
+        VStack(alignment: .leading, spacing: 2) {
+            if let name = lines.first { Text(name).font(theme.font(.headline, weight: .semibold)).foregroundStyle(theme.textPrimary) }
+            if lines.count > 1 { Text(lines[1]).font(theme.font(.callout)).foregroundStyle(theme.textSecondary) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct CmsChoiceRow: View {
     let option: CmsFormChoice
     let picture: CmsColumnPresentation?
     let theme: CmsPortalTheme
     var raised = false
+    /// A tap goes on to the next step: it is the title of a card that leads somewhere, as a page's rows are.
+    var leads = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -5889,6 +5967,7 @@ private struct CmsChoiceRow: View {
                 CmsChoiceName(mark: option.mark, theme: theme) {
                     Text(option.label)
                         .font(theme.lettered(.formChoice, raised ? theme.font(.headline, weight: .semibold, size: 18) : theme.font(.body)))
+                        .fontWeight(leads ? .semibold : nil)
                         .foregroundStyle(theme.formChoice(theme.textPrimary))
                 }
                 if let description = option.description {
@@ -6073,17 +6152,35 @@ public struct CmsChoiceListScreen: View {
                     .disabled(creating)
                     .cmsInspectorID("Cms.recordForm.choiceAdd")
                 }
+                .listRowInsets(fullScreen ? Self.cardInsets() : nil)
             }
             ForEach(Array(headed.enumerated()), id: \.offset) { _, part in
-                Section {
-                    ForEach(part.choices) { row($0) }
-                } header: {
+                if fullScreen {
+                    // On the page's card a heading is small and quiet, a step out from the words under it, and goes by with them.
                     if let heading = part.heading {
-                        Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.footnote, weight: .semibold))).foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary)).textCase(nil)
+                        Text(heading).font(runtime.theme.font(.footnote)).foregroundStyle(runtime.theme.textSecondary)
+                            .padding(.top, 16).padding(.bottom, 4)
+                            .listRowInsets(Self.cardInsets(leading: 32))
+                            .listRowSeparator(.hidden)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(part.choices) { row($0) }
+                } else {
+                    Section {
+                        ForEach(part.choices) { row($0) }
+                    } header: {
+                        if let heading = part.heading {
+                            Text(heading).font(runtime.theme.lettered(.formHeading, runtime.theme.font(.footnote, weight: .semibold))).foregroundStyle(runtime.theme.formHeading(runtime.theme.textSecondary)).textCase(nil)
+                        }
                     }
                 }
             }
         }
+        .transformEnvironment(\.defaultMinListRowHeight) { if fullScreen { $0 = 44 } }
+    }
+
+    private static func cardInsets(leading: CGFloat = 40, vertical: CGFloat = 0) -> EdgeInsets {
+        EdgeInsets(top: vertical, leading: leading, bottom: vertical, trailing: 32)
     }
 
     private func row(_ option: CmsFormChoice) -> some View {
@@ -6102,10 +6199,12 @@ public struct CmsChoiceListScreen: View {
                 }
             }
             .contentShape(Rectangle())
+            .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
         .buttonStyle(.plain)
-        // On its card the words start a step in from the search over them.
-        .listRowInsets(fullScreen ? EdgeInsets(top: 0, leading: 36, bottom: 0, trailing: 36) : nil)
+        // On the page's card the words start a step in from the search over them, and the line under them goes no further than they may.
+        .listRowInsets(fullScreen ? Self.cardInsets(vertical: 4) : nil)
+        .listRowSeparatorTint(fullScreen ? runtime.theme.part(.formLine) : nil)
         .cmsInspectorID("Cms.recordForm.choiceRow")
     }
 
@@ -6306,20 +6405,24 @@ struct CmsFormPageChrome: ViewModifier {
     let showsBand: Bool
     let title: String
     let subtitle: String?
-    /// The form's own `mastheadScroll` and `mastheadCut` (nil = the style's).
+    /// The form's own `mastheadScroll` (nil = the style's) and `mastheadCut`. Without one it keeps its card's corners: the style's is for the pages
+    /// that are lists of cards, which a form isn't.
     var scroll: String? = nil
     var cut: String? = nil
     var cardFill: Color? = nil
+    /// Where its cards start from the sides, and their corners.
+    var cardInset: CGFloat = 16
+    var cardRadius: CGFloat = 12
     var trailingInset: CGFloat = 0
     @EnvironmentObject var runtime: CmsRuntime
 
     func body(content: Content) -> some View {
         if enabled && showsBand {
-            let how = CmsMasthead.scrolling(style, scroll: scroll, cut: cut)
+            let how = CmsMasthead.scrolling(style, scroll: scroll, cut: cut ?? "rounded")
             content.modifier(CmsMastheadChrome(style: style, theme: runtime.theme, title: title, subtitle: subtitle,
                                                under: how.under, rounded: how.rounded,
-                                               cutInset: cardFill == nil ? nil : 16,
-                                               cutRadius: cardFill == nil ? CmsMastheadChrome.formRadius : 12,
+                                               cutInset: cardFill == nil ? nil : cardInset,
+                                               cutRadius: cardFill == nil ? CmsMastheadChrome.formRadius : cardRadius,
                                                pageFill: cardFill, trailingInset: trailingInset))
         } else if enabled {
             content.navigationTitle(title)

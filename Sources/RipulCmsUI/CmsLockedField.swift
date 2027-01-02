@@ -39,25 +39,43 @@ extension CmsRuntime {
     }
 }
 
-/// The mark beside something a plan has to open: its symbol, or its words when it has none.
+/// The mark beside something a plan has to open (`unavailable: { label, symbol, image }`): the site's own picture, or its symbol on a disc, which
+/// also stands in for a picture that isn't here yet, or its words when it has neither.
 struct CmsLockMark: View {
     let label: String?
     let symbol: String?
+    var image: String?
     let theme: CmsPortalTheme
     /// Read out, where nothing else beside it says so.
     var speaks = false
 
+    init(_ mark: [String: CmsJSON]?, theme: CmsPortalTheme, speaks: Bool = false) {
+        self.init(label: mark?.string("label"), symbol: mark?.string("symbol"), image: mark?.string("image"), theme: theme, speaks: speaks)
+    }
+
+    init(label: String?, symbol: String?, image: String?, theme: CmsPortalTheme, speaks: Bool = false) {
+        (self.label, self.symbol, self.image, self.theme, self.speaks) = (label, symbol, image, theme, speaks)
+    }
+
     var body: some View {
-        if let symbol = CmsButtonMenu.symbolName(symbol) {
-            Image(systemName: symbol)
+        if let image, let url = URL(string: image) {
+            CmsColumnPicture(candidates: [.url(url.absoluteString)], size: 20, cornerRadius: 0, fallback: disc.map { AnyView($0) }, fit: true)
+                .accessibilityHidden(!speaks)
+                .accessibilityLabel(label ?? "")
+        } else if let disc {
+            disc.accessibilityHidden(!speaks).accessibilityLabel(label ?? "")
+        } else if let label {
+            Text(label).font(theme.font(.caption, weight: .medium)).foregroundStyle(theme.textSecondary)
+        }
+    }
+
+    private var disc: (some View)? {
+        CmsButtonMenu.symbolName(symbol).map {
+            Image(systemName: $0)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
                 .background(theme.warning, in: Circle())
-                .accessibilityHidden(!speaks)
-                .accessibilityLabel(label ?? "")
-        } else if let label {
-            Text(label).font(theme.font(.caption, weight: .medium)).foregroundStyle(theme.textSecondary)
         }
     }
 }
@@ -72,7 +90,7 @@ struct CmsChoiceName<Name: View>: View {
         if let mark {
             HStack(spacing: 6) {
                 name
-                CmsLockMark(label: mark.string("label"), symbol: mark.string("symbol"), theme: theme, speaks: true)
+                CmsLockMark(mark, theme: theme, speaks: true)
             }
         } else {
             name
@@ -85,6 +103,8 @@ struct CmsChoiceName<Name: View>: View {
 struct CmsLockedField: View {
     let name: String
     var showsName = true
+    /// A list of amounts says what its own line does, in the same place, under the heading that names it.
+    var adds = false
     let mark: [String: CmsJSON]?
     let theme: CmsPortalTheme
     let open: () -> Void
@@ -92,8 +112,12 @@ struct CmsLockedField: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                if showsName { Text(name).font(theme.lettered(.formLabel, theme.font(.body))).foregroundStyle(theme.formLabel(theme.textSecondary)) }
-                CmsLockMark(label: mark?.string("label"), symbol: mark?.string("symbol"), theme: theme)
+                if showsName, adds {
+                    Text(CmsAmountList.addWords).font(theme.font(size: 14, weight: .medium)).foregroundStyle(theme.accent)
+                } else if showsName {
+                    Text(name).font(theme.lettered(.formLabel, theme.font(.body))).foregroundStyle(theme.formLabel(theme.textSecondary))
+                }
+                CmsLockMark(mark, theme: theme)
                 if !showsName, mark?.string("symbol") != nil, let words = mark?.string("label") {
                     Text(words).font(theme.font(.footnote)).foregroundStyle(theme.textSecondary)
                 }
@@ -103,6 +127,7 @@ struct CmsLockedField: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, showsName && adds ? -12 : 0)
         .accessibilityLabel([name, mark?.string("label")].compactMap { $0 }.joined(separator: ", "))
     }
 }

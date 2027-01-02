@@ -15,6 +15,7 @@ extension EnvironmentValues {
 /// sum(items, minorUnits) without adding fractional currency values.
 public struct CmsAmountList {
     public typealias Row = [String: CmsJSON]
+    static let addWords = "＋ Add"
 
     public struct Option: Identifiable, Equatable {
         public enum Presentation { case amount, named, sheet }
@@ -573,7 +574,7 @@ public struct CmsAmountListEditor<Actions: View>: View {
                 ForEach(spec.flatOptions.filter { $0.presentation == .named }) { action($0, nil) }
             }
         }.tint(Color.primary) } label: {
-            Text("＋ Add")
+            Text(CmsAmountList.addWords)
                 .font(theme.font(size: 14, weight: .medium))
                 .foregroundStyle(theme.accent)
                 .frame(minHeight: 44)

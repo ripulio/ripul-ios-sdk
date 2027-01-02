@@ -121,12 +121,35 @@ package struct CmsListEditorLibrary {
         }
     }
 
+    /// What may be done with a whole list, and why not, as its function's `state` says. Without one, everything.
+    package struct Access {
+        package var notice: String?
+        /// What a plan has to open before anything is added or changed here: Add is there with the editor's mark, and it and the rows lead to
+        /// the offer. Said beside a `notice`, which is for an app that can't show an offer.
+        package var needs: CmsNeed?
+        package var add = true, edit = true, delete = true
+
+        package init(_ said: Row?, offers: Bool) {
+            guard let said else { return }
+            notice = said.string("notice")
+            needs = offers ? CmsNeed(said["needs"]) : nil
+            add = said.bool("canAdd") ?? true
+            edit = said.bool("canEdit") ?? true
+            delete = said.bool("canDelete") ?? true
+        }
+
+        /// Nothing at all: the app lacks what the editor requires.
+        package static let none: Access = { var access = Access(nil, offers: false); (access.add, access.edit, access.delete) = (false, false, false); return access }()
+    }
+
     package struct Definition {
         package let name: String
         package let reading: Set<String>
         package let program: Program
         package let style: Style
         package let capability: String?
+        /// The mark on Add while the site's `state` names a plan that has to open the list (`needs`): `{ label, symbol, image }`.
+        package let unavailable: Row?
         /// The parent's input that holds the currency sign, when each record has its own.
         private var symbolFrom: String?
         /// The parent's values that hold lines of its own to show among the list's.
@@ -143,6 +166,7 @@ package struct CmsListEditorLibrary {
                   let slug = row.string("function"), let function = functions[slug] else { throw Problem() }
             self.name = name
             capability = row.string("requires")
+            unavailable = row.object("unavailable")
             symbolFrom = row.string("symbolFrom")
             linesFrom = row["linesFrom"] == nil ? [] : try V.strings(row["linesFrom"])
             reading = Set(try V.strings(row["reading"])).union(linesFrom)

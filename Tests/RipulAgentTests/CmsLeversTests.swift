@@ -210,6 +210,15 @@ final class CmsLeversTests: XCTestCase {
                        "scrolled: nothing under the strip takes a tap")
     }
 
+    func testAListOfCardsEndsAtTheHeadersEdgeOnceItIsScrolled() {
+        let lowered = { CmsLappedList.lowered($0, travel: 24) }
+        XCTAssertEqual(lowered(0), 0, "at rest the first card laps over the header")
+        XCTAssertEqual(lowered(-60), 0, "and pulled down it does too")
+        XCTAssertEqual(lowered(10), 10, "the line comes down as the page goes up")
+        XCTAssertEqual([lowered(24), lowered(900)], [24, 24], "and stops at the header's edge")
+        XCTAssertEqual(CmsLappedList.lowered(900, travel: 0), 0, "one card with its corners kept laps over it all the way")
+    }
+
     func testAPagerTakesSidewaysDragsOnlyWhereTheBlockIsUncovered() {
         XCTAssertTrue(CmsHorizontalSwipe.isHorizontal(CGPoint(x: 300, y: 40)), "sideways: the pager's")
         XCTAssertFalse(CmsHorizontalSwipe.isHorizontal(CGPoint(x: 40, y: 300)), "vertical: the page scrolls")
