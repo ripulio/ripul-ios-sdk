@@ -207,6 +207,36 @@ final class CmsKeptFormsTests: XCTestCase {
         try await shows(["visit_save.new", "elsewhere.new"], "a new one")
     }
 
+    func testAListReadForOnePersonIsNotTheNextOnes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let at = "2026-12-01T09:00:00.000Z"
+        KeptServer.start(with: [.init(key: "visit_save.new", mutation: "visit_save", title: "Ada's", startedAt: at, changedAt: at,
+                                      until: "2099-01-01T00:00:00.000Z", opened: [:], values: [:])])
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [KeptServer.self]
+        var config = CmsClientConfig(getToken: { "ada" }, baseUrl: "https://museum.invalid")
+        config.urlSession = URLSession(configuration: session)
+        let runtime = CmsRuntime(cmsId: "museum", client: CmsClient(config: config))
+        let shelf = CmsKeptFormShelf(runtime: runtime, store: CmsKeptFormStore(root: root))
+        func listed() -> [String] { (runtime.rowsShown(CmsKeptForms.query) ?? []).compactMap { $0.string("key") } }
+        shelf.wanted()
+        for _ in 0..<100 where listed().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(listed(), ["visit_save.new"])
+
+        KeptServer.holdsLists = true
+        shelf.wanted(again: true)
+        try await Task.sleep(for: .milliseconds(100))
+        shelf.putAway()
+        XCTAssertEqual(listed(), [], "gone at once")
+        KeptServer.letGo()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(listed(), [], "and an answer they had asked for comes to nothing")
+        shelf.wanted(again: true)
+        for _ in 0..<100 where listed().isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(listed(), ["visit_save.new"], "whoever is here now asks for their own")
+    }
+
     func testWhenItWasStarted() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))

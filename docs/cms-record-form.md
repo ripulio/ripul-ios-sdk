@@ -273,10 +273,11 @@ From SDK 0.10.21. Both are the site's configuration, and the server keeps the ru
 
 ## Photos and files
 
-`attachments` on a compact, multiline text input puts a paperclip beside it and the record's files under it (`CmsFormAttachments.swift`): `{ querySlug, params, add, remove, title, removeMessage }`.
+`attachments` on a compact, multiline text input puts a paperclip beside it and the record's files under it (`CmsFormAttachments.swift`): `{ querySlug, params, add, remove, title, removeMessage }`. On a `file` or `image` input (SDK 0.10.50) the files are the field instead: a tile for each and a plus after them, under its label. Nothing is sent for the input itself. Where a param is filled only by what the save answers (`{ "kept": "{ok}" }`), they wait on the form and go up once it is saved, and leaving with one waiting asks first.
 
 - **The query** gives `id`, `name` with its extension, the `url` a file opens from and a small `thumb`. An address may be a signed one that lasts minutes: the form asks for the list as it opens and, from 0.10.7, again when a file's address has run out as it is tapped. One with `fixed: true` is the record's own (a map the service drew of it): it opens like the others and can't be removed. Engines before 0.10.1 offer to remove it.
 - **`add`** is sent `params` and `file`; **`remove`** is sent `params` and `file_id`. They can be one mutation.
+  Every param is sent, one that is only there to be waited for among them, so both have to take each of them: an operation that lists its inputs refuses one it doesn't know.
 - **`file` is a name, not the file.** Declare it `private` in the operation and put it in the body with `localFields`: no function sees it. The host's transport calls `CmsUploads.form(body)`, which gives a form with the file in it, or nil for any other body.
 - **A record that isn't saved yet** can't fill in `params`, so its files wait on the phone. They follow once it is saved, named by what saving answered. If one fails, a note says so and the record stays saved.
 - **The camera** is offered where there is one and the app has an `NSCameraUsageDescription`. A picture goes as its pixels alone, as a JPEG of at most 4096 points a side: nothing of where or when it was taken goes with it. The most a file can be is 20 MB.

@@ -106,7 +106,7 @@ final class CmsFallbacksAndInputsTests: XCTestCase {
         XCTAssertEqual(parsed.conflict?.confirmLabel, "File anyway")
         XCTAssertEqual(parsed.conflict?.code, "possible_duplicate")
         XCTAssertEqual(parsed.conflict?.items.count, 2)
-        XCTAssertEqual(parsed.conflict?.summaryText(), "B42 · Crash on save\nB43 · Save button stuck")
+        XCTAssertEqual(parsed.conflict?.summaryText(), "#42 Crash on save\n#43 Save button stuck")
 
         let nonConflict = CmsMutationConflict.parse(status: 400, body: body)
         XCTAssertNil(nonConflict.conflict)

@@ -102,7 +102,9 @@ struct CmsActionInputSheet: View {
                 if let remove = item?.onRemove {
                     Section {
                         Button(role: .destructive) { remove(); dismiss() } label: {
+                            // Its picture too: a list's tint is the colour of what it offers.
                             Label("Remove", systemImage: "trash").frame(maxWidth: .infinity)
+                                .foregroundStyle(runtime.theme.part(.formDelete) ?? runtime.theme.error)
                         }
                         .cmsSiteLettering(runtime.theme)
                         .cmsInspectorID("Cms.actionInputSheet.remove")

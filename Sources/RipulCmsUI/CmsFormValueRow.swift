@@ -8,7 +8,9 @@ struct CmsFormValueRow: View {
     let input: CmsActionInputDef
     let tint: Color
     @Binding var selection: String
-    @Binding var date: Date
+    /// Nil where none is given: the row says so, and a tap gives the usual one to change (`usual`).
+    @Binding var date: Date?
+    var usual: () -> Date = { Date() }
     @Binding var toggle: Bool
     let placeholder: String
     /// What a switch says when it is on, where that is more than On: the calendar a copy goes to.
@@ -59,9 +61,9 @@ struct CmsFormValueRow: View {
             .accessibilityLabel(input.displayLabel)
             .accessibilityValue(toggle ? on ?? "On" : "Off")
         case .dateTime:
-            Button { open = true } label: {
+            Button { if date == nil { date = usual() }; open = true } label: {
                 HStack(spacing: 8) {
-                    Text(CmsFormText.show(number: nil, moment: date, format: input.asksTimeOnly ? "HH:mm" : "EEE d MMM, HH:mm"))
+                    Text(date.map { CmsFormText.show(number: nil, moment: $0, format: input.asksTimeOnly ? "HH:mm" : "EEE d MMM, HH:mm") } ?? placeholder)
                         .minimumScaleFactor(0.78)
                     Image(systemName: input.icon ?? (input.asksTimeOnly ? "clock" : "calendar"))
                 }
@@ -69,8 +71,8 @@ struct CmsFormValueRow: View {
             }
             .buttonStyle(.plain)
             .cmsAnchoredPopover(isPresented: $open, tint: tint, popoverSize: CmsFloatingDatePicker.popoverSize) {
-                CmsFloatingDatePicker(label: input.displayLabel, selection: $date, lower: nil, dateOnly: false,
-                                      timeOnly: input.asksTimeOnly, theme: theme) {
+                CmsFloatingDatePicker(label: input.displayLabel, selection: Binding(get: { date ?? usual() }, set: { date = $0 }), lower: nil, dateOnly: false,
+                                      timeOnly: input.asksTimeOnly, theme: theme, clear: input.isRequired ? nil : { date = nil; open = false }) {
                     open = false
                 }
             }

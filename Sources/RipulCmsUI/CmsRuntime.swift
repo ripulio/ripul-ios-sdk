@@ -1809,6 +1809,90 @@ public final class CmsRuntime: ObservableObject {
         // them in place (write-through), and sign-out / 401 wipes them.
     }
 
+    // MARK: - Whose rows these are
+
+    /// On a site that signs people in by an emailed code: their address, or nil for a visitor. In an app that signs people in itself each of them has a
+    /// session, and a runtime, of their own.
+    private var readAs: String?
+
+    /// What was in use as somebody else took over, until it is asked for again as them.
+    private var leftBehind: Set<String>?
+
+    /// Somebody else is using the site from now on, or nobody signed in is. What was read, chosen and offered until now is forgotten at once, before the
+    /// site is asked for anything as them: an answer still on its way comes to nothing, and what waits for a connection stays with whoever made it. The
+    /// same person read again keeps everything. `personChanged` goes on from here, once it is known how the site takes them.
+    func putAwayWhatOthersRead(than person: String?) {
+        let person = person?.lowercased()
+        guard person != readAs else { return }
+        let wasVisitor = readAs == nil
+        readAs = person
+        // The same save, made by two people, is two saves.
+        inFlightMutationOutcomes = [:]
+        inFlightMutationResults = [:]
+        keptForms.putAway()
+        outbox.handOver(to: outboxScope(person))
+        // What a visitor was shown is nobody's in particular, and somebody who signs in half way through booking goes on from where they were.
+        guard !wasVisitor else { return leftBehind = leftBehind ?? [] }
+        let asked = queryStorage.keys.filter { !Self.isHostQuery($0) }
+        for task in debounceTasks.values { task.cancel() }
+        debounceTasks = [:]
+        clearAllCaches()
+        baseQueryResults = [:]
+        baseQueryHashes = [:]
+        viewResults = [:]
+        viewsAsked = [:]
+        runHashes = [:]
+        for slug in asked {
+            _ = nextRun(slug)
+            forgetQueryState(slug)
+        }
+        invalidateOptions()
+        // Chosen rows are theirs as much as the rows they came from, and so is what a list on the page was left at.
+        let lists = Set(listChoices.keys)
+        selections = selections.filter { Self.isHostQuery($0.key) || !asked.contains($0.key) && !lists.contains($0.key) }
+        listChoices = [:]
+        rememberedChoices = [:]
+        lastMutationConflict = nil
+        leftBehind = (leftBehind ?? []).union(asked)
+        departures += 1
+    }
+
+    /// It is known who is using the site and how it takes them: what is in use is asked for as them, and what waits of theirs goes up. Android's twin is
+    /// `CmsRuntime.personChanged`.
+    func personChanged(to person: String?) async {
+        putAwayWhatOthersRead(than: person)
+        guard leftBehind != nil else { return }
+        await outbox.restoreKept()
+        guard person?.lowercased() == readAs, let asked = leftBehind else { return }
+        leftBehind = nil
+        reapplyOptimisticOverlays(for: outbox.affectedQuerySlugs)
+        // Rows still shown are a visitor's: they stay until this person's are in.
+        askAgain(keepingChoices: true)
+        for slug in asked { ensureLoaded(slug) }
+        // On its own: the page doesn't wait for it.
+        if outbox.pendingCount > 0 { Task { [weak self] in await self?.drainOfflineOutbox() } }
+    }
+
+    /// Goes up by one as somebody who was signed in has gone, for what is kept of theirs outside the pages (the widgets' rows).
+    @Published public internal(set) var departures = 0
+
+    /// Whether a save is still for whoever is using the site. One a visitor pressed goes on as whoever signed in: it was their own.
+    private func isHere(_ person: String?) -> Bool { person == nil || person == readAs }
+
+    /// A save whose maker has gone isn't made as the next one: it waits for them, where it can wait.
+    private func putAside(_ slug: String, def: CmsMutationDef?, spec: CmsActionOfflineSpec?, params: [String: CmsJSON]?, pressed: Date,
+                          for person: String?) async -> Bool {
+        guard let spec, spec.isQueueable, outbox.isKept else { return false }
+        await outbox.enqueue(for: outboxScope(person), slug: slug, displayName: def?.name.flatMap { $0.isEmpty ? nil : $0 } ?? slug,
+                             params: params, spec: spec, invalidateQueries: def?.invalidateQueries ?? [], now: pressed)
+        return true
+    }
+    private static let goneBeforeSaving = "This wasn’t saved: you were signed out first."
+
+    private func outboxScope(_ person: String?) -> String {
+        "site-\(cmsId)" + (person.map { "-" + CmsCacheKey.digest(["person", $0]) } ?? "")
+    }
+
     /// Clear every in-memory cached query result and cancel all in-flight/queued
     /// prefetches (used on pull-to-refresh and reconnects). Persisted device
     /// snapshots remain intact and are overwritten in place on fresh responses.
@@ -3265,10 +3349,10 @@ public final class CmsRuntime: ObservableObject {
         if let existing = inFlightMutationOutcomes[dedupKey] {
             return await existing.1.value
         }
-        let dedupToken = UUID(), pressed = Date()
+        let dedupToken = UUID(), pressed = Date(), person = readAs
         let task: Task<MutationOutcome, Never> = enqueueDirectMutation({ [weak self] () async -> MutationOutcome in
             guard let self else { return .failed("Cancelled") }
-            return await self.executeDirectMutation(slug, params: params, pressed: pressed)
+            return await self.executeDirectMutation(slug, params: params, pressed: pressed, by: person)
         }, cleanup: { [weak self] in
             if let self, self.inFlightMutationOutcomes[dedupKey]?.0 == dedupToken {
                 self.inFlightMutationOutcomes.removeValue(forKey: dedupKey)
@@ -3292,10 +3376,10 @@ public final class CmsRuntime: ObservableObject {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params)
             return (.done(affectedRows: 1, message: queued.message), def?.invalidateQueries ?? [])
         }
-        let pressed = Date()
+        let pressed = Date(), person = readAs
         let task: Task<MutationOutcome, Never> = enqueueDirectMutation({ [weak self] () async -> MutationOutcome in
             guard let self else { return .failed("Cancelled") }
-            return await self.executeDirectMutation(slug, params: params, invalidateImmediately: false, pressed: pressed)
+            return await self.executeDirectMutation(slug, params: params, invalidateImmediately: false, pressed: pressed, by: person)
         }, cleanup: {})
         let outcome = await task.value
         return (outcome, def?.invalidateQueries ?? [])
@@ -3305,10 +3389,16 @@ public final class CmsRuntime: ObservableObject {
         _ slug: String,
         params: [String: CmsJSON]?,
         invalidateImmediately: Bool = true,
-        pressed: Date
+        pressed: Date,
+        by person: String?
     ) async -> MutationOutcome {
         let def = mutationDefs[slug]
         let offlineSpec = offlineSpec(of: def)
+        func leftBehind(canWait: Bool) async -> MutationOutcome {
+            if canWait, await putAside(slug, def: def, spec: offlineSpec, params: params, pressed: pressed, for: person) { return .done(affectedRows: 1, message: "") }
+            return .failed(Self.goneBeforeSaving)
+        }
+        guard isHere(person) else { return await leftBehind(canWait: true) }
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3318,6 +3408,8 @@ public final class CmsRuntime: ObservableObject {
             let result = try await executeSavedMutation(slug, params: params)
             connectivity.noteNetworkSuccess()
             let affected = result.affectedRows
+            // Saved, and nobody is there to be told of it or taken anywhere.
+            guard isHere(person) else { return .done(affectedRows: affected, message: "") }
             // A follow-up call that failed: the run still succeeded, so the
             // warning shows beside the success message, for longer.
             if let warning = result.warning { showWarning(warning) }
@@ -3331,6 +3423,7 @@ public final class CmsRuntime: ObservableObject {
             return .done(affectedRows: affected, message: message)
         } catch CmsClientError.http(let status, let body) {
             let httpErr = CmsClientError.http(status, body)
+            guard isHere(person) else { return await leftBehind(canWait: CmsOfflineError.isNetworkError(httpErr)) }
             if let spec = offlineSpec, spec.isQueueable, CmsOfflineError.isNetworkError(httpErr) {
                 connectivity.noteNetworkFailure()
                 let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3344,6 +3437,7 @@ public final class CmsRuntime: ObservableObject {
             recordDirectMutationFailure(slug, def: def, offlineSpec: offlineSpec, params: params, error: httpErr)
             return .failed(parsed.message)
         } catch {
+            guard isHere(person) else { return await leftBehind(canWait: CmsOfflineError.isNetworkError(error)) }
             if let spec = offlineSpec, spec.isQueueable, CmsOfflineError.isNetworkError(error) {
                 connectivity.noteNetworkFailure()
                 let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3371,10 +3465,10 @@ public final class CmsRuntime: ObservableObject {
         if let existing = inFlightMutationResults[dedupKey] {
             return await existing.1.value
         }
-        let dedupToken = UUID(), pressed = Date()
+        let dedupToken = UUID(), pressed = Date(), person = readAs
         let task: Task<Result<CmsJSON?, CmsMutationRefusal>, Never> = enqueueDirectMutation({ [weak self] () async -> Result<CmsJSON?, CmsMutationRefusal> in
             guard let self else { return .failure(CmsMutationRefusal(message: "Cancelled")) }
-            return await self.executeDirectMutationResult(slug, params: params, pressed: pressed)
+            return await self.executeDirectMutationResult(slug, params: params, pressed: pressed, by: person)
         }, cleanup: { [weak self] in
             if let self, self.inFlightMutationResults[dedupKey]?.0 == dedupToken {
                 self.inFlightMutationResults.removeValue(forKey: dedupKey)
@@ -3384,9 +3478,15 @@ public final class CmsRuntime: ObservableObject {
         return await task.value
     }
 
-    private func executeDirectMutationResult(_ slug: String, params: [String: CmsJSON]?, pressed: Date) async -> Result<CmsJSON?, CmsMutationRefusal> {
+    private func executeDirectMutationResult(_ slug: String, params: [String: CmsJSON]?, pressed: Date,
+                                             by person: String?) async -> Result<CmsJSON?, CmsMutationRefusal> {
         let def = mutationDefs[slug]
         let offlineSpec = offlineSpec(of: def)
+        func leftBehind(canWait: Bool) async -> Result<CmsJSON?, CmsMutationRefusal> {
+            if canWait, await putAside(slug, def: def, spec: offlineSpec, params: params, pressed: pressed, for: person) { return .success(nil) }
+            return .failure(CmsMutationRefusal(message: Self.goneBeforeSaving))
+        }
+        guard isHere(person) else { return await leftBehind(canWait: true) }
         lastMutationConflict = nil
         if let spec = offlineSpec, spec.isQueueable, (!connectivity.isOnline || outbox.pendingCount > 0) {
             let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3395,6 +3495,7 @@ public final class CmsRuntime: ObservableObject {
         do {
             let run = try await executeSavedMutation(slug, params: params)
             connectivity.noteNetworkSuccess()
+            guard isHere(person) else { return .success(run.result) }
             if let warning = run.warning { showWarning(warning) }
             clearDeletedSelections(mutationSlug: slug, params: params)
             announceAfter(slug, result: run.result, sent: params)
@@ -3403,6 +3504,7 @@ public final class CmsRuntime: ObservableObject {
             return .success(run.result)
         } catch CmsClientError.http(let status, let body) {
             let httpErr = CmsClientError.http(status, body)
+            guard isHere(person) else { return await leftBehind(canWait: CmsOfflineError.isNetworkError(httpErr)) }
             if let spec = offlineSpec, spec.isQueueable, CmsOfflineError.isNetworkError(httpErr) {
                 connectivity.noteNetworkFailure()
                 let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3415,6 +3517,7 @@ public final class CmsRuntime: ObservableObject {
             mutationOutcomeSubject.send(AnalyticsMutationOutcome(slug: slug, succeeded: false, params: params, errorMessage: parsed.message))
             return .failure(CmsMutationRefusal(message: parsed.message, conflict: parsed.conflict))
         } catch {
+            guard isHere(person) else { return await leftBehind(canWait: CmsOfflineError.isNetworkError(error)) }
             if let spec = offlineSpec, spec.isQueueable, CmsOfflineError.isNetworkError(error) {
                 connectivity.noteNetworkFailure()
                 let queued = enqueueOfflineMutation(slug, def: def, spec: spec, params: params, pressed: pressed)
@@ -3445,8 +3548,9 @@ public final class CmsRuntime: ObservableObject {
 
     private func runQuietly(_ slug: String, params: [String: CmsJSON]) async -> CmsAutoRun.Answer? {
         guard mutationDefs[slug] != nil, connectivity.isOnline else { return nil }
+        let person = readAs
         let task: Task<CmsAutoRun.Answer?, Never> = enqueueDirectMutation({ [weak self] () async -> CmsAutoRun.Answer? in
-            guard let self else { return nil }
+            guard let self, self.isHere(person) else { return nil }
             do {
                 return CmsAutoRun.Answer(try await self.executeSavedMutation(slug, params: params).result)
             } catch {
@@ -4037,7 +4141,7 @@ public struct CmsMutationConflict: Equatable, Sendable {
         let lines = items.prefix(4).compactMap { row -> String? in
             let title = row.string("title") ?? row.string("name") ?? ""
             let num = row["number"].map { CmsCards.text($0) }
-            if let num, !num.isEmpty, !title.isEmpty { return "B\(num) · \(title)" }
+            if let num, !num.isEmpty, !title.isEmpty { return "#\(num) \(title)" } // as on the website
             return title.isEmpty ? nil : title
         }
         return lines.isEmpty ? "Matching items already exist." : lines.joined(separator: "\n")

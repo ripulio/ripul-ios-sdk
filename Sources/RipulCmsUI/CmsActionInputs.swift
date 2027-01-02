@@ -211,8 +211,10 @@ public struct CmsActionInputDef: Codable, Equatable, Identifiable {
     /// Ordered options and submenus for an amount list. Decode at the editor
     /// so an invalid presentation never drops a list from the form draft.
     public var amountMenu: CmsJSON?
-    /// The photos and files kept with the record, beside a compact, multiline field.
+    /// The photos and files kept with the record: beside a compact, multiline field, or, on a `file` or `image` input, in place of one.
     public var attachments: CmsInputAttachments?
+    /// Its files are kept with the record (`attachments`), so it has no answer of its own and nothing is sent for it.
+    var keepsFiles: Bool { attachments != nil && ["file", "image"].contains(type) }
     /// For a non-empty selection, replace {count} with the number of rows.
     public var listSubmitLabel: String?
     /// Inclusive lower bound for a date, e.g. a one-day range is valid.
@@ -1181,7 +1183,7 @@ public enum CmsActionForm {
         var computedIssues: [Issue] = []
         // An input its `showWhen` keeps out is neither required nor sent.
         let hiddenNow = CmsFormSteps.hidden(inputs, values: showValues(inputs, draft: draft, timeZone: timeZone))
-        for input in inputs where !hiddenNow.contains(input.name) {
+        for input in inputs where !hiddenNow.contains(input.name) && !input.keepsFiles {
             if let fromComputed = input.fromComputed, let st = computedStates?[fromComputed] {
                 switch st {
                 case .pending:

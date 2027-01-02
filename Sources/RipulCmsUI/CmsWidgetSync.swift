@@ -106,6 +106,16 @@ private struct CmsWidgetFeeder: ViewModifier {
             }
             // The app is being signed out of: a write still waiting must not follow it.
             .onDisappear { pending.values.forEach { $0.cancel() } }
+            // On a site that signs people in itself the page goes on. Their rows leave the Home Screen with them, and what anybody may see comes in their place.
+            .onReceive(runtime.$departures.dropFirst()) { _ in
+                pending.values.forEach { $0.cancel() }
+                pending = [:]
+                let feeding = feeding
+                Task {
+                    await CmsWidgets.signedOut(appGroup: appGroup, siteId: runtime.cmsId)
+                    for widget in feeding { schedule(widget) }
+                }
+            }
             .onReceive(runtime.queryInvalidated) { slug in
                 let depending = feeding.flatMap { $0.data.values }.filter { $0.refetchWith.contains(slug) }
                 for query in Set(depending.map(\.query)) where query != slug { runtime.invalidate(query, announce: false) }

@@ -25,6 +25,8 @@ struct CmsWebPageView: View {
         let style = CmsMasthead.style(runtime.themeConfig, named: nil).placingTitle("navigationBar")
         let overlap = CGFloat(style.overlap)
         let radius = runtime.theme.cardRadius
+        // As the card of a form on a page of its own stands: as far in, and on the site's own shadow. It ends with the screen, its corners round there too.
+        let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
         GeometryReader { geometry in
             ZStack(alignment: .top) {
                 runtime.theme.color(role: .background).ignoresSafeArea()
@@ -36,9 +38,9 @@ struct CmsWebPageView: View {
                 }
                 .ignoresSafeArea(edges: .top)
                 card
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 0,
-                                                      bottomTrailingRadius: 0, topTrailingRadius: radius, style: .continuous))
-                    .padding(.horizontal, 16)
+                    .clipShape(outline)
+                    .background { outline.fill(runtime.theme.color(role: .paper)).cmsCardShadow(runtime.theme.cardShadow) }
+                    .padding(.horizontal, 20)
                     .padding(.top, max(0, bandHeight - overlap))
                     .ignoresSafeArea(edges: .bottom)
             }

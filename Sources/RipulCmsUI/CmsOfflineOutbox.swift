@@ -782,7 +782,7 @@ public final class CmsOfflineOutbox: ObservableObject {
 
     private var idMap: [String: CmsJSON] = [:]
     private var nextTempId: Int = -1000
-    private var scopeKey: String
+    private(set) var scopeKey: String
     private let baseDirectory: URL?
     private var drainTask: Task<Void, Never>?
     /// Every change this queue has held, sent or not. The queue is read back from disk while the app
@@ -830,19 +830,56 @@ public final class CmsOfflineOutbox: ObservableObject {
     /// Off, its file is neither read nor written (`CmsClientConfig.keepsNothing`).
     var isKept = true
 
+    /// Goes up by one as somebody else takes over, so what was begun before then can tell.
+    private var turn = 0
+    /// What was on its way as they did. Nothing more is sent until it has come back: somebody who signs straight in again would have it sent twice.
+    private var leaving: Task<Void, Never>?
+
+    /// What waits for somebody else from now on.
     public func reconfigure(scopeKey: String) async {
         guard self.scopeKey != scopeKey else { return }
+        handOver(to: scopeKey)
+        await restoreKept()
+    }
+
+    /// Nothing that waits here goes up any more, nor is drawn. A change on its way goes on as whoever made it, and is settled in their own file
+    /// (`drain`). `restoreKept` reads what waits for the one who takes over.
+    func handOver(to scopeKey: String) {
+        guard self.scopeKey != scopeKey else { return }
         self.scopeKey = scopeKey
+        turn += 1
+        leaving = drainTask ?? leaving
+        drainTask = nil
+        isSyncing = false
         items = []
         known = []
         errorLog = []
         idMap = [:]
         nextTempId = -1000
-        await restore()
+    }
+
+    func restoreKept() async {
+        if isKept { await restore() }
+    }
+
+    /// A change that arrived after the phone had gone over to somebody else: it is done with, in the file of whoever made it, and here too if they are
+    /// back by now.
+    private func settle(_ id: UUID, of scope: String) async {
+        if isKept {
+            var kept = await CmsOfflineOutboxStore.load(scopeKey: scope, baseDirectory: baseDirectory)
+            kept.items.removeAll { $0.id == id }
+            await CmsOfflineOutboxStore.saveAndWait(kept, scopeKey: scope, baseDirectory: baseDirectory)
+        }
+        guard scope == scopeKey else { return }
+        known.insert(id)
+        items.removeAll { $0.id == id }
+        persist()
     }
 
     public func restore() async {
+        let turn = turn
         let loaded = await CmsOfflineOutboxStore.load(scopeKey: scopeKey, baseDirectory: baseDirectory)
+        guard self.turn == turn else { return }
         items = loaded.items.filter { known.insert($0.id).inserted } + items
 
         let existingErrorIds = Set(errorLog.map(\.id))
@@ -933,6 +970,39 @@ public final class CmsOfflineOutbox: ObservableObject {
         invalidateQueries: [String],
         now: Date = Date()
     ) -> (item: CmsOfflineQueueItem, syntheticResult: CmsJSON?) {
+        let (item, iso) = Self.item(slug: slug, displayName: displayName, params: params, spec: spec, invalidateQueries: invalidateQueries,
+                                    now: now, nextTempId: &nextTempId)
+        items.append(item)
+        known.insert(item.id)
+        persist()
+
+        var synthetic: [String: CmsJSON] = ["_offline_queued": .bool(true)]
+        if let tid = item.tempId {
+            synthetic["id"] = .number(Double(tid))
+        }
+        if let stampParam = spec.stampParam {
+            synthetic[stampParam] = .string(iso)
+        }
+        return (item, .object(synthetic))
+    }
+
+    /// A change of somebody who has gone since they made it: it waits in their own file, and here too if they are back by now.
+    func enqueue(for scope: String, slug: String, displayName: String, params: [String: CmsJSON]?, spec: CmsActionOfflineSpec,
+                 invalidateQueries: [String], now: Date) async {
+        var kept = await CmsOfflineOutboxStore.load(scopeKey: scope, baseDirectory: baseDirectory)
+        let item = Self.item(slug: slug, displayName: displayName, params: params, spec: spec, invalidateQueries: invalidateQueries,
+                             now: now, nextTempId: &kept.nextTempId).item
+        kept.items.append(item)
+        await CmsOfflineOutboxStore.saveAndWait(kept, scopeKey: scope, baseDirectory: baseDirectory)
+        guard scope == scopeKey, known.insert(item.id).inserted else { return }
+        items.append(item)
+        nextTempId = min(nextTempId, kept.nextTempId)
+        persist()
+    }
+
+    /// A change as it waits, and the moment it was made.
+    private static func item(slug: String, displayName: String, params: [String: CmsJSON]?, spec: CmsActionOfflineSpec, invalidateQueries: [String],
+                             now: Date, nextTempId: inout Int) -> (item: CmsOfflineQueueItem, iso: String) {
         var resolved = params ?? [:]
         let iso = Self.isoString(now)
         if let stampParam = spec.stampParam, !stampParam.isEmpty {
@@ -962,18 +1032,7 @@ public final class CmsOfflineOutbox: ObservableObject {
             status: .pending,
             attempts: 0
         )
-        items.append(item)
-        known.insert(item.id)
-        persist()
-
-        var synthetic: [String: CmsJSON] = ["_offline_queued": .bool(true)]
-        if let tid = allocatedTempId {
-            synthetic["id"] = .number(Double(tid))
-        }
-        if let stampParam = spec.stampParam {
-            synthetic[stampParam] = .string(iso)
-        }
-        return (item, .object(synthetic))
+        return (item, iso)
     }
 
     /// Re-marks a failed item (and any blocked items behind it) as pending so
@@ -1064,16 +1123,21 @@ public final class CmsOfflineOutbox: ObservableObject {
             await existing.value
             return
         }
+        let before = leaving, turn = turn, scope = scopeKey
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            await before?.value
+            guard let self, self.turn == turn else { return }
+            self.leaving = nil
             self.isSyncing = true
             self.lastDrainHitNetworkError = false
             self.lastDrainMayHaveArrived = false
             defer {
-                self.isSyncing = false
-                self.drainTask = nil
+                if self.turn == turn {
+                    self.isSyncing = false
+                    self.drainTask = nil
+                }
             }
-            while !Task.isCancelled {
+            while !Task.isCancelled, self.turn == turn {
                 guard let idx = self.items.firstIndex(where: { !$0.status.isFailed }) else { break }
                 // Preserve strict FIFO causality: stop if an earlier item failed.
                 if idx > 0 { break }
@@ -1084,6 +1148,7 @@ public final class CmsOfflineOutbox: ObservableObject {
                 let rewrittenParams = Self.rewriteLinkedParams(item.params, links: item.links, idMap: self.idMap)
                 do {
                     let run = try await executor(item.mutationSlug, rewrittenParams)
+                    guard self.turn == turn else { return await self.settle(item.id, of: scope) }
                     if let tempId = item.tempId, let creates = item.creates,
                        let realId = Self.extractPath(creates.responseIdPath, from: run.result) {
                         self.idMap[String(tempId)] = realId
@@ -1098,6 +1163,7 @@ public final class CmsOfflineOutbox: ObservableObject {
                         self.persist()
                     }
                 } catch {
+                    guard self.turn == turn else { return }
                     let built = Self.buildDiagnostics(
                         error: error,
                         params: rewrittenParams,

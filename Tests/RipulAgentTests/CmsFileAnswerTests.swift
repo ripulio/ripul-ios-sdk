@@ -139,6 +139,26 @@ final class CmsFileAnswerTests: XCTestCase {
         XCTAssertEqual(CmsActionForm.draft(inputs, values: ["photo": .string("")])["photo"], .text(""))
     }
 
+    /// With `attachments` the files are kept with the record by an action of their own: the field is there to add them, and the save says nothing of it.
+    func testFilesKeptWithTheRecordAreNoAnswer() throws {
+        let inputs = try JSONDecoder().decode([CmsActionInputDef].self, from: Data(#"""
+        [{ "name": "amount", "type": "float", "required": true },
+         { "name": "receipts", "type": "file", "label": "Receipts", "required": true,
+           "attachments": { "querySlug": "receipt_files", "params": { "id": "{id}" }, "add": "receipt_add", "remove": "receipt_remove" } },
+         { "name": "notes", "type": "string", "multiline": true,
+           "attachments": { "querySlug": "receipt_files", "params": { "id": "{id}" }, "add": "receipt_add", "remove": "receipt_remove" } },
+         { "name": "one", "type": "file" }]
+        """#.utf8))
+        XCTAssertEqual(inputs.map(\.keepsFiles), [false, true, false, false])
+        var draft = CmsActionForm.initialDraft(inputs)
+        draft["amount"] = .text("12.50")
+        draft["receipts"] = .preserved(.string("left from before"))
+        let check = CmsActionForm.validate(inputs, draft: draft)
+        XCTAssertTrue(check.ready)
+        XCTAssertNil(check.values["receipts"])
+        XCTAssertEqual(check.values["amount"], .number(12.5))
+    }
+
     func testASignatureIsCutToItsInk() throws {
         let data = try Data(contentsOf: RepositoryFixtures.sharedTypes("cmsSignature.cases.json", from: #filePath))
         for c in try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]]) {

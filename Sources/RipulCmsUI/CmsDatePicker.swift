@@ -27,6 +27,8 @@ struct CmsFloatingDatePicker: View {
     var timeOnly: Bool = false
     /// Whose letters Date and Done are in, and whose answers' colour Done is (`form.value`). None, the system's in the popover's tint.
     var theme: CmsPortalTheme? = nil
+    /// Takes the answer back, for one that may be left out.
+    var clear: (() -> Void)? = nil
     let done: () -> Void
 
     /// Its width, for a popover to look for a side with room for the whole of it, Done included, and open as a sheet
@@ -62,14 +64,26 @@ struct CmsFloatingDatePicker: View {
             .padding(16)
             // Done as a popover's is: plain words in the accent, centred under a hairline.
             Divider()
-            Button(action: done) {
-                Text("Done").font(theme?.font(size: 17, weight: .semibold) ?? .body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Rectangle())
+            HStack(spacing: 0) {
+                if let clear {
+                    Button(action: clear) {
+                        Text("Clear").font(theme?.font(size: 17, weight: .regular) ?? .body)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme?.part(.formCancel).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
+                    .cmsInspectorID("Cms.datePicker.clear")
+                }
+                Button(action: done) {
+                    Text("Done").font(theme?.font(size: 17, weight: .semibold) ?? .body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme?.part(.formValue).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
+                .cmsInspectorID("Cms.datePicker.done")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(theme?.part(.formValue).map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
-            .cmsInspectorID("Cms.datePicker.done")
         }
         .frame(width: Self.popoverSize.width)
         .fixedSize(horizontal: false, vertical: true)

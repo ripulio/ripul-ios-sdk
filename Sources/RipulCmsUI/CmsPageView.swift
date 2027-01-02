@@ -2279,7 +2279,9 @@ final class CmsPageLoader: ObservableObject {
             }
         }
         if let signIn = runtime.siteSignIn {
+            runtime.putAwayWhatOthersRead(than: signIn.email)
             membership = await resolveSiteSignIn(signIn, publishableKey: publishableKey)
+            await runtime.personChanged(to: signIn.email)
         } else if client.signsInAsMember {
             client.visitorSessionToken = nil
             client.siteKeyId = publishableKey
@@ -2490,6 +2492,7 @@ final class CmsPageLoader: ObservableObject {
     /// can open, keeping the pages on screen (no reload).
     func siteSignInChanged() async {
         guard let signIn = runtime.siteSignIn, let publishableKey = visitorSiteKey else { return }
+        runtime.putAwayWhatOthersRead(than: signIn.email)
         let membership = await resolveSiteSignIn(signIn, publishableKey: publishableKey)
         self.membership = membership
         runtime.membership = membership
@@ -2497,6 +2500,7 @@ final class CmsPageLoader: ObservableObject {
         availablePages = allPages.filter { CmsPageVisibility.canView($0, membership: membership) }
         runtime.pageTitles = Dictionary(availablePages.map { ($0.slug, $0.title) }, uniquingKeysWith: { first, _ in first })
         runtime.pagesOnOffer = Dictionary(availablePages.map { ($0.slug, $0) }, uniquingKeysWith: { first, _ in first })
+        await runtime.personChanged(to: signIn.email)
         runtime.signInGeneration += 1
     }
 

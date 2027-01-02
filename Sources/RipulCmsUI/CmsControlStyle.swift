@@ -115,7 +115,7 @@ extension View {
     /// Under a day, a time or breaks on a form's row, as the site's theme has them. `isBare`: it has a look of its own, with nothing under it.
     func cmsTile(_ theme: CmsPortalTheme, isBare: Bool = false) -> some View {
         let style = theme.controls.tile
-        let fill = style.fill.flatMap(theme.resolve) ?? Color.ripul(system: .secondarySystemGroupedBackground)
+        let fill = style.fill.flatMap { CmsPaletteRole(rawValue: $0).map(theme.color(role:)) ?? theme.resolve($0) } ?? Color.ripul(system: .secondarySystemGroupedBackground)
         return modifier(CmsControlSurface(
             isGlass: !isBare && style.surface == .glass, shape: theme.tileShape,
             fill: AnyShapeStyle(isBare ? .clear : fill.opacity(style.fillOpacity ?? 1)),

@@ -100,6 +100,19 @@ A host tab's content sits in a navigation stack of its own, so `.navigationTitle
 - **No tab bar:** a site without a `tabBar` on its shell shows its landing page in one stack. Links push onto it; a link to the landing page pops back to it. `initialPageSlug` and an early `CmsAppController` request are routed there too (before 27 October 2026 a site with no tab bar dropped them).
 - **One runtime:** queries, selections and parameters are shared by every tab. A mutation run in one tab refreshes the queries it names wherever they are shown.
 
+## One phone, two people
+
+On a site that signs people in by an emailed code (`CmsSiteSignIn`), one page and one runtime serve whoever is signed in, and go on as that changes. What one person read, chose and changed is never the next one's (`CmsRuntime.putAwayWhatOthersRead(than:)`, then `personChanged(to:)`, from SDK 0.10.50):
+
+- **Signing out, or in as somebody else,** forgets at once, before the site is asked anything as the new one: rows, choice lists, chosen rows, what a list was left at, and the list of forms to finish later. An answer still on its way comes to nothing. What is on the page is then asked for again.
+- **A visitor who signs in** keeps what they see and chose until their own rows are in, so a booking goes on from where it was. Those rows were anybody's.
+- **What waits for a connection** is kept for each of them, in a file of its own, and goes up as whoever made it, once they are back. One on its way as they leave is settled in their file, and nothing more is sent until it has come back.
+- **A save remembers who pressed it.** One whose turn comes after they have gone, or that loses its connection then, waits for them where it can wait, and otherwise isn't made. What it answers isn't said to whoever is there, nor is a page opened for it.
+- **Widgets** lose their rows with whoever leaves, and are then filled with what anybody may see (`CmsRuntime.departures`). An app that signs people in itself still calls `CmsWidgets.signedOut`.
+- **The same person read again** (a renewed session, a refresh) keeps everything.
+
+An app that signs people in itself gives each of them a session and a page of their own, so there is nothing to put away. Tests: `CmsWhoseRowsTests`, `CmsKeptFormsTests.testAListReadForOnePersonIsNotTheNextOnes`; Android's twin is `CmsKeptRowsTest.whatOnePersonReadAndChangedIsNotTheNextOnes`.
+
 ## When there is no signal
 
 - **What is shown.** Rows already on screen stay. A query with `cache.persist: "device"` is also kept on the phone, so its page opens with no signal.

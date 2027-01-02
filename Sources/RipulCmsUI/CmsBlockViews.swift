@@ -253,7 +253,7 @@ struct CmsDividerBlockView: View {
 // MARK: - section (container block with optional heading)
 
 /// A section's heading as a layout of its own (`headerLayout`): it reads its row, and `folded` of a section that folds, and all of it is what
-/// is pressed. It brings its own room over and under it.
+/// is pressed, less what has a tap of its own. It brings its own room over and under it.
 private struct CmsSectionOwnHeading: View {
     let id: String
     let layout: CmsJSON
@@ -267,7 +267,7 @@ private struct CmsSectionOwnHeading: View {
         let given = (row ?? [:]).merging(folded.map { ["folded": .bool($0)] } ?? [:]) { $1 }
         let drawn = CmsLayoutBlockView(block: CmsBlock(id: id + ".heading", type: "layout", props: ["root": layout]), suppliedRow: given)
         if let folded {
-            Button(action: fold) { drawn.allowsHitTesting(false).contentShape(Rectangle()) }
+            Button(action: fold) { drawn.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(folded ? "Folded" : "Open")

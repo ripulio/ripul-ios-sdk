@@ -105,6 +105,8 @@ final class CmsKeptFormShelf {
     struct Owner: Equatable {
         let name: String
         let signedIn: Bool
+        /// Whose turn it was when they were asked about (`putAway`).
+        fileprivate var turn = 0
     }
 
     private weak var runtime: CmsRuntime?
@@ -125,6 +127,9 @@ final class CmsKeptFormShelf {
     /// Forms over the page. What is under them is drawn once they have gone, not with every pause in the typing.
     private var over = 0
     private var watching: NSObjectProtocol?
+    /// Goes up by one as somebody else takes the site over. The list, and the server's copies, are only ever those of the one using it now.
+    private var turn = 0
+    private func isHere(_ owner: Owner) -> Bool { owner.turn == turn }
 
     init(runtime: CmsRuntime, store: CmsKeptFormStore = .shared) {
         (self.runtime, client, site) = (runtime, runtime.client, runtime.cmsId)
@@ -134,12 +139,13 @@ final class CmsKeptFormShelf {
 
     /// Nil where nothing is kept: for a look at the site as somebody else, on a page being designed, and while nobody can say who it is.
     func owner() async -> Owner? {
+        let turn = turn
         guard let runtime, !client.keepsNothing, client.readOnlyReason == nil, !runtime.isDesignMode,
-              let caller = await client.keptFormsOwner() else { return nil }
+              let caller = await client.keptFormsOwner(), self.turn == turn else { return nil }
         // What the app calls them stays the same as their sign-in is renewed.
         switch caller {
-        case .visitor: return Owner(name: "", signedIn: false)
-        case .member(let id): return Owner(name: runtime.person ?? id, signedIn: true)
+        case .visitor: return Owner(name: "", signedIn: false, turn: turn)
+        case .member(let id): return Owner(name: runtime.person ?? id, signedIn: true, turn: turn)
         }
     }
 
@@ -174,7 +180,7 @@ final class CmsKeptFormShelf {
     @discardableResult
     func leave(_ form: CmsKeptForm, _ owner: Owner) async -> CmsKeptForm {
         await keep(form, owner)
-        guard owner.signedIn else { runtime?.showNotice("Kept on this device."); return form }
+        guard owner.signedIn, isHere(owner) else { runtime?.showNotice("Kept on this device."); return form }
         do {
             let answer = try await client.json(path(form.key), method: "PUT", body: ["form": .object(CmsKeptForms.forServer(form).json)])
             guard let changedAt = answer.objectValue?.object("form")?.string("changedAt") else { throw URLError(.cannotParseResponse) }
@@ -184,6 +190,7 @@ final class CmsKeptFormShelf {
             (sent.changedAt, sent.sentAt) = (changedAt, changedAt)
             // Typed in again since: that copy stands, and goes when it is left.
             if await here(form.key, owner)?.changedAt == form.changedAt { await keep(sent, owner) }
+            guard isHere(owner) else { return sent }
             listed = [sent.entry] + (listed ?? []).filter { $0.key != form.key }
             await draw(owner)
             runtime?.showNotice("Kept to finish later.")
@@ -200,17 +207,18 @@ final class CmsKeptFormShelf {
     /// Saved, discarded or started again.
     func drop(_ key: String, _ owner: Owner) async {
         // From here on, not from when the server is told: a page asks for its rows again the moment a form has saved.
-        let there = owner.signedIn && notThere.insert(key).inserted
+        let there = owner.signedIn && isHere(owner) && notThere.insert(key).inserted
         if there { ending.insert(key) }
-        listed?.removeAll { $0.key == key }
+        if isHere(owner) { listed?.removeAll { $0.key == key } }
         await store.drop(shelf(owner), key)
         guard there else { return }
         do {
             _ = try await client.json(path(key), method: "DELETE")
+            guard isHere(owner) else { return }
             ends += 1
             ended[key] = ends
             ending.remove(key)
-        } catch { notThere.remove(key) }
+        } catch { if isHere(owner) { notThere.remove(key) } }
     }
 
     /// Gone from this phone only: it was finished on another.
@@ -236,16 +244,24 @@ final class CmsKeptFormShelf {
                 MainActor.assumeIsolated { self?.changed(shelf) }
             }
         }
+        let turn = turn
         Task {
-            guard let owner = await owner() else { return publish([]) }
+            guard let owner = await owner() else { return self.turn == turn ? publish([]) : () }
             if listed == nil { await draw(owner) }
-            guard owner.signedIn else { return }
+            guard owner.signedIn, isHere(owner) else { return }
             let askedAt = ends
-            if let answer = try? await client.json(path()), let forms = answer.objectValue?["forms"]?.arrayValue {
+            if let answer = try? await client.json(path()), isHere(owner), let forms = answer.objectValue?["forms"]?.arrayValue {
                 listed = forms.compactMap { CmsKeptForm($0) }.filter { !isOver($0.key, askedAt: askedAt) }
             }
             await draw(owner)
         }
+    }
+
+    /// Somebody else is using the site: nothing in the list is theirs. Theirs is read with the page's other rows (`CmsRuntime.personChanged`).
+    func putAway() {
+        turn += 1
+        (listed, notThere, ending, ended) = (nil, [], [], [:])
+        if asked { publish([]) }
     }
 
     private func changed(_ shelf: String?) {
@@ -255,10 +271,14 @@ final class CmsKeptFormShelf {
 
     private func draw(_ known: Owner? = nil) async {
         guard asked, over == 0 else { return }
+        let turn = turn
         var who = known
         if who == nil { who = await owner() }
+        guard self.turn == turn, who?.turn ?? turn == turn else { return }
         guard let who else { return publish([]) }
-        publish(CmsKeptForms.rows(await store.list(shelf(who)), who.signedIn ? listed : nil, now: Date()))
+        let here = await store.list(shelf(who))
+        guard isHere(who) else { return }
+        publish(CmsKeptForms.rows(here, who.signedIn ? listed : nil, now: Date()))
     }
     private func publish(_ rows: [CmsKeptForms.Row]) { runtime?.setHostQuery(CmsKeptForms.query, rows: rows) }
 }

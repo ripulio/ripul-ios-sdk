@@ -167,6 +167,9 @@ struct CmsAttachmentField<Editor: View>: View {
     let params: [String: CmsJSON]?
     @Binding var waiting: [CmsFormAttachment]
     @Binding var preview: CmsFormAttachment?
+    /// The files are the field, with a plus after the last of them, and the `editor` is this name as the form letters one. Without it a paperclip is
+    /// beside the `editor`.
+    var name: String? = nil
     @ViewBuilder var editor: () -> Editor
     @State private var choosing = false
     @State private var busy = false
@@ -199,9 +202,56 @@ struct CmsAttachmentField<Editor: View>: View {
         text.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
     }
 
+    /// A file in a row of them: beside notes, or as large as a field's own.
+    private var side: CGFloat { name == nil ? 52 : 80 }
+
+    private func tile(_ item: Item) -> some View {
+        CmsAttachmentTile(name: item.name, thumb: item.thumb, file: item.file, theme: runtime.theme, opening: opening == item.id, side: side,
+                          open: { open(item) },
+                          remove: item.fixed ? nil : { if spec.removeMessage == nil { remove(item) } else { removing = item } })
+    }
+
+    private func plus(_ name: String) -> some View {
+        let theme = runtime.theme
+        return Button { choosing = true } label: {
+            Group {
+                if busy { ProgressView() }
+                else { Image(systemName: "plus.circle").font(.system(size: 34, weight: .light)).foregroundStyle(theme.textSecondary) } // theme-exempt: an SF Symbol's size, not text
+            }
+            .frame(width: side, height: side)
+            .background(theme.surfaceMuted, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(spec.title ?? name)
+        .cmsInspectorID("Cms.attachments.add")
+        .modifier(picking)
+    }
+
+    /// On the button itself, so that what it offers comes up from there.
+    private var picking: CmsFilePicking {
+        CmsFilePicking(title: spec.title, choosing: $choosing, busy: $busy) { batch in
+            guard let params else { waiting += batch; return nil }
+            var refusal: String?
+            for file in batch where refusal == nil { refusal = await runtime.attach(file, with: spec.add, params: params) }
+            runtime.ensureOptionList(spec.querySlug, params: params, reload: true)
+            return refusal
+        }
+    }
+
     var body: some View {
         let theme = runtime.theme, items = items
         VStack(alignment: .leading, spacing: 8) {
+            if let name {
+                editor().accessibilityHidden(true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(items) { tile($0) }
+                        plus(name)
+                    }
+                    .padding(.top, items.isEmpty ? 0 : 8).padding(.trailing, 8).padding(.bottom, 2)
+                }
+                .disabled(busy)
+            } else {
             HStack(alignment: .top, spacing: 8) {
                 editor().frame(maxWidth: .infinity)
                 Button { choosing = true } label: {
@@ -217,19 +267,15 @@ struct CmsAttachmentField<Editor: View>: View {
                 .disabled(busy)
                 .accessibilityLabel(spec.title ?? "Add attachment")
                 .cmsInspectorID("Cms.attachments.add")
+                .modifier(picking)
             }
             if !items.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(items) { item in
-                            CmsAttachmentTile(name: item.name, thumb: item.thumb, file: item.file, theme: theme, opening: opening == item.id,
-                                              open: { open(item) },
-                                              remove: item.fixed ? nil : { if spec.removeMessage == nil { remove(item) } else { removing = item } })
-                        }
-                    }
+                    HStack(spacing: 10) { ForEach(items) { tile($0) } }
                     .padding(.top, 8).padding(.trailing, 8).padding(.bottom, 2)
                 }
                 .disabled(busy)
+            }
             }
         }
         .buttonStyle(.plain)
@@ -237,13 +283,6 @@ struct CmsAttachmentField<Editor: View>: View {
             // Its addresses last minutes, so an entry opened again asks again.
             if let params { runtime.ensureOptionList(spec.querySlug, params: params, reload: true) }
         }
-        .modifier(CmsFilePicking(title: spec.title, choosing: $choosing, busy: $busy) { batch in
-            guard let params else { waiting += batch; return nil }
-            var refusal: String?
-            for file in batch where refusal == nil { refusal = await runtime.attach(file, with: spec.add, params: params) }
-            runtime.ensureOptionList(spec.querySlug, params: params, reload: true)
-            return refusal
-        })
         .ripulAlert("Attachments", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
@@ -319,6 +358,7 @@ private struct CmsAttachmentTile: View {
     let file: CmsFormAttachment?
     let theme: CmsPortalTheme
     let opening: Bool
+    var side: CGFloat = 52
     let open: () -> Void
     /// Nil for one that stays.
     let remove: (() -> Void)?
@@ -333,9 +373,11 @@ private struct CmsAttachmentTile: View {
                     AsyncImage(url: thumb) { $0.resizable().scaledToFill() } placeholder: { ProgressView() }
                 } else { Image(systemName: "doc.text").font(.title2).foregroundStyle(theme.accent) }
             }
-            .frame(width: 52, height: 52)
+            .frame(width: side, height: side)
             .background(theme.surfaceMuted)
             .clipShape(RoundedRectangle(cornerRadius: 8)) // scroll-ok: one small picture
+            // A photo of paper is as white as the card it is on.
+            .overlay { if own != nil || thumb != nil { RoundedRectangle(cornerRadius: 8).strokeBorder(theme.divider, lineWidth: 0.5) } }
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Open " + name)

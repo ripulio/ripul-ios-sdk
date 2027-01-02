@@ -777,7 +777,15 @@ struct CmsRecordFormSheet: View {
         let leftOut = leftOut
         return CmsActionForm.validate(leftOut.isEmpty ? inputs : inputs.filter { !leftOut.contains($0.name) }, draft: draft, computedStates: values.computedStates)
     }
-    private var dirty: Bool { restoreRequired || draft != baseline }
+    private var dirty: Bool { restoreRequired || draft != baseline || hasWaitingFiles }
+    /// Files that go with the record once it is saved are as much to lose as anything typed.
+    private var hasWaitingFiles: Bool {
+        #if os(iOS)
+        return !waitingFiles.isEmpty
+        #else
+        return false
+        #endif
+    }
     private var interceptBack: Bool {
         if hold.isOn { return running || leavingAsks }
         return running || restoreRequired || (dirty && (form?.discardOnBack != true || form?.discardMessage != nil))
@@ -1160,9 +1168,9 @@ struct CmsRecordFormSheet: View {
     private var inCardSave: Bool {
         isCardStyle && (presentation == .page || editLabel != nil) && form?.style == "singleCard" && form?.stepButtonPlacement == "inCard"
     }
-    /// The same on raised cards: the last of them holds the buttons.
+    /// The same on raised cards: the last of them holds the buttons. Where none can, they are under the cards.
     private var raisedHoldsSave: Bool {
-        raisedCards && !hasSteps && !inline && presentation == .page && form?.stepButtonPlacement == "inCard"
+        raisedCards && !hasSteps && !inline && presentation == .page && form?.stepButtonPlacement == "inCard" && cardWithButtons != nil
     }
     private var pinnedSave: Bool {
         form?.stepButtonPlacement == "pinned" && (sheetFooter || (isCardStyle && presentation == .page))
@@ -2049,7 +2057,14 @@ struct CmsRecordFormSheet: View {
                     if form?.style == "singleCard" {
                         FormLayer { AnyView(self.singleCard) }
                     } else {
-                        if position == 0 { lockNote.padding(.horizontal, 4) }
+                        if position == 0 {
+                            // On the site's header its words can't be read: there it is a card, as the rest are.
+                            if mastheadCardFill != nil, locked?.note?.isEmpty == false {
+                                lockNote.modifier(CmsRaisedCard(theme: theme))
+                            } else {
+                                lockNote.padding(.horizontal, 4)
+                            }
+                        }
                         formCards
                     }
                 }
@@ -2459,7 +2474,8 @@ struct CmsRecordFormSheet: View {
     @ViewBuilder
     private var submitRow: some View {
         let result = submission
-        if let failure { cardBanner(failure, retry: nil).id(Self.refusal) }
+        // On one card it is as far in as the fields over it.
+        if let failure { cardBanner(failure, retry: nil).padding(.horizontal, inCardSave ? 24 : 0).id(Self.refusal) }
         else if !placesMessages, reservesFeedback || result.message != nil {
             Self.feedbackText(result.message, reserveSpace: reservesFeedback, font: runtime.theme.font(.subheadline))
                 .foregroundStyle(result.canSave ? runtime.theme.textPrimary : runtime.theme.formError(runtime.theme.error))
@@ -2889,7 +2905,7 @@ struct CmsRecordFormSheet: View {
                             }
                         }
                     }
-                    if raisedHoldsSave, place == lastSection { FormLayer { AnyView(self.heldButtons) } }
+                    if raisedHoldsSave, place == cardWithButtons { FormLayer { AnyView(self.heldButtons) } }
                 }
                 .environment(\.cmsEvenFields, !hasSteps)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2989,12 +3005,20 @@ struct CmsRecordFormSheet: View {
         ForEach(Array(endings.enumerated()), id: \.offset) { _, link in linkRow(link) }
     }
 
-    /// The last of them.
-    private var lastSection: Int? {
+    /// The last of them that is a raised card (`cardSectionView`): one that folds, or that offers a payday's dates, is drawn another way, and a form that
+    /// ended in one had no Cancel and no Save.
+    private var cardWithButtons: Int? {
         form?.sections.indices.last { at in
-            guard let section = form?.sections[at] else { return false }
-            return summaryVisible(section) && section.items.contains(where: isEntryVisible)
+            guard let section = form?.sections[at], !section.collapsible, summaryVisible(section) else { return false }
+            let entries = section.items.filter(isEntryVisible)
+            return !entries.isEmpty && !offersDates(entries)
         }
+    }
+
+    /// A section that is one day out of a few the record offers.
+    private func offersDates(_ entries: [CmsFormDef.Item]) -> Bool {
+        guard entries.count == 1, case .input(let name) = entries[0], let input = input(name) else { return false }
+        return CmsActionForm.control(for: input) == .date && input.dateChoicesFrom != nil
     }
 
     private func summaryVisible(_ section: CmsFormDef.Section) -> Bool {
@@ -4549,7 +4573,7 @@ struct CmsRecordFormSheet: View {
         if input.look == "valueRow", input.optionsQuery == nil,
            [.text, .choice, .dateTime, .toggle].contains(CmsActionForm.control(for: input)) {
             CmsFormValueRow(theme: theme, input: input, tint: theme.formValue(theme.accent), selection: textBinding(input.name),
-                            date: dateBinding(input.name), toggle: boolBinding(input.name),
+                            date: givenMoment(input), usual: { usualMoment(input) }, toggle: boolBinding(input.name),
                             placeholder: values.fill(input.placeholder ?? "None"), on: input.calendarCopy == nil ? nil : copyPlace)
         } else {
             standardField(input, sharesRow: sharesRow)
@@ -4590,53 +4614,16 @@ struct CmsRecordFormSheet: View {
                 .cmsFormFields(runtime.theme)
         case .date where input.confirmsDay || opensEmpty(input.name):
             confirmedDay(input)
+        case .dateTime where opensEmpty(input.name), .time where opensEmpty(input.name):
+            // Nothing was given: a switch adds one, as in an action's own sheet, so that now is never taken for an answer.
+            Toggle(isOn: hasMoment(input)) { CmsFieldName(label) }
+                .cmsFormFields(theme)
+                .cmsInspectorID("Cms.recordForm.dateToggle." + input.name)
+            if hasDate(input.name) { momentField(input, label: "") }
         case .date, .dateTime, .time:
-            let control = CmsActionForm.control(for: input)
-            let style = CmsDatePickerStyle.resolve(input, form: form)
-            if control == .dateTime, let range = localEditor?.timestampBounds[input.name] {
-                let justTime = input.asksTimeOnly || CmsCalendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
-                DatePicker(selection: dateBinding(input.name), in: input.asksTimeOnly ? .distantPast ... .distantFuture : range,
-                           displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute]) {
-                    Text(label).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(raisedCards ? theme.textPrimary : .primary))
-                }
-                .font(raisedCards ? theme.font(size: 17, weight: .regular) : theme.font(.body))
-            } else if style == .sheet {
-                DatePicker(selection: dateBinding(input.name),
-                           displayedComponents: control == .date ? [.date] : input.asksTimeOnly ? [.hourAndMinute] : [.date, .hourAndMinute]) { CmsFieldName(label) }
-            } else {
-                CmsDatePickerRow(label: label, selection: dateBinding(input.name), lower: lowerBound(input),
-                                 dateOnly: control == .date, style: style,
-                                 tint: theme.formSelected(theme.primary), timeOnly: input.asksTimeOnly) { carried.settle() }
-                    .lettered(theme)
-                    .underlined(input.look == "underline" ? theme : nil)
-            }
+            momentField(input, label: label)
         case .choice:
-            if input.look == "tile", input.choiceStyle != "times" {
-                CmsPropertyTileChoice(
-                    runtime: runtime,
-                    input: input,
-                    label: label,
-                    selection: choiceBinding(input),
-                    formValues: showValues,
-                    labelFor: { self.input($0)?.displayLabel ?? $0 },
-                    fill: { values.fill($0) },
-                    disabled: loading
-                )
-            } else {
-                CmsRecordChoicePicker(runtime: runtime, input: input, label: label, selection: choiceBinding(input),
-                                      formValues: showValues, labelFor: { self.input($0)?.displayLabel ?? $0 },
-                                      fill: { values.fill($0) }, disabled: loading, inCard: onCards,
-                                      sharesRow: sharesRow, raised: raisedCards,
-                                      badge: reviewPage?.fixed.contains(input.name) == true ? nil : badge(input),
-                                      fixed: reviewPage?.fixed.contains(input.name) == true || shut(input),
-                                      autoOpen: input.autoOpen == true && opensChoices,
-                                      stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title,
-                                      note: suggestionNote(input),
-                                      required: { self.input($0)?.isRequired ?? false }, own: baselineText(input.name))
-                    // The heading belongs with the times under it, closer than a panel's other rows.
-                    .padding(.top, panelSections && input.look == "header" ? 3 : 0)
-                    .padding(.bottom, panelSections && input.look == "header" ? -25 : 0)
-            }
+            choiceField(input, label: label, sharesRow: sharesRow)
         case .multiline:
             if onCards && input.look == "compact" {
                 compactMultiline(input)
@@ -4783,6 +4770,19 @@ struct CmsRecordFormSheet: View {
             }
         case .dates:
             dateSetField(input)
+        case .file where input.keepsFiles:
+            #if os(iOS)
+            if locked == nil, let spec = input.attachments, runtime.mutationDefs[spec.add]?.action?.enabled == true {
+                CmsAttachmentField(spec: spec, runtime: runtime, params: attachmentParams(spec), waiting: $waitingFiles,
+                                   preview: $previewAttachment, name: label) {
+                    // As a field over a line has its name.
+                    Text(label).font(theme.lettered(.formLabel, theme.font(size: raisedCards ? 13 : 14, weight: .regular)))
+                        .foregroundStyle(theme.formLabel(raisedCards ? theme.textPrimary : theme.textSecondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .disabled(loading)
+            }
+            #endif
         case .file:
             #if os(iOS)
             CmsFileAnswerField(runtime: runtime, input: input, answer: Binding(
@@ -5185,6 +5185,81 @@ struct CmsRecordFormSheet: View {
         return CmsActionForm.earliest(after: start, control: CmsActionForm.control(for: input))
     }
 
+    /// Its day and time, or one of them, in the form's way of choosing one.
+    @ViewBuilder
+    private func momentField(_ input: CmsActionInputDef, label: String) -> some View {
+        let control = CmsActionForm.control(for: input)
+        let style = CmsDatePickerStyle.resolve(input, form: form)
+        if control == .dateTime, let range = localEditor?.timestampBounds[input.name] {
+            let justTime = input.asksTimeOnly || CmsCalendar.current.isDate(range.lowerBound, inSameDayAs: range.upperBound)
+            DatePicker(selection: dateBinding(input.name), in: input.asksTimeOnly ? .distantPast ... .distantFuture : range,
+                       displayedComponents: justTime ? [.hourAndMinute] : [.date, .hourAndMinute]) {
+                Text(label).cmsLettered(theme, .formLabel).foregroundStyle(theme.formLabel(raisedCards ? theme.textPrimary : .primary))
+            }
+            .font(raisedCards ? theme.font(size: 17, weight: .regular) : theme.font(.body))
+        } else if style == .sheet {
+            DatePicker(selection: dateBinding(input.name),
+                       displayedComponents: control == .date ? [.date] : input.asksTimeOnly ? [.hourAndMinute] : [.date, .hourAndMinute]) { CmsFieldName(label) }
+        } else {
+            CmsDatePickerRow(label: label, selection: dateBinding(input.name), lower: lowerBound(input),
+                             dateOnly: control == .date, style: style,
+                             tint: theme.formSelected(theme.primary), timeOnly: input.asksTimeOnly) { carried.settle() }
+                .lettered(theme)
+                .underlined(input.look == "underline" ? theme : nil)
+        }
+    }
+
+    /// What one that has to be given starts at, and never before what it must come after.
+    private func usualMoment(_ input: CmsActionInputDef) -> Date {
+        var asked = CmsActionInputDef(name: input.name, type: input.type, required: true)
+        asked.timeOnly = input.timeOnly
+        guard case .date(let usual?)? = CmsActionForm.initialDraft([asked])[input.name] else { return Date() }
+        return max(usual, lowerBound(input) ?? .distantPast)
+    }
+
+    /// The moment as it is given, nil while it isn't.
+    private func givenMoment(_ input: CmsActionInputDef) -> Binding<Date?> {
+        Binding(get: { if case .date(let day)? = draft[input.name] { return day } else { return nil } }, set: { day in
+            if let day { dateBinding(input.name).wrappedValue = day } else { draft[input.name] = .date(nil); failure = nil }
+        })
+    }
+
+    private func hasMoment(_ input: CmsActionInputDef) -> Binding<Bool> {
+        let given = givenMoment(input)
+        return Binding(get: { given.wrappedValue != nil }, set: { given.wrappedValue = $0 ? usualMoment(input) : nil })
+    }
+
+    @ViewBuilder
+    private func choiceField(_ input: CmsActionInputDef, label: String, sharesRow: Bool) -> some View {
+        if input.look == "tile", input.choiceStyle != "times" {
+            CmsPropertyTileChoice(
+                runtime: runtime,
+                input: input,
+                label: label,
+                selection: choiceBinding(input),
+                formValues: showValues,
+                labelFor: { self.input($0)?.displayLabel ?? $0 },
+                fill: { values.fill($0) },
+                disabled: loading
+            )
+        } else {
+            CmsRecordChoicePicker(runtime: runtime, input: input, label: label, selection: choiceBinding(input),
+                                  formValues: showValues, labelFor: { self.input($0)?.displayLabel ?? $0 },
+                                  fill: { values.fill($0) }, disabled: loading, inCard: onCards,
+                                  sharesRow: sharesRow, raised: raisedCards,
+                                  badge: reviewPage?.fixed.contains(input.name) == true ? nil : badge(input),
+                                  fixed: reviewPage?.fixed.contains(input.name) == true || shut(input),
+                                  autoOpen: input.autoOpen == true && opensChoices,
+                                  stepTitle: form?.steps.first { CmsFormSteps.inputNames($0).contains(input.name) }?.title,
+                                  note: suggestionNote(input),
+                                  required: { self.input($0)?.isRequired ?? false }, own: baselineText(input.name),
+                                  tileColour: input.tile?.color.flatMap(chosenLook)?.color)
+                // The heading belongs with the times under it, closer than a panel's other rows.
+                .padding(.top, panelSections && input.look == "header" ? 3 : 0)
+                .padding(.bottom, panelSections && input.look == "header" ? -25 : 0)
+        }
+    }
+
     private func confirmedDay(_ input: CmsActionInputDef) -> some View {
         let dates = input.dayPickerDates()
         let selection = Binding<Date?>(get: {
@@ -5480,6 +5555,8 @@ struct CmsRecordChoicePicker: View {
     var required: (String) -> Bool = { _ in true }
     /// What the form opened with, for the same.
     var own = ""
+    /// The colour of what the input's `tile.color` names has chosen, where that choice has one of its own.
+    var tileColour: String? = nil
 
     var body: some View {
         Group {
@@ -5494,7 +5571,7 @@ struct CmsRecordChoicePicker: View {
                     // Beside answers the site letters, as quiet as "Choose" is on one that can be answered.
                     let quiet = theme.formHint(theme.partFont(.formValue) == nil ? Color.ripul(.textTertiary) : theme.textSecondary)
                     Group {
-                        if input.look == "underline" {
+                        if input.look == "underline", CmsActionForm.choiceStyle(input, themeInputs: runtime.themeConfig?.inputs) == "dropdown" {
                             // The field it will be, so that the form stays as it is when it has its list.
                             CmsUnderlinedValue(theme: theme, label: label, value: first, tint: quiet, mark: "chevron.up.chevron.down")
                         } else {
@@ -5606,7 +5683,7 @@ struct CmsRecordChoicePicker: View {
                               adding: query?.create?.ask.map { .init(ask: $0, listParams: params, added: $added) })
         case "iconGrid", "colorGrid":
             CmsChoiceGrid(runtime: runtime, theme: theme, input: input, options: options, picture: picture, selection: $selection, disabled: disabled,
-                          chosenColour: input.tile?.color.flatMap { formValues[$0]?.displayString })
+                          chosenColour: tileColour ?? input.tile?.color.flatMap { formValues[$0]?.displayString })
         case "chips":
             CmsChipsChoicePicker(
                 theme: theme,
