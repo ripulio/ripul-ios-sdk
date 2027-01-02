@@ -2,18 +2,6 @@
   "commits": [
     {
       "repo": "web-clock",
-      "sha": "ae34f5616dfb2669155b1fed0a628b1e6fbe9d17",
-      "subject": "feat(cms): a search in a form rises to the top, a navigator can open on the current record",
-      "timestamp": "2026-12-24T04:26:35.000Z"
-    },
-    {
-      "repo": "hand",
-      "sha": "53d44769facadace573941fa0f4f99b8a6bae977",
-      "subject": "hand",
-      "timestamp": "2026-12-24T04:27:41.000Z"
-    },
-    {
-      "repo": "web-clock",
       "sha": "fa9e2d1aa84962647ac435977733cfd289fbe246",
       "subject": "docs(memory): moving a form as somebody types",
       "timestamp": "2026-12-24T04:30:04.000Z"
@@ -5999,6 +5987,18 @@
       "sha": "9f903c02e97ff19d2d541ef6fda1cd84f0abd7db",
       "subject": "Release v0.10.52 — sync from monorepo RipulAgent SDK",
       "timestamp": "2027-01-02T07:40:37.000Z"
+    },
+    {
+      "repo": "web-clock",
+      "sha": "5df6d9ab27f4cd1ce2cb8704466a15f4c1d52d0d",
+      "subject": "chore(sdk): stamp ripulSDKVersion 0.10.52",
+      "timestamp": "2027-01-02T07:40:45.000Z"
+    },
+    {
+      "repo": "wac_next_ios",
+      "sha": "9040682d3fb922b31cf3e5baeba55d8f08a58014",
+      "subject": "The engine as released in 0.10.52: times on the phone's own clock, a break's times in its panel, and a strip of cards one at a time",
+      "timestamp": "2027-01-02T07:40:49.000Z"
     }
   ],
   "composerGoal": "Releasing the next WAC Next version",
@@ -7710,5 +7710,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-02T07:41:31.924Z"
+  "updatedAt": "2027-01-02T07:42:33.950Z"
 }
