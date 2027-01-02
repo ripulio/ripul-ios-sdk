@@ -6008,7 +6008,7 @@
       "clientType": "web",
       "displayName": "Peter Maude",
       "firstSeenAt": "2026-12-21T23:46:12.285Z",
-      "lastSeenAt": "2027-01-02T04:37:30.548Z"
+      "lastSeenAt": "2027-01-02T04:45:34.672Z"
     }
   ],
   "createdAt": "2026-12-21T23:46:12.299Z",
@@ -7625,7 +7625,7 @@
       "group": "web",
       "id": "human-user_3AONWcmlO5RS8dj3lRzQZtYXFxA",
       "kind": "human",
-      "lastSeenAt": "2027-01-02T04:37:30.658Z"
+      "lastSeenAt": "2027-01-02T04:45:34.775Z"
     },
     {
       "displayName": "Claude",
@@ -7697,5 +7697,5 @@
     }
   ],
   "tags": [],
-  "updatedAt": "2027-01-02T04:45:06.097Z"
+  "updatedAt": "2027-01-02T04:45:59.960Z"
 }
